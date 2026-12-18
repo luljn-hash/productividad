@@ -1,10 +1,11 @@
-import { Check, Clock, Download, PictureInPicture2 } from 'lucide-react';
+import { Check, Clock, Download, PictureInPicture2, Sunset } from 'lucide-react';
 import {
   DailyCompass,
   RoutineStep,
   formatDurationHMS,
   formatTime12Hour,
 } from '../utils/anclaLogic';
+import { EVENING_REMINDER_MESSAGE } from '../utils/dayPlanner';
 import { HourlyHabit, PriorityHabit } from '../utils/habitsAndExport';
 import { ActiveHabitsStrip, HabitListTab } from './ActiveHabitsStrip';
 
@@ -40,6 +41,7 @@ interface TopBarAndCompassProps {
   onDismissPendingExport: () => void;
   isPipOpen: boolean;
   onToggleFloating: () => void;
+  showEveningReminder: boolean;
 }
 
 export function TopBarAndCompass({
@@ -64,11 +66,12 @@ export function TopBarAndCompass({
   onDismissPendingExport,
   isPipOpen,
   onToggleFloating,
+  showEveningReminder,
 }: TopBarAndCompassProps) {
   const showProgressDots = currentStep >= 1 && currentStep <= 5;
 
   return (
-    <header className="w-full max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-3 space-y-4">
+    <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-3 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-4">
           <span
@@ -192,6 +195,19 @@ export function TopBarAndCompass({
               Ocultar
             </button>
           </div>
+        </div>
+      ) : null}
+
+      {showEveningReminder ? (
+        <div
+          role="note"
+          data-testid="evening-reminder-banner"
+          className="rounded-2xl bg-[#F2EFE7] border border-[#DFD8C8] px-4 py-2.5 flex items-center gap-2.5 text-sm text-[#2D312E]"
+        >
+          <Sunset className="w-4 h-4 text-[#7C6A54] shrink-0" aria-hidden="true" />
+          <span className="font-medium leading-snug">
+            {EVENING_REMINDER_MESSAGE}
+          </span>
         </div>
       ) : null}
 

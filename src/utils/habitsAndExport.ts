@@ -5,6 +5,7 @@ import {
   ThoughtNote,
   formatTime12Hour,
 } from './anclaLogic';
+import { PlannerEntries, formatPlannerEntriesForExport } from './dayPlanner';
 
 export interface PriorityHabit {
   id: string;
@@ -27,6 +28,7 @@ export interface DailyExportSnapshot {
   priorityHabits: PriorityHabit[];
   hourlyHabits: HourlyHabit[];
   notes: ThoughtNote[];
+  plannerEntries?: PlannerEntries;
 }
 
 export const DEFAULT_PRIORITY_HABITS: PriorityHabit[] = [
@@ -176,12 +178,16 @@ export function hasAnyDayActivity(snapshot: DailyExportSnapshot): boolean {
     snapshot.priorityHabits.some((h) => h.done) ||
     snapshot.hourlyHabits.some((h) => h.done);
   const hasNotes = snapshot.notes.length > 0;
+  const hasPlanner = snapshot.plannerEntries
+    ? Object.values(snapshot.plannerEntries).some((e) => e && e.text.trim().length > 0)
+    : false;
   return (
     hasObjective ||
     hasSecondary ||
     hasPriorityPlan ||
     hasHabitDone ||
     hasNotes ||
+    hasPlanner ||
     snapshot.fasting.active
   );
 }
@@ -251,6 +257,14 @@ export function buildDailySummaryText(snapshot: DailyExportSnapshot): string {
     snapshot.notes.forEach((n, idx) => {
       lines.push(`${idx + 1}. ${n.text}`);
     });
+  }
+
+  const plannerLines = snapshot.plannerEntries
+    ? formatPlannerEntriesForExport(snapshot.plannerEntries)
+    : [];
+  if (plannerLines.length > 0) {
+    lines.push('', 'PLANEADOR (MEDIA HORA)');
+    lines.push(...plannerLines);
   }
 
   lines.push('', '— Guardado con calma desde ANCLA.');

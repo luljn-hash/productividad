@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HabitListTab } from './components/ActiveHabitsStrip';
+import { DayPlanner } from './components/DayPlanner';
 import { FloatingAnchor } from './components/FloatingAnchor';
 import { HabitsModal } from './components/HabitsModal';
 import { PomodoroCard } from './components/PomodoroCard';
@@ -45,6 +46,11 @@ import {
   triggerTextFileDownload,
 } from './utils/habitsAndExport';
 import {
+  PlannerEntries,
+  getTimeOverrideMinutesFromSearch,
+  shouldShowEveningReminder,
+} from './utils/dayPlanner';
+import {
   DocumentPipApiLike,
   DocumentPipWindowLike,
   getActiveFloatingTimer,
@@ -64,6 +70,7 @@ const STORAGE_KEYS = {
   activeDate: 'ancla_active_date_v1',
   pomodoroMinutes: 'ancla_pomodoro_minutes_v1',
   pendingExport: 'ancla_pending_export_v1',
+  dayPlanner: 'ancla_day_planner_v1',
 } as const;
 
 type MainViewMode = 'routine' | 'pomodoro';
@@ -306,6 +313,34 @@ function readStoredPendingExport(): PendingExport | null {
   return null;
 }
 
+function readStoredPlannerEntries(): PlannerEntries {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.dayPlanner);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const cleaned: PlannerEntries = {};
+      for (const [key, value] of Object.entries(parsed)) {
+        if (
+          /^\d{2}:\d{2}$/.test(key) &&
+          value &&
+          typeof value === 'object' &&
+          typeof (value as { text?: unknown }).text === 'string'
+        ) {
+          cleaned[key] = {
+            text: (value as { text: string }).text,
+            done: Boolean((value as { done?: unknown }).done),
+          };
+        }
+      }
+      return cleaned;
+    }
+  } catch {
+    // Ignore invalid storage
+  }
+  return {};
+}
+
 function getInitialViewMode(): MainViewMode {
   const params = new URLSearchParams(window.location.search);
   return params.get('mode') === 'pomodoro' ? 'pomodoro' : 'routine';
@@ -380,6 +415,9 @@ export default function App() {
   const [pendingExport, setPendingExport] = useState<PendingExport | null>(() =>
     readStoredPendingExport()
   );
+  const [plannerEntries, setPlannerEntries] = useState<PlannerEntries>(() =>
+    readStoredPlannerEntries()
+  );
 
   const [floatingExpanded, setFloatingExpanded] = useState<boolean>(false);
   const [pipWindow, setPipWindow] = useState<DocumentPipWindowLike | null>(null);
@@ -441,6 +479,7 @@ export default function App() {
         priorityHabits,
         hourlyHabits,
         notes: getNotesForDateKey(notes, storedDate!),
+        plannerEntries,
       };
       if (hasAnyDayActivity(snapshot)) {
         const content = buildDailySummaryText(snapshot);
@@ -464,6 +503,7 @@ export default function App() {
       // Softly reset daily checkboxes while preserving custom lists, notes archive, email, and TTS
       setCompass(createDefaultCompass());
       setPlan({ priority: '', optional1: '', optional2: '' });
+      setPlannerEntries({});
       // Keep `notes` intact across days so all saved texts stay available for .xls/.txt export.
       setFasting({ active: false, targetTimeHHMM: '12:00', targetTimestampMs: null });
       setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
@@ -483,6 +523,7 @@ export default function App() {
     priorityHabits,
     hourlyHabits,
     notes,
+    plannerEntries,
     showToast,
   ]);
 
@@ -739,6 +780,17 @@ export default function App() {
     [compass.objective, configureTimerForStep, energy, movementIntensity]
   );
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.dayPlanner,
+        JSON.stringify(plannerEntries)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [plannerEntries]);
+
   const exportCurrentDayToDownloads = useCallback((): boolean => {
     const todayKey = getLocalDateKey();
     const content = buildDailySummaryText({
@@ -749,10 +801,11 @@ export default function App() {
       priorityHabits,
       hourlyHabits,
       notes: getNotesForDateKey(notes, todayKey),
+      plannerEntries,
     });
     const filename = `ancla-resumen-${todayKey}.txt`;
     return triggerTextFileDownload(filename, content);
-  }, [compass, plan, fasting, priorityHabits, hourlyHabits, notes]);
+  }, [compass, plan, fasting, priorityHabits, hourlyHabits, notes, plannerEntries]);
 
   const handleExportNow = () => {
     const ok = exportCurrentDayToDownloads();
@@ -777,6 +830,7 @@ export default function App() {
     // Reset daily checkmarks & fields while keeping editable habits, notes archive, TTS, and email
     setCompass(createDefaultCompass());
     setPlan({ priority: '', optional1: '', optional2: '' });
+    setPlannerEntries({});
     // Keep `notes` intact across days so all saved texts remain available for .xls/.txt export.
     setFasting({ active: false, targetTimeHHMM: '12:00', targetTimestampMs: null });
     setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
@@ -983,10 +1037,14 @@ export default function App() {
         onDismissPendingExport={handleDismissPendingExport}
         isPipOpen={Boolean(pipWindow)}
         onToggleFloating={handleTogglePipWindow}
+        showEveningReminder={shouldShowEveningReminder(
+          getTimeOverrideMinutesFromSearch(window.location.search) ??
+            currentMinutesOfDay
+        )}
       />
 
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24">
-        <div className="grid grid-cols-1 lg:grid-cols-[1.28fr_0.72fr] gap-6 items-start">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24">
+        <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-6 items-start">
           <div className="space-y-4">
             {/* Clean segmented toggle: keeps ONLY one focal timer card visible at a time */}
             <div
@@ -1116,6 +1174,36 @@ export default function App() {
           </div>
 
           <div className="space-y-6">
+            <DayPlanner
+              entries={plannerEntries}
+              currentMinutesOfDay={
+                getTimeOverrideMinutesFromSearch(window.location.search) ??
+                currentMinutesOfDay
+              }
+              onChangeText={(timeHHMM, text) =>
+                setPlannerEntries((prev) => ({
+                  ...prev,
+                  [timeHHMM]: {
+                    text,
+                    done: prev[timeHHMM]?.done ?? false,
+                  },
+                }))
+              }
+              onToggleDone={(timeHHMM) =>
+                setPlannerEntries((prev) => {
+                  const existing = prev[timeHHMM];
+                  if (!existing || !existing.text.trim()) return prev;
+                  return {
+                    ...prev,
+                    [timeHHMM]: {
+                      ...existing,
+                      done: !existing.done,
+                    },
+                  };
+                })
+              }
+            />
+
             <TtsMessagesPanel
               config={ttsConfig}
               onToggleEnabled={() =>
