@@ -14,7 +14,7 @@ export function ToastBanner({ message, onDismiss }: ToastBannerProps) {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md bg-[#2D312E] text-[#F7F5F0] rounded-2xl px-4 py-3 shadow-lg flex items-center justify-between gap-3 animate-gentle-in"
+      className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2rem)] max-w-md bg-[#2D312E] text-[#F7F5F0] rounded-2xl px-4 py-3 shadow-lg flex items-center justify-between gap-3 animate-gentle-in"
     >
       <p className="text-xs sm:text-sm leading-snug">{message}</p>
       <button

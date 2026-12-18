@@ -1,4 +1,4 @@
-import { Check, Clock, Download } from 'lucide-react';
+import { Check, Clock, Download, PictureInPicture2 } from 'lucide-react';
 import {
   DailyCompass,
   RoutineStep,
@@ -38,6 +38,8 @@ interface TopBarAndCompassProps {
   pendingExportDateKey: string | null;
   onDownloadPendingExport: () => void;
   onDismissPendingExport: () => void;
+  isPipOpen: boolean;
+  onToggleFloating: () => void;
 }
 
 export function TopBarAndCompass({
@@ -60,6 +62,8 @@ export function TopBarAndCompass({
   pendingExportDateKey,
   onDownloadPendingExport,
   onDismissPendingExport,
+  isPipOpen,
+  onToggleFloating,
 }: TopBarAndCompassProps) {
   const showProgressDots = currentStep >= 1 && currentStep <= 5;
 
@@ -137,6 +141,20 @@ export function TopBarAndCompass({
               </button>
             </div>
           ) : null}
+
+          <button
+            type="button"
+            onClick={onToggleFloating}
+            aria-pressed={isPipOpen}
+            className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              isPipOpen
+                ? 'border-[#C9D9CE] bg-[#ECF2EE] text-[#2F4A39]'
+                : 'border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] text-[#4B514D]'
+            }`}
+          >
+            <PictureInPicture2 className="w-3.5 h-3.5 text-[#587864]" aria-hidden="true" />
+            <span>{isPipOpen ? 'En ventana' : 'Flotar'}</span>
+          </button>
 
           <button
             type="button"

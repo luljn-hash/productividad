@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HabitListTab } from './components/ActiveHabitsStrip';
+import { FloatingAnchor } from './components/FloatingAnchor';
 import { HabitsModal } from './components/HabitsModal';
 import { PomodoroCard } from './components/PomodoroCard';
 import { RoutineStepCard } from './components/RoutineStepCard';
@@ -43,6 +44,12 @@ import {
   shouldAutoRolloverDay,
   triggerTextFileDownload,
 } from './utils/habitsAndExport';
+import {
+  DocumentPipApiLike,
+  DocumentPipWindowLike,
+  getActiveFloatingTimer,
+  isDocumentPipSupported,
+} from './utils/floatingWidget';
 import { cancelSpeech, speakMessageSpanish } from './utils/tts';
 
 const STORAGE_KEYS = {
@@ -373,6 +380,10 @@ export default function App() {
   const [pendingExport, setPendingExport] = useState<PendingExport | null>(() =>
     readStoredPendingExport()
   );
+
+  const [floatingExpanded, setFloatingExpanded] = useState<boolean>(false);
+  const [pipWindow, setPipWindow] = useState<DocumentPipWindowLike | null>(null);
+  const pipSupported = useMemo(() => isDocumentPipSupported(), []);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -835,6 +846,83 @@ export default function App() {
     [hourlyHabits, currentMinutesOfDay]
   );
 
+  const floatingTimer = useMemo(
+    () =>
+      getActiveFloatingTimer({
+        viewMode,
+        step,
+        routineRunning: isRunning,
+        routineSecondsLeft: secondsLeft,
+        pomodoroRunning,
+        pomodoroSecondsLeft,
+        pomodoroMinutes,
+      }),
+    [
+      viewMode,
+      step,
+      isRunning,
+      secondsLeft,
+      pomodoroRunning,
+      pomodoroSecondsLeft,
+      pomodoroMinutes,
+    ]
+  );
+
+  // Close PiP window cleanly if main app unmounts
+  useEffect(() => {
+    return () => {
+      if (pipWindow && !pipWindow.closed) {
+        pipWindow.close();
+      }
+    };
+  }, [pipWindow]);
+
+  const handleTogglePipWindow = useCallback(async () => {
+    if (pipWindow && !pipWindow.closed) {
+      pipWindow.close();
+      setPipWindow(null);
+      return;
+    }
+
+    if (!isDocumentPipSupported(window)) {
+      setFloatingExpanded(true);
+      showToast(
+        'Tu navegador no permite ventanas sobre otras apps; activamos la vista mini aquí.'
+      );
+      return;
+    }
+
+    try {
+      const api = (
+        window as unknown as { documentPictureInPicture: DocumentPipApiLike }
+      ).documentPictureInPicture;
+      const opened = await api.requestWindow({ width: 300, height: 270 });
+      opened.addEventListener('pagehide', () => {
+        setPipWindow(null);
+      });
+      setPipWindow(opened);
+      setFloatingExpanded(false);
+    } catch {
+      setFloatingExpanded(true);
+      showToast(
+        'No se pudo abrir la ventana externa aquí; usa la vista mini flotante en la esquina.'
+      );
+    }
+  }, [pipWindow, showToast]);
+
+  const handleToggleFloatingTimer = useCallback(() => {
+    if (floatingTimer.mode === 'pomodoro') {
+      setPomodoroRunning((prev) => !prev);
+      return;
+    }
+    setIsRunning((prev) => !prev);
+  }, [floatingTimer.mode]);
+
+  const handleStartPomodoroQuick = useCallback(() => {
+    setViewMode('pomodoro');
+    setPomodoroRunning(true);
+  }, []);
+
   return (
     <div
       className="min-h-screen bg-[#F7F5F0] text-[#2D312E] flex flex-col"
@@ -893,6 +981,8 @@ export default function App() {
         pendingExportDateKey={pendingExport?.dateKey ?? null}
         onDownloadPendingExport={handleDownloadPendingExport}
         onDismissPendingExport={handleDismissPendingExport}
+        isPipOpen={Boolean(pipWindow)}
+        onToggleFloating={handleTogglePipWindow}
       />
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24">
@@ -1131,6 +1221,33 @@ export default function App() {
         }
         onExportNow={handleExportNow}
         onFinishAndStartNewDay={handleFinishDayAndExport}
+      />
+
+      <FloatingAnchor
+        expanded={floatingExpanded}
+        onSetExpanded={setFloatingExpanded}
+        timer={floatingTimer}
+        onToggleTimer={handleToggleFloatingTimer}
+        onStartPomodoroQuick={handleStartPomodoroQuick}
+        fastingActive={fasting.active}
+        fastingTargetTimeHHMM={fasting.targetTimeHHMM}
+        fastingRemainingSeconds={fastingRemainingSeconds}
+        dailyObjective={compass.objective || plan.priority}
+        priorityActive={priorityActive}
+        hourlyActive={hourlyActive}
+        onTogglePriorityHabit={(id) =>
+          setPriorityHabits((prev) =>
+            prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
+          )
+        }
+        onToggleHourlyHabit={(id) =>
+          setHourlyHabits((prev) =>
+            prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
+          )
+        }
+        pipSupported={pipSupported}
+        pipWindow={pipWindow}
+        onTogglePipWindow={handleTogglePipWindow}
       />
 
       <ToastBanner
