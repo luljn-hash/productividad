@@ -33,6 +33,8 @@ export interface ThoughtNote {
   text: string;
   sentAtISO: string;
   mailtoHref: string;
+  tags?: string[];
+  dailyObjective?: string;
 }
 
 export const DEFAULT_EMAIL = '';

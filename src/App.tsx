@@ -126,18 +126,43 @@ function readStoredNotes(): ThoughtNote[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return parsed.filter(
-        (item): item is ThoughtNote =>
-          Boolean(item) &&
-          typeof item.id === 'string' &&
-          typeof item.text === 'string' &&
-          typeof item.mailtoHref === 'string'
-      );
+      return parsed
+        .filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item) &&
+            typeof item.id === 'string' &&
+            typeof item.text === 'string'
+        )
+        .map((item) => ({
+          id: item.id as string,
+          text: item.text as string,
+          sentAtISO:
+            typeof item.sentAtISO === 'string'
+              ? item.sentAtISO
+              : new Date().toISOString(),
+          mailtoHref:
+            typeof item.mailtoHref === 'string' ? item.mailtoHref : '',
+          tags: Array.isArray(item.tags)
+            ? item.tags.filter((t): t is string => typeof t === 'string')
+            : undefined,
+          dailyObjective:
+            typeof item.dailyObjective === 'string'
+              ? item.dailyObjective
+              : undefined,
+        }));
     }
   } catch {
     // Ignore invalid storage
   }
   return [];
+}
+
+function getNotesForDateKey(notes: ThoughtNote[], dateKey: string): ThoughtNote[] {
+  return notes.filter((note) => {
+    const parsed = new Date(note.sentAtISO);
+    if (Number.isNaN(parsed.getTime())) return false;
+    return getLocalDateKey(parsed) === dateKey;
+  });
 }
 
 function readStoredFasting(): FastingState {
@@ -404,7 +429,7 @@ export default function App() {
         fasting,
         priorityHabits,
         hourlyHabits,
-        notes,
+        notes: getNotesForDateKey(notes, storedDate!),
       };
       if (hasAnyDayActivity(snapshot)) {
         const content = buildDailySummaryText(snapshot);
@@ -425,10 +450,10 @@ export default function App() {
         );
       }
 
-      // Softly reset daily checkboxes while preserving custom lists, email, and TTS
+      // Softly reset daily checkboxes while preserving custom lists, notes archive, email, and TTS
       setCompass(createDefaultCompass());
       setPlan({ priority: '', optional1: '', optional2: '' });
-      setNotes([]);
+      // Keep `notes` intact across days so all saved texts stay available for .xls/.txt export.
       setFasting({ active: false, targetTimeHHMM: '12:00', targetTimestampMs: null });
       setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
       setHourlyHabits((prev) => prev.map((h) => ({ ...h, done: false })));
@@ -712,7 +737,7 @@ export default function App() {
       fasting,
       priorityHabits,
       hourlyHabits,
-      notes,
+      notes: getNotesForDateKey(notes, todayKey),
     });
     const filename = `ancla-resumen-${todayKey}.txt`;
     return triggerTextFileDownload(filename, content);
@@ -738,10 +763,10 @@ export default function App() {
     }
     setPendingExport(null);
 
-    // Reset daily checkmarks & fields while keeping editable habits, TTS, and email
+    // Reset daily checkmarks & fields while keeping editable habits, notes archive, TTS, and email
     setCompass(createDefaultCompass());
     setPlan({ priority: '', optional1: '', optional2: '' });
-    setNotes([]);
+    // Keep `notes` intact across days so all saved texts remain available for .xls/.txt export.
     setFasting({ active: false, targetTimeHHMM: '12:00', targetTimestampMs: null });
     setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
     setHourlyHabits((prev) => prev.map((h) => ({ ...h, done: false })));
@@ -752,8 +777,8 @@ export default function App() {
 
     showToast(
       ok
-        ? 'Resumen exportado a Descargas. Nuevo día listo para empezar con calma.'
-        : 'Nuevo día iniciado. (Tus listas, correo y voces se conservaron.)'
+        ? 'Resumen exportado. Nuevo día listo (tus textos guardados se conservan para exportar).'
+        : 'Nuevo día iniciado. Tus listas, textos, correo y voces se conservaron.'
     );
   };
 
@@ -1037,6 +1062,11 @@ export default function App() {
               dailyObjective={compass.objective || plan.priority}
               notes={notes}
               onSaveAndSendNote={(note) => setNotes((prev) => [note, ...prev])}
+              onUpdateNoteTags={(id, tags) =>
+                setNotes((prev) =>
+                  prev.map((n) => (n.id === id ? { ...n, tags } : n))
+                )
+              }
               onDeleteNote={(id) =>
                 setNotes((prev) => prev.filter((n) => n.id !== id))
               }
