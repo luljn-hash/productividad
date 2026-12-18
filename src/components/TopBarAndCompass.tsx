@@ -1,4 +1,12 @@
-import { Check, Clock, Download, PictureInPicture2, Sunset } from 'lucide-react';
+import {
+  Check,
+  Clock,
+  Download,
+  Moon,
+  PictureInPicture2,
+  Sun,
+  Sunset,
+} from 'lucide-react';
 import {
   DailyCompass,
   RoutineStep,
@@ -42,6 +50,8 @@ interface TopBarAndCompassProps {
   isPipOpen: boolean;
   onToggleFloating: () => void;
   showEveningReminder: boolean;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
 }
 
 export function TopBarAndCompass({
@@ -67,6 +77,8 @@ export function TopBarAndCompass({
   isPipOpen,
   onToggleFloating,
   showEveningReminder,
+  theme,
+  onToggleTheme,
 }: TopBarAndCompassProps) {
   const showProgressDots = currentStep >= 1 && currentStep <= 5;
 
@@ -144,6 +156,23 @@ export function TopBarAndCompass({
               </button>
             </div>
           ) : null}
+
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-pressed={theme === 'dark'}
+            aria-label={
+              theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'
+            }
+            title={theme === 'dark' ? 'Modo claro' : 'Modo oscuro'}
+            className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] text-[#4B514D] transition-colors cursor-pointer shrink-0"
+          >
+            {theme === 'dark' ? (
+              <Sun className="w-4 h-4 text-[#9AC0A8]" aria-hidden="true" />
+            ) : (
+              <Moon className="w-4 h-4 text-[#587864]" aria-hidden="true" />
+            )}
+          </button>
 
           <button
             type="button"

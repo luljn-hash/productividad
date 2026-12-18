@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HabitListTab } from './components/ActiveHabitsStrip';
+import { DashboardPanel } from './components/DashboardPanel';
 import { DayPlanner } from './components/DayPlanner';
 import { FloatingAnchor } from './components/FloatingAnchor';
 import { HabitsModal } from './components/HabitsModal';
@@ -51,11 +52,22 @@ import {
   shouldShowEveningReminder,
 } from './utils/dayPlanner';
 import {
+  DashboardMetrics,
+  ThemeMode,
+  YearlyGoals,
+  buildFullBackupXlsContent,
+  createDefaultMetrics,
+  createEmptyYearlyGoals,
+  parseFullBackupXlsContent,
+  upsertDailyHistoryEntry,
+} from './utils/dashboardBackup';
+import {
   DocumentPipApiLike,
   DocumentPipWindowLike,
   getActiveFloatingTimer,
   isDocumentPipSupported,
 } from './utils/floatingWidget';
+import { triggerFileDownload } from './utils/notesExport';
 import { cancelSpeech, speakMessageSpanish } from './utils/tts';
 
 const STORAGE_KEYS = {
@@ -72,6 +84,9 @@ const STORAGE_KEYS = {
   pendingExport: 'ancla_pending_export_v1',
   dayPlanner: 'ancla_day_planner_v1',
   pomodoroSession: 'ancla_pomodoro_session_v1',
+  yearlyGoals: 'ancla_yearly_goals_v1',
+  metrics: 'ancla_metrics_v1',
+  theme: 'ancla_theme_v1',
 } as const;
 
 interface PomodoroSession {
@@ -80,7 +95,7 @@ interface PomodoroSession {
   selectedHabitRef: string;
 }
 
-type MainViewMode = 'routine' | 'pomodoro';
+type MainViewMode = 'routine' | 'pomodoro' | 'dashboard';
 
 interface PendingExport {
   dateKey: string;
@@ -367,9 +382,74 @@ function readStoredPomodoroSession(): PomodoroSession {
   }
 }
 
+function readStoredTheme(): ThemeMode {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.theme);
+    if (raw === 'dark' || raw === 'light') return raw;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'light';
+}
+
+function readStoredYearlyGoals(): YearlyGoals {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.yearlyGoals);
+    if (!raw) return createEmptyYearlyGoals();
+    const parsed = JSON.parse(raw) as Partial<YearlyGoals>;
+    return {
+      weekly:
+        parsed.weekly && typeof parsed.weekly === 'object' ? parsed.weekly : {},
+      monthly:
+        parsed.monthly && typeof parsed.monthly === 'object'
+          ? parsed.monthly
+          : {},
+    };
+  } catch {
+    return createEmptyYearlyGoals();
+  }
+}
+
+function readStoredMetrics(): DashboardMetrics {
+  const defaults = createDefaultMetrics();
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.metrics);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<DashboardMetrics>;
+    return {
+      pomodoroCount:
+        typeof parsed.pomodoroCount === 'number' && parsed.pomodoroCount >= 0
+          ? Math.round(parsed.pomodoroCount)
+          : 0,
+      breathingCycles:
+        typeof parsed.breathingCycles === 'number' &&
+        parsed.breathingCycles >= 0
+          ? Math.round(parsed.breathingCycles)
+          : 0,
+      todayPomodoros:
+        typeof parsed.todayPomodoros === 'number' && parsed.todayPomodoros >= 0
+          ? Math.round(parsed.todayPomodoros)
+          : 0,
+      todayBreathingCycles:
+        typeof parsed.todayBreathingCycles === 'number' &&
+        parsed.todayBreathingCycles >= 0
+          ? Math.round(parsed.todayBreathingCycles)
+          : 0,
+      dailyHistory: Array.isArray(parsed.dailyHistory)
+        ? parsed.dailyHistory
+        : [],
+    };
+  } catch {
+    return defaults;
+  }
+}
+
 function getInitialViewMode(): MainViewMode {
   const params = new URLSearchParams(window.location.search);
-  return params.get('mode') === 'pomodoro' ? 'pomodoro' : 'routine';
+  const mode = params.get('mode');
+  if (mode === 'pomodoro') return 'pomodoro';
+  if (mode === 'dashboard') return 'dashboard';
+  return 'routine';
 }
 
 export default function App() {
@@ -447,6 +527,13 @@ export default function App() {
   const [pomodoroSession, setPomodoroSession] = useState<PomodoroSession>(() =>
     readStoredPomodoroSession()
   );
+  const [yearlyGoals, setYearlyGoals] = useState<YearlyGoals>(() =>
+    readStoredYearlyGoals()
+  );
+  const [metrics, setMetrics] = useState<DashboardMetrics>(() =>
+    readStoredMetrics()
+  );
+  const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
 
   const [floatingExpanded, setFloatingExpanded] = useState<boolean>(false);
   const [pipWindow, setPipWindow] = useState<DocumentPipWindowLike | null>(null);
@@ -529,7 +616,28 @@ export default function App() {
         );
       }
 
-      // Softly reset daily checkboxes while preserving custom lists, notes archive, email, and TTS
+      // Archive the day's summary into Dashboard history before resetting daily checkboxes
+      if (hasAnyDayActivity(snapshot) || metrics.todayPomodoros > 0 || metrics.todayBreathingCycles > 0) {
+        setMetrics((prev) => ({
+          ...prev,
+          todayPomodoros: 0,
+          todayBreathingCycles: 0,
+          dailyHistory: upsertDailyHistoryEntry(prev.dailyHistory, {
+            dateKey: storedDate!,
+            objective: compass.objective.trim(),
+            objectiveDone: compass.objectiveDone,
+            priorityDone: priorityHabits.filter((h) => h.done).length,
+            priorityTotal: priorityHabits.length,
+            hourlyDone: hourlyHabits.filter((h) => h.done).length,
+            hourlyTotal: hourlyHabits.length,
+            pomodoros: prev.todayPomodoros,
+            breathingCycles: prev.todayBreathingCycles,
+            notesCount: getNotesForDateKey(notes, storedDate!).length,
+          }),
+        }));
+      }
+
+      // Softly reset daily checkboxes while preserving custom lists, notes archive, goals, metrics, email, and TTS
       setCompass(createDefaultCompass());
       setPlan({ priority: '', optional1: '', optional2: '' });
       setPlannerEntries({});
@@ -554,6 +662,8 @@ export default function App() {
     hourlyHabits,
     notes,
     plannerEntries,
+    metrics.todayPomodoros,
+    metrics.todayBreathingCycles,
     showToast,
   ]);
 
@@ -696,10 +806,19 @@ export default function App() {
     return () => window.clearInterval(intervalId);
   }, [isRunning]);
 
-  // TTS halfway and completion milestones for routine timers
+  // TTS halfway and completion milestones + automatic breathing cycle counter
   useEffect(() => {
     const prev = prevSecondsRef.current;
     prevSecondsRef.current = secondsLeft;
+
+    const ended = shouldTriggerEndTts(prev, secondsLeft);
+    if (ended && step === 1) {
+      setMetrics((m) => ({
+        ...m,
+        breathingCycles: m.breathingCycles + 1,
+        todayBreathingCycles: m.todayBreathingCycles + 1,
+      }));
+    }
 
     if (!ttsConfig.enabled) {
       return;
@@ -719,14 +838,14 @@ export default function App() {
         speakMessageSpanish(msg);
         showToast(`Mitad del tiempo: "${msg}"`);
       }
-    } else if (shouldTriggerEndTts(prev, secondsLeft)) {
+    } else if (ended) {
       const msg = ttsConfig.endMessage.trim();
       if (msg) {
         speakMessageSpanish(msg);
         showToast(`Tiempo finalizado: "${msg}"`);
       }
     }
-  }, [secondsLeft, totalSeconds, ttsConfig, showToast]);
+  }, [secondsLeft, totalSeconds, step, ttsConfig, showToast]);
 
   // Adjustable Pomodoro countdown tick
   useEffect(() => {
@@ -746,10 +865,19 @@ export default function App() {
     return () => window.clearInterval(intervalId);
   }, [pomodoroRunning]);
 
-  // TTS halfway and completion milestones for Pomodoro
+  // TTS halfway and completion milestones + automatic Pomodoro counter
   useEffect(() => {
     const prev = pomodoroPrevSecondsRef.current;
     pomodoroPrevSecondsRef.current = pomodoroSecondsLeft;
+
+    const ended = shouldTriggerEndTts(prev, pomodoroSecondsLeft);
+    if (ended) {
+      setMetrics((m) => ({
+        ...m,
+        pomodoroCount: m.pomodoroCount + 1,
+        todayPomodoros: m.todayPomodoros + 1,
+      }));
+    }
 
     if (!ttsConfig.enabled) {
       return;
@@ -769,7 +897,7 @@ export default function App() {
         speakMessageSpanish(msg);
         showToast(`Pomodoro (mitad): "${msg}"`);
       }
-    } else if (shouldTriggerEndTts(prev, pomodoroSecondsLeft)) {
+    } else if (ended) {
       const msg = ttsConfig.endMessage.trim();
       if (msg) {
         speakMessageSpanish(msg);
@@ -832,6 +960,115 @@ export default function App() {
     }
   }, [pomodoroSession]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.yearlyGoals,
+        JSON.stringify(yearlyGoals)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [yearlyGoals]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.metrics, JSON.stringify(metrics));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [metrics]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.theme, theme);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [theme]);
+
+  const handleExportFullBackup = useCallback(() => {
+    const todayKey = getLocalDateKey();
+    const content = buildFullBackupXlsContent({
+      version: 1,
+      exportedAtISO: new Date().toISOString(),
+      theme,
+      activeDate: todayKey,
+      recipientEmail,
+      pomodoroMinutes,
+      compass,
+      plan,
+      ttsConfig,
+      priorityHabits,
+      hourlyHabits,
+      notes,
+      plannerEntries,
+      yearlyGoals,
+      metrics,
+    });
+    const ok = triggerFileDownload(
+      `ancla-respaldo-completo-${todayKey}.xls`,
+      content,
+      'application/vnd.ms-excel;charset=utf-8'
+    );
+    showToast(
+      ok
+        ? 'Respaldo Excel completo descargado. Guárdalo para no perder tu avance.'
+        : 'No se pudo iniciar la descarga en este navegador.'
+    );
+  }, [
+    theme,
+    recipientEmail,
+    pomodoroMinutes,
+    compass,
+    plan,
+    ttsConfig,
+    priorityHabits,
+    hourlyHabits,
+    notes,
+    plannerEntries,
+    yearlyGoals,
+    metrics,
+    showToast,
+  ]);
+
+  const handleImportFullBackup = useCallback(
+    (xmlContent: string) => {
+      try {
+        const imported = parseFullBackupXlsContent(xmlContent);
+        setTheme(imported.theme);
+        setRecipientEmail(imported.recipientEmail);
+        setPomodoroMinutes(imported.pomodoroMinutes);
+        setPomodoroSecondsLeft(imported.pomodoroMinutes * 60);
+        setPomodoroTotalSeconds(imported.pomodoroMinutes * 60);
+        setCompass(imported.compass);
+        setPlan(imported.plan);
+        setTtsConfig(imported.ttsConfig);
+        if (imported.priorityHabits.length > 0) {
+          setPriorityHabits(imported.priorityHabits);
+        }
+        if (imported.hourlyHabits.length > 0) {
+          setHourlyHabits(imported.hourlyHabits);
+        }
+        setNotes(imported.notes);
+        setPlannerEntries(imported.plannerEntries);
+        setYearlyGoals(imported.yearlyGoals);
+        setMetrics(imported.metrics);
+        showToast(
+          `Respaldo importado: ${imported.notes.length} textos, ${imported.metrics.pomodoroCount} pomodoros, ${imported.metrics.breathingCycles} ciclos y ${imported.metrics.dailyHistory.length} días.`
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo importar este archivo Excel.'
+        );
+      }
+    },
+    [showToast]
+  );
+
   const exportCurrentDayToDownloads = useCallback((): boolean => {
     const todayKey = getLocalDateKey();
     const content = buildDailySummaryText({
@@ -868,7 +1105,26 @@ export default function App() {
     }
     setPendingExport(null);
 
-    // Reset daily checkmarks & fields while keeping editable habits, notes archive, TTS, and email
+    // Record today's snapshot in Dashboard history before resetting daily checkmarks
+    setMetrics((prev) => ({
+      ...prev,
+      todayPomodoros: 0,
+      todayBreathingCycles: 0,
+      dailyHistory: upsertDailyHistoryEntry(prev.dailyHistory, {
+        dateKey: todayKey,
+        objective: compass.objective.trim(),
+        objectiveDone: compass.objectiveDone,
+        priorityDone: priorityHabits.filter((h) => h.done).length,
+        priorityTotal: priorityHabits.length,
+        hourlyDone: hourlyHabits.filter((h) => h.done).length,
+        hourlyTotal: hourlyHabits.length,
+        pomodoros: prev.todayPomodoros,
+        breathingCycles: prev.todayBreathingCycles,
+        notesCount: getNotesForDateKey(notes, todayKey).length,
+      }),
+    }));
+
+    // Reset daily checkmarks & fields while keeping editable habits, notes archive, goals, metrics, TTS, and email
     setCompass(createDefaultCompass());
     setPlan({ priority: '', optional1: '', optional2: '' });
     setPlannerEntries({});
@@ -884,8 +1140,8 @@ export default function App() {
 
     showToast(
       ok
-        ? 'Resumen exportado. Nuevo día listo (tus textos guardados se conservan para exportar).'
-        : 'Nuevo día iniciado. Tus listas, textos, correo y voces se conservaron.'
+        ? 'Resumen exportado y guardado en tu Dashboard. Nuevo día listo.'
+        : 'Nuevo día iniciado. Tu historial, textos y objetivos se conservaron.'
     );
   };
 
@@ -945,7 +1201,7 @@ export default function App() {
   const floatingTimer = useMemo(
     () =>
       getActiveFloatingTimer({
-        viewMode,
+        viewMode: viewMode === 'pomodoro' ? 'pomodoro' : 'routine',
         step,
         routineRunning: isRunning,
         routineSecondsLeft: secondsLeft,
@@ -1083,6 +1339,10 @@ export default function App() {
           getTimeOverrideMinutesFromSearch(window.location.search) ??
             currentMinutesOfDay
         )}
+        theme={theme}
+        onToggleTheme={() =>
+          setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
+        }
       />
 
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24">
@@ -1120,9 +1380,92 @@ export default function App() {
               >
                 Pomodoro ({pomodoroMinutes} min)
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'dashboard'}
+                onClick={() => setViewMode('dashboard')}
+                className={`min-h-[40px] rounded-full px-4 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === 'dashboard'
+                    ? 'bg-white text-[#2D312E] shadow-xs'
+                    : 'text-[#656C67] hover:text-[#2D312E]'
+                }`}
+              >
+                Dashboard
+              </button>
             </div>
 
-            {viewMode === 'routine' ? (
+            {viewMode === 'dashboard' ? (
+              <DashboardPanel
+                metrics={metrics}
+                priorityHabits={priorityHabits}
+                hourlyHabits={hourlyHabits}
+                notesCount={notes.length}
+                yearlyGoals={yearlyGoals}
+                onUpdateMonthlyGoal={(year, monthIndex, patch) => {
+                  const yearKey = String(year);
+                  const periodKey = String(monthIndex);
+                  setYearlyGoals((prev) => {
+                    const prevYear = prev.monthly[yearKey] ?? {};
+                    const current = prevYear[periodKey] ?? { text: '', done: false };
+                    return {
+                      ...prev,
+                      monthly: {
+                        ...prev.monthly,
+                        [yearKey]: {
+                          ...prevYear,
+                          [periodKey]: {
+                            text: patch.text ?? current.text,
+                            done: patch.done ?? current.done,
+                          },
+                        },
+                      },
+                    };
+                  });
+                }}
+                onUpdateWeeklyGoal={(year, weekNum, patch) => {
+                  const yearKey = String(year);
+                  const periodKey = String(weekNum);
+                  setYearlyGoals((prev) => {
+                    const prevYear = prev.weekly[yearKey] ?? {};
+                    const current = prevYear[periodKey] ?? { text: '', done: false };
+                    return {
+                      ...prev,
+                      weekly: {
+                        ...prev.weekly,
+                        [yearKey]: {
+                          ...prevYear,
+                          [periodKey]: {
+                            text: patch.text ?? current.text,
+                            done: patch.done ?? current.done,
+                          },
+                        },
+                      },
+                    };
+                  });
+                }}
+                onAdjustPomodoroCount={(delta) =>
+                  setMetrics((prev) => ({
+                    ...prev,
+                    pomodoroCount: Math.max(0, prev.pomodoroCount + delta),
+                    todayPomodoros: Math.max(0, prev.todayPomodoros + delta),
+                  }))
+                }
+                onAdjustBreathingCycles={(delta) =>
+                  setMetrics((prev) => ({
+                    ...prev,
+                    breathingCycles: Math.max(0, prev.breathingCycles + delta),
+                    todayBreathingCycles: Math.max(
+                      0,
+                      prev.todayBreathingCycles + delta
+                    ),
+                  }))
+                }
+                onExportFullBackup={handleExportFullBackup}
+                onImportFullBackup={handleImportFullBackup}
+                onShowToast={showToast}
+              />
+            ) : viewMode === 'routine' ? (
               <RoutineStepCard
                 step={step}
                 energy={energy}

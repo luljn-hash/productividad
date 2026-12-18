@@ -23,14 +23,133 @@
     font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    transition: background-color 180ms ease, color 180ms ease;
   }
 
   button,
   a,
   input,
-  textarea {
+  textarea,
+  select {
     outline-color: #6B8E78;
   }
+}
+
+/* Warm, anti-stress forest-charcoal Dark Mode */
+html.dark,
+html.dark body {
+  background-color: #151816;
+  color: #ECEAE4;
+  color-scheme: dark;
+}
+
+html.dark .bg-\[\#F7F5F0\] {
+  background-color: #151816;
+}
+html.dark .bg-white,
+html.dark .bg-white\/95 {
+  background-color: #1E2320;
+}
+html.dark .bg-\[\#FAF8F4\],
+html.dark .bg-\[\#FAF8F4\]\/80,
+html.dark .focus\:bg-white\/90:focus {
+  background-color: #262C28;
+}
+html.dark .bg-\[\#ECE8DF\] {
+  background-color: #2A312C;
+}
+html.dark .bg-\[\#F2EFE7\] {
+  background-color: #242A25;
+}
+html.dark .bg-\[\#ECF2EE\],
+html.dark .bg-\[\#ECF2EE\]\/80,
+html.dark .bg-\[\#F5F8F6\] {
+  background-color: #223027;
+}
+html.dark .bg-\[\#DCE6DF\] {
+  background-color: #2C3931;
+}
+html.dark .hover\:bg-\[\#FAF8F4\]:hover,
+html.dark .hover\:bg-\[\#FAF8F4\]\/80:hover,
+html.dark .hover\:bg-\[\#F2EFE7\]:hover,
+html.dark .hover\:bg-\[\#EFECE4\]:hover,
+html.dark .hover\:bg-\[\#ECE8DF\]:hover {
+  background-color: #2F3731;
+}
+html.dark .hover\:bg-\[\#EAF1EC\]:hover,
+html.dark .hover\:bg-\[\#DFEBE3\]:hover {
+  background-color: #2B3B31;
+}
+
+/* Primary dark pill buttons stay legible and grounded in dark mode */
+html.dark .bg-\[\#2D312E\] {
+  background-color: #364139;
+}
+html.dark .hover\:bg-\[\#1F2220\]:hover {
+  background-color: #414F45;
+}
+
+/* Warm muted hairline borders */
+html.dark .border-\[\#E7E3DA\],
+html.dark .border-\[\#E5E1D8\],
+html.dark .border-\[\#E2DDD2\],
+html.dark .border-\[\#E0DCD2\],
+html.dark .border-\[\#EDE9DF\],
+html.dark .border-\[\#F0ECE3\],
+html.dark .border-\[\#F2EEE5\],
+html.dark .border-\[\#DFD8C8\],
+html.dark .border-\[\#D8D3C8\],
+html.dark .border-\[\#DCD7CC\],
+html.dark .border-\[\#D6D0C4\],
+html.dark .border-\[\#CFCAC0\],
+html.dark .border-\[\#D4CFC5\],
+html.dark .border-\[\#3F4540\] {
+  border-color: #343D37;
+}
+html.dark .divide-\[\#F2EEE5\] > * {
+  border-color: #2C342F;
+}
+html.dark .border-\[\#C9D9CE\],
+html.dark .border-\[\#DDE5DF\],
+html.dark .border-\[\#D9DFDA\] {
+  border-color: #3B5244;
+}
+
+/* High-contrast warm text tokens */
+html.dark .text-\[\#2D312E\] {
+  color: #ECEAE4;
+}
+html.dark .text-\[\#4B514D\],
+html.dark .text-\[\#4A524C\],
+html.dark .text-\[\#5F6962\] {
+  color: #C7CDC8;
+}
+html.dark .text-\[\#656C67\],
+html.dark .text-\[\#757C77\],
+html.dark .text-\[\#7A817C\],
+html.dark .text-\[\#8A8F8B\],
+html.dark .text-\[\#6E5C49\] {
+  color: #9DA6A0;
+}
+html.dark .text-\[\#466351\],
+html.dark .text-\[\#2F4A39\],
+html.dark .text-\[\#587864\],
+html.dark .text-\[\#6B8E78\],
+html.dark .text-\[\#7C6A54\] {
+  color: #9AC0A8;
+}
+html.dark .hover\:text-\[\#2D312E\]:hover {
+  color: #FFFFFF;
+}
+html.dark .placeholder\:text-\[\#A39E93\]::placeholder,
+html.dark .placeholder\:text-\[\#ACA79D\]::placeholder,
+html.dark .placeholder\:text-\[\#B4B0A6\]::placeholder {
+  color: #77817A;
+}
+
+/* Circular countdown ring subtle track in dark mode */
+html.dark circle[stroke="#EAE6DD"] {
+  stroke: #323B35;
 }
 
 @keyframes gentleFadeIn {
