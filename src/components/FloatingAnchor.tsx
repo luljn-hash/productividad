@@ -7,6 +7,7 @@ import {
   Pause,
   PictureInPicture2,
   Play,
+  Sunset,
   X,
 } from 'lucide-react';
 import {
@@ -14,6 +15,7 @@ import {
   formatTime12Hour,
   formatTimeMMSS,
 } from '../utils/anclaLogic';
+import { EVENING_REMINDER_MESSAGE } from '../utils/dayPlanner';
 import {
   ActiveFloatingTimer,
   DocumentPipWindowLike,
@@ -35,6 +37,7 @@ interface FloatingAnchorProps {
   fastingTargetTimeHHMM: string;
   fastingRemainingSeconds: number;
   dailyObjective: string;
+  showEveningReminder: boolean;
   priorityActive: {
     habit: PriorityHabit | null;
     doneCount: number;
@@ -185,6 +188,40 @@ const PIP_STYLES = `
     padding: 5px 9px;
     font-variant-numeric: tabular-nums;
   }
+  .pip-evening {
+    font-size: 11px;
+    font-weight: 600;
+    color: #4A3E30;
+    background: #F2EFE7;
+    border: 1px solid #DFD8C8;
+    border-radius: 10px;
+    padding: 6px 9px;
+    line-height: 1.3;
+  }
+  .pip-objective {
+    background: #FFFFFF;
+    border: 1px solid #E7E3DA;
+    border-radius: 12px;
+    padding: 7px 10px;
+  }
+  .pip-objective-label {
+    font-size: 10px;
+    font-weight: 600;
+    color: #587864;
+    margin-bottom: 2px;
+  }
+  .pip-objective-text {
+    font-size: 12px;
+    font-weight: 500;
+    color: #2D312E;
+    line-height: 1.3;
+    word-break: break-word;
+  }
+  .pip-objective-empty {
+    font-size: 11px;
+    color: #8A8F8B;
+    font-style: italic;
+  }
 `;
 
 function readStoredPosition(): FloatingPosition | null {
@@ -211,6 +248,7 @@ export function FloatingAnchor({
   fastingTargetTimeHHMM,
   fastingRemainingSeconds,
   dailyObjective,
+  showEveningReminder,
   priorityActive,
   hourlyActive,
   onTogglePriorityHabit,
@@ -343,6 +381,21 @@ export function FloatingAnchor({
             </button>
           </div>
 
+          {showEveningReminder ? (
+            <div className="pip-evening" role="note">
+              {EVENING_REMINDER_MESSAGE}
+            </div>
+          ) : null}
+
+          <div className="pip-objective">
+            <div className="pip-objective-label">Objetivo del día</div>
+            {dailyObjective.trim() ? (
+              <div className="pip-objective-text">{dailyObjective.trim()}</div>
+            ) : (
+              <div className="pip-objective-empty">Sin objetivo definido aún</div>
+            )}
+          </div>
+
           <div className="pip-timer-card">
             <div>
               <div className="pip-label">{timer.label}</div>
@@ -380,7 +433,7 @@ export function FloatingAnchor({
                 {priorityActive.habit.done ? '✓' : ''}
               </span>
               <span className="pip-habit-text">
-                <div className="pip-habit-meta">Hábito clave</div>
+                <div className="pip-habit-meta">Hábito fundamental</div>
                 <div className="pip-habit-title">{priorityActive.habit.text}</div>
               </span>
             </button>
@@ -476,11 +529,39 @@ export function FloatingAnchor({
             </div>
 
             <div className="p-3 space-y-2.5">
-              {dailyObjective.trim() ? (
-                <p className="text-[11px] text-[#656C67] truncate">
-                  Hoy: <span className="text-[#2D312E] font-medium">{dailyObjective.trim()}</span>
-                </p>
+              {showEveningReminder ? (
+                <div
+                  role="note"
+                  data-testid="floating-evening-reminder"
+                  className="rounded-xl bg-[#F2EFE7] border border-[#DFD8C8] px-2.5 py-2 flex items-start gap-2 text-[11px] text-[#2D312E]"
+                >
+                  <Sunset
+                    className="w-3.5 h-3.5 text-[#7C6A54] shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <span className="font-medium leading-snug">
+                    {EVENING_REMINDER_MESSAGE}
+                  </span>
+                </div>
               ) : null}
+
+              <div
+                data-testid="floating-daily-objective"
+                className="rounded-xl bg-[#FAF8F4] border border-[#EDE9DF] px-2.5 py-2"
+              >
+                <p className="text-[10px] font-medium text-[#587864]">
+                  Objetivo del día
+                </p>
+                {dailyObjective.trim() ? (
+                  <p className="text-xs font-medium text-[#2D312E] leading-snug line-clamp-3 break-words mt-0.5">
+                    {dailyObjective.trim()}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-[#8A8F8B] mt-0.5">
+                    Sin objetivo definido aún
+                  </p>
+                )}
+              </div>
 
               <div className="rounded-xl bg-[#FAF8F4] border border-[#EDE9DF] px-3 py-2.5 flex items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -549,9 +630,9 @@ export function FloatingAnchor({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-[10px] font-medium text-[#587864]">
-                      Hábito clave
+                      Hábito fundamental
                     </span>
-                    <span className="block text-xs text-[#2D312E] truncate">
+                    <span className="block text-xs text-[#2D312E] leading-snug line-clamp-2">
                       {priorityActive.habit.text}
                     </span>
                   </span>

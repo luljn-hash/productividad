@@ -64,23 +64,24 @@ export function ActiveHabitsStrip({
 
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 text-[11px] text-[#656C67]">
-            <span className="font-medium text-[#587864]">Hábito clave</span>
+            <span className="font-medium text-[#587864]">Hábito fundamental</span>
             <span aria-hidden="true">·</span>
             <span className="tabular-nums">
               {priorityActive.doneCount}/{priorityActive.totalCount}
             </span>
           </div>
           <p
-            className={`text-sm font-medium truncate ${
+            className={`text-sm font-medium leading-snug line-clamp-2 break-words ${
               priorityActive.allDone ? 'text-[#656C67]' : 'text-[#2D312E]'
             }`}
+            title={priorityActive.habit && !priorityActive.allDone ? priorityActive.habit.text : undefined}
             data-testid="active-priority-habit-text"
           >
             {priorityActive.habit
               ? priorityActive.allDone
-                ? 'Todos los hábitos clave completados'
+                ? 'Todos los hábitos fundamentales completados'
                 : priorityActive.habit.text
-              : 'Agrega tu primer hábito prioritario'}
+              : 'Agrega tu primer hábito fundamental'}
           </p>
         </div>
 
@@ -136,9 +137,10 @@ export function ActiveHabitsStrip({
             </span>
           </div>
           <p
-            className={`text-sm font-medium truncate ${
+            className={`text-sm font-medium leading-snug line-clamp-2 break-words ${
               hourlyActive.allDone ? 'text-[#656C67]' : 'text-[#2D312E]'
             }`}
+            title={hourlyActive.habit && !hourlyActive.allDone ? hourlyActive.habit.text : undefined}
             data-testid="active-hourly-habit-text"
           >
             {hourlyActive.habit

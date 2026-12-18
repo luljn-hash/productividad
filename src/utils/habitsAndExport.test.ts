@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_HOURLY_HABITS,
+  DEFAULT_PRIORITY_HABITS,
   buildDailySummaryText,
   clampPomodoroMinutes,
   getActiveHourlyHabit,
   getActivePriorityHabit,
   getLocalDateKey,
+  isLegacyDefaultHourlyHabits,
+  isLegacyDefaultPriorityHabits,
   parseTimeToMinutes,
   shouldAutoRolloverDay,
   sortHourlyHabits,
@@ -101,3 +105,50 @@ test('buildDailySummaryText exports Spanish report with goals, habits, fasting, 
   assert.ok(text.includes('[x] 8:00 AM · Luz'));
   assert.ok(text.includes('Simplificar pantallas'));
 });
+
+test('default habits include fundamentals, language swap, dance, and 8pm shower reminder', () => {
+  assert.equal(DEFAULT_PRIORITY_HABITS.length, 9);
+  assert.ok(DEFAULT_PRIORITY_HABITS.some((h) => h.text.includes('Cargar libro')));
+  assert.ok(DEFAULT_PRIORITY_HABITS.some((h) => h.text.includes('Mover el cuerpo')));
+  assert.ok(DEFAULT_PRIORITY_HABITS.some((h) => h.text.includes('Ocheando (15 minutos)')));
+
+  assert.equal(DEFAULT_HOURLY_HABITS.length, 5);
+  assert.ok(
+    DEFAULT_HOURLY_HABITS.some((h) => h.text.includes('Cambiar insta por 5 minutos de idioma'))
+  );
+  assert.ok(DEFAULT_HOURLY_HABITS.some((h) => h.text.includes('Paso de baile (5 minutos)')));
+  const showerHabit = DEFAULT_HOURLY_HABITS.find((h) => h.text.includes('Pensar en bañarme'));
+  assert.ok(showerHabit);
+  assert.equal(showerHabit?.timeHHMM, '20:00');
+});
+
+test('legacy default detection upgrades untouched old defaults without overwriting edits', () => {
+  const oldPriority = [
+    { id: 'ph-1', text: 'Hidratarme al despertar (un vaso de agua)', done: true },
+    { id: 'ph-2', text: 'Avanzar 1 bloque de enfoque sin distracciones', done: false },
+    { id: 'ph-3', text: 'Mover el cuerpo al menos 20 minutos', done: false },
+    { id: 'ph-4', text: 'Caminar o respirar sin teléfono', done: false },
+    { id: 'ph-5', text: 'Preparar un descanso tranquilo (7–8 h)', done: false },
+  ];
+  assert.equal(isLegacyDefaultPriorityHabits(oldPriority), true);
+  assert.equal(
+    isLegacyDefaultPriorityHabits([{ ...oldPriority[0], text: 'Personalizado' }, ...oldPriority.slice(1)]),
+    false
+  );
+  assert.equal(isLegacyDefaultPriorityHabits(DEFAULT_PRIORITY_HABITS), false);
+
+  const oldHourly = [
+    { id: 'hh-1', timeHHMM: '08:00', text: 'Luz natural y agua fresca', done: false },
+    { id: 'hh-2', timeHHMM: '11:00', text: 'Pausa visual y estirar hombros', done: true },
+    { id: 'hh-3', timeHHMM: '14:00', text: 'Comida con calma, sin pantallas', done: false },
+    { id: 'hh-4', timeHHMM: '17:00', text: 'Cierre ligero y revisar pendientes', done: false },
+    { id: 'hh-5', timeHHMM: '20:00', text: 'Bajar luces y soltar el teléfono', done: false },
+  ];
+  assert.equal(isLegacyDefaultHourlyHabits(oldHourly), true);
+  assert.equal(
+    isLegacyDefaultHourlyHabits([{ ...oldHourly[0], timeHHMM: '09:00' }, ...oldHourly.slice(1)]),
+    false
+  );
+  assert.equal(isLegacyDefaultHourlyHabits(DEFAULT_HOURLY_HABITS), false);
+});
+

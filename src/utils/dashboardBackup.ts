@@ -26,6 +26,7 @@ export interface DailyHistoryEntry {
   pomodoros: number;
   breathingCycles: number;
   notesCount: number;
+  completedHabitIds?: string[];
 }
 
 export interface DashboardMetrics {
@@ -224,6 +225,7 @@ export function buildFullBackupXlsContent(payload: AnclaBackupPayload): string {
       xmlCell(h.pomodoros),
       xmlCell(h.breathingCycles),
       xmlCell(h.notesCount),
+      xmlCell((h.completedHabitIds ?? []).join(',')),
     ]),
   ]);
 
@@ -343,7 +345,7 @@ ${buildWorksheetXml(
 )}
 ${buildWorksheetXml(
   'Historial Diario',
-  [90, 220, 60, 80, 80, 80, 80, 80, 90, 70],
+  [90, 220, 60, 80, 80, 80, 80, 80, 90, 70, 220],
   [
     'Fecha',
     'Objetivo',
@@ -355,6 +357,7 @@ ${buildWorksheetXml(
     'Pomodoros',
     'Respiracion',
     'Notas',
+    'HabitosHechosIds',
   ],
   historyRows
 )}
@@ -453,7 +456,11 @@ export function parseFullBackupXlsContent(xml: string): AnclaBackupPayload {
   const dailyHistory: DailyHistoryEntry[] = [];
   for (const row of parseWorksheetRows(xml, 'Historial Diario')) {
     if (!row[0]) continue;
-    dailyHistory.push({
+    const rawIds = (row[10] ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const entry: DailyHistoryEntry = {
       dateKey: row[0].trim(),
       objective: row[1] ?? '',
       objectiveDone: toBool(row[2]),
@@ -464,7 +471,11 @@ export function parseFullBackupXlsContent(xml: string): AnclaBackupPayload {
       pomodoros: toInt(row[7]),
       breathingCycles: toInt(row[8]),
       notesCount: toInt(row[9]),
-    });
+    };
+    if (rawIds.length > 0) {
+      entry.completedHabitIds = rawIds;
+    }
+    dailyHistory.push(entry);
   }
 
   const yearlyGoals = createEmptyYearlyGoals();
@@ -584,3 +595,254 @@ export function parseFullBackupXlsContent(xml: string): AnclaBackupPayload {
     },
   };
 }
+
+export type HabitEstablishmentStatus =
+  | 'collecting'
+  | 'established'
+  | 'forming'
+  | 'needs_support';
+
+export type HabitTrend = 'up' | 'steady' | 'down' | 'none';
+
+export interface HabitInsightSummary {
+  status: HabitEstablishmentStatus;
+  label: string;
+  explanation: string;
+  averagePct: number;
+  daysEvaluated: number;
+  consistentDays: number;
+  trend: HabitTrend;
+}
+
+export interface HabitEvaluationResult {
+  overall: HabitInsightSummary;
+  priority: HabitInsightSummary;
+  hourly: HabitInsightSummary;
+  recentDays: Array<{ dateKey: string; pct: number; isToday?: boolean }>;
+}
+
+export interface IndividualHabitStatus {
+  id: string;
+  text: string;
+  doneToday: boolean;
+  doneDays: number;
+  trackedDays: number;
+  ratePct: number;
+  status: HabitEstablishmentStatus;
+  statusLabel: string;
+}
+
+function ratioPct(done: number, total: number): number {
+  if (total <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((done / total) * 100)));
+}
+
+function computeTrend(chronologicalPcts: number[]): HabitTrend {
+  if (chronologicalPcts.length < 4) return 'none';
+  const mid = Math.floor(chronologicalPcts.length / 2);
+  const firstHalf = chronologicalPcts.slice(0, mid);
+  const secondHalf = chronologicalPcts.slice(mid);
+  const avg = (arr: number[]) =>
+    arr.length > 0 ? arr.reduce((sum, v) => sum + v, 0) / arr.length : 0;
+  const delta = avg(secondHalf) - avg(firstHalf);
+  if (delta >= 10) return 'up';
+  if (delta <= -10) return 'down';
+  return 'steady';
+}
+
+function summarizeSeries(
+  chronologicalPcts: number[],
+  subject: 'overall' | 'priority' | 'hourly'
+): HabitInsightSummary {
+  const daysEvaluated = chronologicalPcts.length;
+  const averagePct =
+    daysEvaluated > 0
+      ? Math.round(
+          chronologicalPcts.reduce((sum, v) => sum + v, 0) / daysEvaluated
+        )
+      : 0;
+  const consistentDays = chronologicalPcts.filter((v) => v >= 60).length;
+  const trend = computeTrend(chronologicalPcts);
+
+  if (daysEvaluated < 3) {
+    const missing = 3 - daysEvaluated;
+    return {
+      status: 'collecting',
+      label: 'Juntando datos',
+      explanation:
+        daysEvaluated === 0
+          ? 'Cierra al menos 3 días para ver si el hábito se está estableciendo.'
+          : `Van ${daysEvaluated} día${daysEvaluated === 1 ? '' : 's'} registrado${daysEvaluated === 1 ? '' : 's'}. Faltan ${missing} para ver la tendencia.`,
+      averagePct,
+      daysEvaluated,
+      consistentDays,
+      trend,
+    };
+  }
+
+  if (daysEvaluated >= 7 && averagePct >= 75 && consistentDays >= 5) {
+    const noun =
+      subject === 'priority'
+        ? 'Tus hábitos fundamentales muestran'
+        : subject === 'hourly'
+          ? 'Tus hábitos por hora muestran'
+          : 'Tu rutina muestra';
+    return {
+      status: 'established',
+      label: 'Establecido',
+      explanation: `${noun} constancia real (${consistentDays}/${daysEvaluated} días firmes). Ya va tomando piloto automático.`,
+      averagePct,
+      daysEvaluated,
+      consistentDays,
+      trend,
+    };
+  }
+
+  if (averagePct >= 50 || trend === 'up') {
+    const hint =
+      trend === 'up' && averagePct < 50
+        ? 'Viene subiendo respecto a tus primeros días. Sigue con pasos cortos.'
+        : 'Va tomando forma. Mantener el ritmo unos días más ayudará a fijarlo.';
+    return {
+      status: 'forming',
+      label: 'En consolidación',
+      explanation: hint,
+      averagePct,
+      daysEvaluated,
+      consistentDays,
+      trend,
+    };
+  }
+
+  return {
+    status: 'needs_support',
+    label: 'Sin establecer aún',
+    explanation:
+      'Todavía cuesta sostenerlo. Prueba hacerlo más pequeño o enfocarte solo en 1 hábito esta semana.',
+    averagePct,
+    daysEvaluated,
+    consistentDays,
+    trend,
+  };
+}
+
+export function evaluateHabitEstablishment(
+  history: DailyHistoryEntry[],
+  liveToday?: {
+    dateKey: string;
+    priorityDone: number;
+    priorityTotal: number;
+    hourlyDone: number;
+    hourlyTotal: number;
+  }
+): HabitEvaluationResult {
+  const recentHistory = [...history]
+    .sort((a, b) => a.dateKey.localeCompare(b.dateKey))
+    .slice(-14);
+
+  const combined: Array<{
+    dateKey: string;
+    priorityDone: number;
+    priorityTotal: number;
+    hourlyDone: number;
+    hourlyTotal: number;
+    isToday?: boolean;
+  }> = recentHistory.map((item) => ({
+    dateKey: item.dateKey,
+    priorityDone: item.priorityDone,
+    priorityTotal: item.priorityTotal,
+    hourlyDone: item.hourlyDone,
+    hourlyTotal: item.hourlyTotal,
+  }));
+
+  if (liveToday) {
+    const hasLiveProgress =
+      liveToday.priorityDone > 0 || liveToday.hourlyDone > 0;
+    const alreadyInHistory = combined.some(
+      (item) => item.dateKey === liveToday.dateKey
+    );
+    if (hasLiveProgress && !alreadyInHistory) {
+      combined.push({ ...liveToday, isToday: true });
+    }
+  }
+
+  const windowItems = combined.slice(-14);
+  const overallPcts = windowItems.map((d) =>
+    ratioPct(d.priorityDone + d.hourlyDone, d.priorityTotal + d.hourlyTotal)
+  );
+  const priorityPcts = windowItems
+    .filter((d) => d.priorityTotal > 0)
+    .map((d) => ratioPct(d.priorityDone, d.priorityTotal));
+  const hourlyPcts = windowItems
+    .filter((d) => d.hourlyTotal > 0)
+    .map((d) => ratioPct(d.hourlyDone, d.hourlyTotal));
+
+  return {
+    overall: summarizeSeries(overallPcts, 'overall'),
+    priority: summarizeSeries(priorityPcts, 'priority'),
+    hourly: summarizeSeries(hourlyPcts, 'hourly'),
+    recentDays: windowItems.map((d, idx) => ({
+      dateKey: d.dateKey,
+      pct: overallPcts[idx],
+      isToday: d.isToday,
+    })),
+  };
+}
+
+export function evaluateIndividualHabitEstablishment(
+  habits: Array<{ id: string; text: string; done: boolean }>,
+  history: DailyHistoryEntry[],
+  todayDateKey?: string
+): IndividualHabitStatus[] {
+  const trackedHistory = [...history]
+    .filter((entry) => Array.isArray(entry.completedHabitIds))
+    .sort((a, b) => a.dateKey.localeCompare(b.dateKey))
+    .slice(-14);
+
+  const includeTodayLive =
+    Boolean(todayDateKey) &&
+    !trackedHistory.some((e) => e.dateKey === todayDateKey) &&
+    habits.some((h) => h.done);
+
+  const trackedDays = trackedHistory.length + (includeTodayLive ? 1 : 0);
+
+  return habits.map((habit) => {
+    let doneDays = 0;
+    for (const day of trackedHistory) {
+      if (day.completedHabitIds?.includes(habit.id)) {
+        doneDays += 1;
+      }
+    }
+    if (includeTodayLive && habit.done) {
+      doneDays += 1;
+    }
+
+    const ratePct = trackedDays > 0 ? Math.round((doneDays / trackedDays) * 100) : 0;
+
+    let status: HabitEstablishmentStatus = 'collecting';
+    let statusLabel = 'Juntando datos';
+
+    if (trackedDays >= 7 && ratePct >= 75) {
+      status = 'established';
+      statusLabel = 'Establecido';
+    } else if (trackedDays >= 3 && ratePct >= 50) {
+      status = 'forming';
+      statusLabel = 'En consolidación';
+    } else if (trackedDays >= 3 && ratePct < 50) {
+      status = 'needs_support';
+      statusLabel = 'Sin establecer aún';
+    }
+
+    return {
+      id: habit.id,
+      text: habit.text,
+      doneToday: habit.done,
+      doneDays,
+      trackedDays,
+      ratePct,
+      status,
+      statusLabel,
+    };
+  });
+}
+

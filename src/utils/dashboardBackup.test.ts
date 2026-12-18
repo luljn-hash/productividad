@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   AnclaBackupPayload,
+  DailyHistoryEntry,
   buildFullBackupXlsContent,
   countYearlyGoalsProgress,
+  evaluateHabitEstablishment,
+  evaluateIndividualHabitEstablishment,
   getISOWeekNumber,
   getQuarterForWeek,
   getWeekDateRangeLabel,
@@ -176,3 +179,125 @@ test('parseFullBackupXlsContent throws clear error for invalid files', () => {
     /respaldo Excel/
   );
 });
+
+test('evaluateHabitEstablishment interprets collecting, established, forming, and needs_support states', () => {
+  const mkDay = (
+    dateKey: string,
+    pDone: number,
+    pTot: number,
+    hDone: number,
+    hTot: number,
+    completedHabitIds?: string[]
+  ): DailyHistoryEntry => ({
+    dateKey,
+    objective: '',
+    objectiveDone: false,
+    priorityDone: pDone,
+    priorityTotal: pTot,
+    hourlyDone: hDone,
+    hourlyTotal: hTot,
+    pomodoros: 1,
+    breathingCycles: 1,
+    notesCount: 0,
+    ...(completedHabitIds ? { completedHabitIds } : {}),
+  });
+
+  // Collecting (< 3 days)
+  const collecting = evaluateHabitEstablishment([mkDay('2026-12-17', 5, 5, 4, 5)]);
+  assert.equal(collecting.overall.status, 'collecting');
+
+  // Established (>= 7 days, >= 75% avg, >= 5 consistent days)
+  const strongHistory = Array.from({ length: 7 }, (_, i) =>
+    mkDay(`2026-12-0${i + 1}`, 8, 9, 4, 5, ['ph-f1', 'hh-t5'])
+  );
+  const established = evaluateHabitEstablishment(strongHistory);
+  assert.equal(established.overall.status, 'established');
+  assert.equal(established.priority.status, 'established');
+  assert.equal(established.hourly.status, 'established');
+
+  // Forming with upward trend
+  const risingHistory = [
+    mkDay('2026-12-01', 1, 9, 1, 5),
+    mkDay('2026-12-02', 2, 9, 1, 5),
+    mkDay('2026-12-03', 4, 9, 2, 5),
+    mkDay('2026-12-04', 5, 9, 3, 5),
+  ];
+  const rising = evaluateHabitEstablishment(risingHistory);
+  assert.equal(rising.overall.trend, 'up');
+  assert.equal(rising.overall.status, 'forming');
+
+  // Needs support (< 50%, steady/down)
+  const lowHistory = [
+    mkDay('2026-12-01', 2, 9, 1, 5),
+    mkDay('2026-12-02', 1, 9, 1, 5),
+    mkDay('2026-12-03', 2, 9, 0, 5),
+    mkDay('2026-12-04', 1, 9, 1, 5),
+  ];
+  const low = evaluateHabitEstablishment(lowHistory);
+  assert.equal(low.overall.status, 'needs_support');
+
+  // Individual habits
+  const individual = evaluateIndividualHabitEstablishment(
+    [
+      { id: 'ph-f1', text: 'Silencio', done: true },
+      { id: 'ph-f2', text: 'Arte', done: false },
+    ],
+    strongHistory,
+    '2026-12-18'
+  );
+  assert.equal(individual[0].status, 'established');
+  assert.equal(individual[0].doneDays, 8);
+  assert.equal(individual[1].status, 'needs_support');
+  assert.equal(individual[1].doneDays, 0);
+});
+
+test('completedHabitIds round-trips cleanly through Excel backup', () => {
+  const sample: AnclaBackupPayload = {
+    version: 1,
+    exportedAtISO: '2026-12-18T15:00:00.000Z',
+    theme: 'light',
+    activeDate: '2026-12-18',
+    recipientEmail: '',
+    pomodoroMinutes: 25,
+    compass: {
+      objective: '',
+      objectiveDone: false,
+      secondaryGoals: [
+        { id: 'sec-1', text: '', done: false },
+        { id: 'sec-2', text: '', done: false },
+        { id: 'sec-3', text: '', done: false },
+      ],
+    },
+    plan: { priority: '', optional1: '', optional2: '' },
+    ttsConfig: { enabled: true, halfwayMessage: 'Mitad', endMessage: 'Fin' },
+    priorityHabits: [{ id: 'ph-f1', text: 'Silencio', done: true }],
+    hourlyHabits: [{ id: 'hh-t5', timeHHMM: '20:00', text: 'Bañarme', done: false }],
+    notes: [],
+    plannerEntries: {},
+    yearlyGoals: { weekly: {}, monthly: {} },
+    metrics: {
+      pomodoroCount: 1,
+      breathingCycles: 1,
+      todayPomodoros: 1,
+      todayBreathingCycles: 1,
+      dailyHistory: [
+        {
+          dateKey: '2026-12-17',
+          objective: 'Día',
+          objectiveDone: true,
+          priorityDone: 1,
+          priorityTotal: 1,
+          hourlyDone: 0,
+          hourlyTotal: 1,
+          pomodoros: 1,
+          breathingCycles: 1,
+          notesCount: 0,
+          completedHabitIds: ['ph-f1', 'hh-t5'],
+        },
+      ],
+    },
+  };
+  const parsed = parseFullBackupXlsContent(buildFullBackupXlsContent(sample));
+  assert.deepEqual(parsed.metrics.dailyHistory[0].completedHabitIds, ['ph-f1', 'hh-t5']);
+});
+

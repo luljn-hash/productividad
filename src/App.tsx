@@ -43,6 +43,8 @@ import {
   getCurrentMinutesOfDay,
   getLocalDateKey,
   hasAnyDayActivity,
+  isLegacyDefaultHourlyHabits,
+  isLegacyDefaultPriorityHabits,
   shouldAutoRolloverDay,
   triggerTextFileDownload,
 } from './utils/habitsAndExport';
@@ -270,13 +272,17 @@ function readStoredPriorityHabits(): PriorityHabit[] {
     if (!raw) return cloneDefaultPriorityHabits();
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return parsed.filter(
+      const valid = parsed.filter(
         (h): h is PriorityHabit =>
           Boolean(h) &&
           typeof h.id === 'string' &&
           typeof h.text === 'string' &&
           typeof h.done === 'boolean'
       );
+      if (isLegacyDefaultPriorityHabits(valid)) {
+        return cloneDefaultPriorityHabits();
+      }
+      return valid;
     }
   } catch {
     // Ignore invalid storage
@@ -290,7 +296,7 @@ function readStoredHourlyHabits(): HourlyHabit[] {
     if (!raw) return cloneDefaultHourlyHabits();
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return parsed.filter(
+      const valid = parsed.filter(
         (h): h is HourlyHabit =>
           Boolean(h) &&
           typeof h.id === 'string' &&
@@ -298,6 +304,10 @@ function readStoredHourlyHabits(): HourlyHabit[] {
           typeof h.text === 'string' &&
           typeof h.done === 'boolean'
       );
+      if (isLegacyDefaultHourlyHabits(valid)) {
+        return cloneDefaultHourlyHabits();
+      }
+      return valid;
     }
   } catch {
     // Ignore invalid storage
@@ -633,6 +643,10 @@ export default function App() {
             pomodoros: prev.todayPomodoros,
             breathingCycles: prev.todayBreathingCycles,
             notesCount: getNotesForDateKey(notes, storedDate!).length,
+            completedHabitIds: [
+              ...priorityHabits.filter((h) => h.done).map((h) => h.id),
+              ...hourlyHabits.filter((h) => h.done).map((h) => h.id),
+            ],
           }),
         }));
       }
@@ -1121,6 +1135,10 @@ export default function App() {
         pomodoros: prev.todayPomodoros,
         breathingCycles: prev.todayBreathingCycles,
         notesCount: getNotesForDateKey(notes, todayKey).length,
+        completedHabitIds: [
+          ...priorityHabits.filter((h) => h.done).map((h) => h.id),
+          ...hourlyHabits.filter((h) => h.done).map((h) => h.id),
+        ],
       }),
     }));
 
@@ -1737,6 +1755,10 @@ export default function App() {
         fastingTargetTimeHHMM={fasting.targetTimeHHMM}
         fastingRemainingSeconds={fastingRemainingSeconds}
         dailyObjective={compass.objective || plan.priority}
+        showEveningReminder={shouldShowEveningReminder(
+          getTimeOverrideMinutesFromSearch(window.location.search) ??
+            currentMinutesOfDay
+        )}
         priorityActive={priorityActive}
         hourlyActive={hourlyActive}
         onTogglePriorityHabit={(id) =>

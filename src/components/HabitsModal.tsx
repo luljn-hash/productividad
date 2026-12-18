@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, Download, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import {
   HourlyHabit,
@@ -6,6 +6,51 @@ import {
   sortHourlyHabits,
 } from '../utils/habitsAndExport';
 import { HabitListTab } from './ActiveHabitsStrip';
+
+function AutoResizeHabitInput({
+  value,
+  onChange,
+  ariaLabel,
+  className,
+}: {
+  value: string;
+  onChange: (nextValue: string) => void;
+  ariaLabel: string;
+  className: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const resize = () => {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    resize();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(resize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [value]);
+
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      aria-label={ariaLabel}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.currentTarget.blur();
+        }
+      }}
+      className={`resize-none overflow-hidden leading-snug ${className}`}
+    />
+  );
+}
 
 interface HabitsModalProps {
   isOpen: boolean;
@@ -96,7 +141,7 @@ export function HabitsModal({
         }
       }}
     >
-      <div className="w-full sm:max-w-lg max-h-[88vh] flex flex-col bg-white rounded-t-3xl sm:rounded-3xl border border-[#E7E3DA] shadow-2xl overflow-hidden animate-gentle-in">
+      <div className="w-full sm:max-w-2xl max-h-[90vh] sm:max-h-[92vh] flex flex-col bg-white rounded-t-3xl sm:rounded-3xl border border-[#E7E3DA] shadow-2xl overflow-hidden animate-gentle-in">
         {/* Header */}
         <div className="px-5 pt-5 pb-3 border-b border-[#F0ECE3] flex items-center justify-between gap-3">
           <div>
@@ -139,7 +184,7 @@ export function HabitsModal({
                   : 'text-[#656C67] hover:text-[#2D312E]'
               }`}
             >
-              Prioritarios ({priorityHabits.filter((h) => h.done).length}/
+              Fundamentales ({priorityHabits.filter((h) => h.done).length}/
               {priorityHabits.length})
             </button>
             <button
@@ -167,7 +212,7 @@ export function HabitsModal({
                 {priorityHabits.map((habit, idx) => (
                   <li
                     key={habit.id}
-                    className="flex items-center gap-2 rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] px-2.5 py-2"
+                    className="flex items-center gap-2 rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] px-2.5 py-1.5"
                   >
                     <button
                       type="button"
@@ -178,7 +223,7 @@ export function HabitsModal({
                           ? `Desmarcar "${habit.text}"`
                           : `Marcar "${habit.text}"`
                       }
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full cursor-pointer shrink-0"
+                      className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full cursor-pointer shrink-0"
                     >
                       <span
                         className={`w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${
@@ -193,11 +238,10 @@ export function HabitsModal({
                       </span>
                     </button>
 
-                    <input
-                      type="text"
-                      aria-label={`Texto del hábito prioritario ${idx + 1}`}
+                    <AutoResizeHabitInput
+                      ariaLabel={`Texto del hábito fundamental ${idx + 1}`}
                       value={habit.text}
-                      onChange={(e) => onUpdatePriorityText(habit.id, e.target.value)}
+                      onChange={(nextValue) => onUpdatePriorityText(habit.id, nextValue)}
                       className={`flex-1 min-w-0 bg-transparent text-sm focus:outline-none py-1 ${
                         habit.done ? 'line-through text-[#8A8F8B]' : 'text-[#2D312E]'
                       }`}
@@ -207,7 +251,7 @@ export function HabitsModal({
                       type="button"
                       onClick={() => onDeletePriority(habit.id)}
                       aria-label={`Eliminar hábito "${habit.text}"`}
-                      className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full hover:bg-[#ECE8DF] text-[#7A7E79] cursor-pointer shrink-0"
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full hover:bg-[#ECE8DF] text-[#7A7E79] cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -242,7 +286,7 @@ export function HabitsModal({
                 {sortedHourly.map((habit, idx) => (
                   <li
                     key={habit.id}
-                    className="flex items-center gap-2 rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] px-2.5 py-2"
+                    className="flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-1 rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] px-2.5 py-2"
                   >
                     <button
                       type="button"
@@ -253,7 +297,7 @@ export function HabitsModal({
                           ? `Desmarcar "${habit.text}"`
                           : `Marcar "${habit.text}"`
                       }
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full cursor-pointer shrink-0"
+                      className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full cursor-pointer shrink-0 order-1"
                     >
                       <span
                         className={`w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${
@@ -275,17 +319,16 @@ export function HabitsModal({
                       onChange={(e) =>
                         onUpdateHourly(habit.id, { timeHHMM: e.target.value })
                       }
-                      className="w-[124px] shrink-0 rounded-xl border border-[#E5E1D8] bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-[#2D312E] focus:border-[#6B8E78] focus:outline-none"
+                      className="w-[124px] shrink-0 rounded-xl border border-[#E5E1D8] bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-[#2D312E] focus:border-[#6B8E78] focus:outline-none order-2"
                     />
 
-                    <input
-                      type="text"
-                      aria-label={`Texto del hábito por hora ${idx + 1}`}
+                    <AutoResizeHabitInput
+                      ariaLabel={`Texto del hábito por hora ${idx + 1}`}
                       value={habit.text}
-                      onChange={(e) =>
-                        onUpdateHourly(habit.id, { text: e.target.value })
+                      onChange={(nextValue) =>
+                        onUpdateHourly(habit.id, { text: nextValue })
                       }
-                      className={`flex-1 min-w-0 bg-transparent text-sm focus:outline-none py-1 ${
+                      className={`w-full sm:w-auto sm:flex-1 min-w-0 bg-transparent text-sm focus:outline-none py-1 pl-10 sm:pl-0 order-4 sm:order-3 ${
                         habit.done ? 'line-through text-[#8A8F8B]' : 'text-[#2D312E]'
                       }`}
                     />
@@ -294,7 +337,7 @@ export function HabitsModal({
                       type="button"
                       onClick={() => onDeleteHourly(habit.id)}
                       aria-label={`Eliminar hábito "${habit.text}"`}
-                      className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full hover:bg-[#ECE8DF] text-[#7A7E79] cursor-pointer shrink-0"
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full hover:bg-[#ECE8DF] text-[#7A7E79] cursor-pointer shrink-0 ml-auto sm:ml-0 order-3 sm:order-4"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

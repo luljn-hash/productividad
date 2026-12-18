@@ -121,7 +121,7 @@ export function PomodoroCard({
             >
               <option value="">Ningún hábito seleccionado</option>
               {priorityHabits.length > 0 ? (
-                <optgroup label="Hábitos clave">
+                <optgroup label="Hábitos fundamentales">
                   {priorityHabits.map((h) => (
                     <option key={h.id} value={`priority:${h.id}`}>
                       {h.done ? '✓ ' : ''}

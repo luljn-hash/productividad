@@ -32,20 +32,54 @@ export interface DailyExportSnapshot {
 }
 
 export const DEFAULT_PRIORITY_HABITS: PriorityHabit[] = [
-  { id: 'ph-1', text: 'Hidratarme al despertar (un vaso de agua)', done: false },
-  { id: 'ph-2', text: 'Avanzar 1 bloque de enfoque sin distracciones', done: false },
-  { id: 'ph-3', text: 'Mover el cuerpo al menos 20 minutos', done: false },
-  { id: 'ph-4', text: 'Caminar o respirar sin teléfono', done: false },
-  { id: 'ph-5', text: 'Preparar un descanso tranquilo (7–8 h)', done: false },
+  { id: 'ph-f1', text: '🤫 Cambiar un impulso / en desregulación por silencio (1 hora)', done: false },
+  { id: 'ph-f2', text: '📝 Hacer arte de hoja de escribir (acabar hoja)', done: false },
+  { id: 'ph-f3', text: '🗓️ Misión: preparar mañana (tener todo listo al final)', done: false },
+  { id: 'ph-f4', text: '💪 Llegar lo más temprano a gym o biblioteca o afuera (antes de las 10)', done: false },
+  { id: 'ph-f5', text: '🧘 Meditar (10 segundos más)', done: false },
+  { id: 'ph-f6', text: '🩰😂💀 Ocheando (15 minutos)', done: false },
+  { id: 'ph-f7', text: '✏️ Escribir de lo leído o vivido (acabar con un enunciado en hoja)', done: false },
+  { id: 'ph-f8', text: '📚 Cargar libro', done: false },
+  { id: 'ph-f9', text: '🏃 Mover el cuerpo', done: false },
 ];
 
 export const DEFAULT_HOURLY_HABITS: HourlyHabit[] = [
-  { id: 'hh-1', timeHHMM: '08:00', text: 'Luz natural y agua fresca', done: false },
-  { id: 'hh-2', timeHHMM: '11:00', text: 'Pausa visual y estirar hombros', done: false },
-  { id: 'hh-3', timeHHMM: '14:00', text: 'Comida con calma, sin pantallas', done: false },
-  { id: 'hh-4', timeHHMM: '17:00', text: 'Cierre ligero y revisar pendientes', done: false },
-  { id: 'hh-5', timeHHMM: '20:00', text: 'Bajar luces y soltar el teléfono', done: false },
+  { id: 'hh-t1', timeHHMM: '10:30', text: '🎙️ Ejercicio de voz o mandíbula (5 minutos - progresear naranja)', done: false },
+  { id: 'hh-t2', timeHHMM: '13:00', text: '📱 Cambiar insta por 5 minutos de idioma', done: false },
+  { id: 'hh-t3', timeHHMM: '16:00', text: '🕺 Paso de baile (5 minutos)', done: false },
+  { id: 'hh-t4', timeHHMM: '18:30', text: '🏡 Limpiar o arreglar casita (una hojita rosa)', done: false },
+  { id: 'hh-t5', timeHHMM: '20:00', text: '🚿 Pensar en bañarme', done: false },
 ];
+
+const LEGACY_PRIORITY_SIGNATURES = [
+  'ph-1|Hidratarme al despertar (un vaso de agua)',
+  'ph-2|Avanzar 1 bloque de enfoque sin distracciones',
+  'ph-3|Mover el cuerpo al menos 20 minutos',
+  'ph-4|Caminar o respirar sin teléfono',
+  'ph-5|Preparar un descanso tranquilo (7–8 h)',
+];
+
+const LEGACY_HOURLY_SIGNATURES = [
+  'hh-1|08:00|Luz natural y agua fresca',
+  'hh-2|11:00|Pausa visual y estirar hombros',
+  'hh-3|14:00|Comida con calma, sin pantallas',
+  'hh-4|17:00|Cierre ligero y revisar pendientes',
+  'hh-5|20:00|Bajar luces y soltar el teléfono',
+];
+
+export function isLegacyDefaultPriorityHabits(habits: PriorityHabit[]): boolean {
+  if (habits.length !== LEGACY_PRIORITY_SIGNATURES.length) return false;
+  return habits.every(
+    (h, idx) => `${h.id}|${h.text}` === LEGACY_PRIORITY_SIGNATURES[idx]
+  );
+}
+
+export function isLegacyDefaultHourlyHabits(habits: HourlyHabit[]): boolean {
+  if (habits.length !== LEGACY_HOURLY_SIGNATURES.length) return false;
+  return habits.every(
+    (h, idx) => `${h.id}|${h.timeHHMM}|${h.text}` === LEGACY_HOURLY_SIGNATURES[idx]
+  );
+}
 
 export function cloneDefaultPriorityHabits(): PriorityHabit[] {
   return DEFAULT_PRIORITY_HABITS.map((h) => ({ ...h }));

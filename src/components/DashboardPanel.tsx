@@ -1,25 +1,32 @@
 import { ChangeEvent, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Download,
   FileSpreadsheet,
   Minus,
   Plus,
+  TrendingDown,
+  TrendingUp,
   Upload,
 } from 'lucide-react';
 import {
   DashboardMetrics,
+  HabitEstablishmentStatus,
   MONTH_NAMES_ES,
   YearlyGoals,
   countYearlyGoalsProgress,
+  evaluateHabitEstablishment,
+  evaluateIndividualHabitEstablishment,
   getISOWeekNumber,
   getQuarterForWeek,
   getWeekDateRangeLabel,
   getWeeksInQuarter,
 } from '../utils/dashboardBackup';
-import { HourlyHabit, PriorityHabit } from '../utils/habitsAndExport';
+import { HourlyHabit, PriorityHabit, getLocalDateKey } from '../utils/habitsAndExport';
 
 interface DashboardPanelProps {
   metrics: DashboardMetrics;
@@ -70,7 +77,10 @@ export function DashboardPanel({
   const [selectedQuarter, setSelectedQuarter] = useState<1 | 2 | 3 | 4>(() =>
     getQuarterForWeek(currentWeek)
   );
+  const [showPerHabitBreakdown, setShowPerHabitBreakdown] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const todayKey = useMemo(() => getLocalDateKey(now), [now]);
 
   const priorityDone = priorityHabits.filter((h) => h.done).length;
   const priorityPct =
@@ -83,6 +93,62 @@ export function DashboardPanel({
     hourlyHabits.length > 0
       ? Math.round((hourlyDone / hourlyHabits.length) * 100)
       : 0;
+
+  const establishment = useMemo(
+    () =>
+      evaluateHabitEstablishment(metrics.dailyHistory, {
+        dateKey: todayKey,
+        priorityDone,
+        priorityTotal: priorityHabits.length,
+        hourlyDone,
+        hourlyTotal: hourlyHabits.length,
+      }),
+    [
+      metrics.dailyHistory,
+      todayKey,
+      priorityDone,
+      priorityHabits.length,
+      hourlyDone,
+      hourlyHabits.length,
+    ]
+  );
+
+  const individualPriority = useMemo(
+    () =>
+      evaluateIndividualHabitEstablishment(
+        priorityHabits,
+        metrics.dailyHistory,
+        todayKey
+      ),
+    [priorityHabits, metrics.dailyHistory, todayKey]
+  );
+
+  const individualHourly = useMemo(
+    () =>
+      evaluateIndividualHabitEstablishment(
+        hourlyHabits,
+        metrics.dailyHistory,
+        todayKey
+      ),
+    [hourlyHabits, metrics.dailyHistory, todayKey]
+  );
+
+  const hasIndividualHistory = metrics.dailyHistory.some((d) =>
+    Array.isArray(d.completedHabitIds)
+  );
+
+  const statusTone = (status: HabitEstablishmentStatus) => {
+    if (status === 'established') {
+      return 'bg-[#6B8E78] text-white border-[#6B8E78]';
+    }
+    if (status === 'forming') {
+      return 'bg-[#ECF2EE] text-[#2F4A39] border-[#C9D9CE]';
+    }
+    if (status === 'needs_support') {
+      return 'bg-[#F2EFE7] text-[#6E5C49] border-[#DFD8C8]';
+    }
+    return 'bg-[#FAF8F4] text-[#656C67] border-[#E2DDD2]';
+  };
 
   const goalStats = useMemo(
     () => countYearlyGoalsProgress(yearlyGoals, selectedYear),
@@ -269,7 +335,7 @@ export function DashboardPanel({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-[#4B514D]">Hábitos clave</span>
+              <span className="text-[#4B514D]">Hábitos fundamentales</span>
               <span className="font-mono tabular-nums text-[#466351] font-medium">
                 {priorityDone}/{priorityHabits.length} · {priorityPct}%
               </span>
@@ -296,6 +362,168 @@ export function DashboardPanel({
               />
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Habit Establishment Interpretation */}
+      <div
+        data-testid="habit-diagnosis-card"
+        className="rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] p-4 space-y-3.5"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="space-y-0.5 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-xs font-semibold text-[#2D312E]">
+                ¿Se están estableciendo tus hábitos?
+              </h2>
+              <span
+                data-testid="habit-diagnosis-badge"
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${statusTone(
+                  establishment.overall.status
+                )}`}
+              >
+                {establishment.overall.trend === 'up' ? (
+                  <TrendingUp className="w-3 h-3 shrink-0" aria-hidden="true" />
+                ) : establishment.overall.trend === 'down' ? (
+                  <TrendingDown className="w-3 h-3 shrink-0" aria-hidden="true" />
+                ) : null}
+                <span>{establishment.overall.label}</span>
+              </span>
+            </div>
+            <p className="text-xs text-[#656C67] leading-relaxed">
+              {establishment.overall.explanation}
+            </p>
+          </div>
+          <div className="text-right shrink-0">
+            <p className="font-mono text-lg font-semibold tabular-nums text-[#2D312E] leading-tight">
+              {establishment.overall.averagePct}%
+            </p>
+            <p className="text-[11px] text-[#757C77]">
+              {establishment.overall.daysEvaluated}{' '}
+              {establishment.overall.daysEvaluated === 1 ? 'día' : 'días'}
+            </p>
+          </div>
+        </div>
+
+        {/* Category breakdown */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="rounded-xl bg-white border border-[#EDE9DF] px-3 py-2.5 space-y-1">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-[#2D312E]">Fundamentales</span>
+              <span className="font-mono tabular-nums text-[#466351]">
+                {establishment.priority.averagePct}%
+              </span>
+            </div>
+            <p className="text-[11px] text-[#656C67]">
+              <span className="font-medium text-[#2D312E]">
+                {establishment.priority.label}:
+              </span>{' '}
+              {establishment.priority.consistentDays}/
+              {establishment.priority.daysEvaluated} días firmes
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-white border border-[#EDE9DF] px-3 py-2.5 space-y-1">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-[#2D312E]">Por hora</span>
+              <span className="font-mono tabular-nums text-[#466351]">
+                {establishment.hourly.averagePct}%
+              </span>
+            </div>
+            <p className="text-[11px] text-[#656C67]">
+              <span className="font-medium text-[#2D312E]">
+                {establishment.hourly.label}:
+              </span>{' '}
+              {establishment.hourly.consistentDays}/
+              {establishment.hourly.daysEvaluated} días firmes
+            </p>
+          </div>
+        </div>
+
+        {/* 14-day mini consistency bars */}
+        {establishment.recentDays.length > 0 ? (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-[#656C67]">
+              <span>Constancia reciente (últimos {establishment.recentDays.length} días)</span>
+              <span>Meta orientativa: 75%</span>
+            </div>
+            <div className="flex items-end gap-1.5 h-12 px-1 pt-1 rounded-xl bg-white border border-[#EDE9DF]">
+              {establishment.recentDays.map((day) => {
+                const heightPct = Math.max(10, day.pct);
+                const barTone =
+                  day.pct >= 75
+                    ? 'bg-[#6B8E78]'
+                    : day.pct >= 50
+                      ? 'bg-[#9BB8A5]'
+                      : 'bg-[#D6D0C4]';
+                return (
+                  <div
+                    key={day.dateKey}
+                    title={`${day.dateKey}${day.isToday ? ' (hoy)' : ''}: ${day.pct}%`}
+                    className="flex-1 h-full flex flex-col justify-end items-center min-w-[8px]"
+                  >
+                    <div
+                      className={`w-full max-w-[20px] rounded-t-md transition-all ${barTone} ${
+                        day.isToday ? 'ring-1 ring-[#2D312E]/30' : ''
+                      }`}
+                      style={{ height: `${heightPct}%` }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Per-habit toggleable breakdown */}
+        <div className="pt-1 border-t border-[#EDE9DF]">
+          <button
+            type="button"
+            onClick={() => setShowPerHabitBreakdown((prev) => !prev)}
+            aria-expanded={showPerHabitBreakdown}
+            className="w-full flex items-center justify-between gap-2 text-xs font-medium text-[#466351] hover:text-[#2D312E] py-1 cursor-pointer"
+          >
+            <span>Ver diagnóstico por hábito</span>
+            {showPerHabitBreakdown ? (
+              <ChevronUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+            )}
+          </button>
+
+          {showPerHabitBreakdown ? (
+            <div className="mt-2 space-y-2">
+              {!hasIndividualHistory ? (
+                <p className="text-[11px] text-[#656C67]">
+                  A partir del próximo cierre de día se guardará cada hábito individual para decirte uno por uno si ya se está estableciendo.
+                </p>
+              ) : null}
+              <ul className="divide-y divide-[#F2EEE5] rounded-xl bg-white border border-[#EDE9DF] px-3">
+                {[...individualPriority, ...individualHourly].map((item) => (
+                  <li
+                    key={item.id}
+                    className="py-2 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <span className="text-[#2D312E] leading-snug min-w-0 flex-1">
+                      {item.text}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono tabular-nums text-[11px] text-[#757C77]">
+                        {item.doneDays}/{item.trackedDays}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap ${statusTone(
+                          item.status
+                        )}`}
+                      >
+                        {item.statusLabel}
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </div>
       </div>
 
