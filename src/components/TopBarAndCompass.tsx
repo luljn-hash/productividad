@@ -1,0 +1,200 @@
+import { Check, Clock } from 'lucide-react';
+import {
+  DailyCompass,
+  RoutineStep,
+  formatDurationHMS,
+  formatTime12Hour,
+} from '../utils/anclaLogic';
+
+interface TopBarAndCompassProps {
+  currentStep: RoutineStep;
+  fastingActive: boolean;
+  fastingTargetTimeHHMM: string;
+  fastingRemainingSeconds: number;
+  onStopFasting: () => void;
+  compass: DailyCompass;
+  onChangeObjective: (value: string) => void;
+  onToggleObjectiveDone: () => void;
+  onChangeSecondaryGoal: (id: string, value: string) => void;
+  onToggleSecondaryDone: (id: string) => void;
+}
+
+export function TopBarAndCompass({
+  currentStep,
+  fastingActive,
+  fastingTargetTimeHHMM,
+  fastingRemainingSeconds,
+  onStopFasting,
+  compass,
+  onChangeObjective,
+  onToggleObjectiveDone,
+  onChangeSecondaryGoal,
+  onToggleSecondaryDone,
+}: TopBarAndCompassProps) {
+  const showProgressDots = currentStep >= 1 && currentStep <= 5;
+
+  return (
+    <header className="w-full max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-3 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-4">
+          <span
+            className="font-display text-xl sm:text-2xl font-medium tracking-tight text-[#2D312E] whitespace-nowrap"
+            style={{ fontFamily: 'var(--font-display)' }}
+          >
+            ANCLA
+          </span>
+          {showProgressDots ? (
+            <div
+              className="flex items-center gap-2"
+              role="progressbar"
+              aria-valuemin={1}
+              aria-valuemax={5}
+              aria-valuenow={currentStep}
+              aria-label={`Paso ${currentStep} de 5`}
+              data-testid="step-progress-dots"
+            >
+              {[1, 2, 3, 4, 5].map((dotStep) => {
+                const isDone = dotStep < currentStep;
+                const isActive = dotStep === currentStep;
+                return (
+                  <span
+                    key={dotStep}
+                    className={`block rounded-full transition-all duration-300 ${
+                      isActive
+                        ? 'w-5 h-2 bg-[#6B8E78]'
+                        : isDone
+                          ? 'w-2 h-2 bg-[#6B8E78]/60'
+                          : 'w-2 h-2 bg-[#DDD8CE]'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+
+        {fastingActive ? (
+          <div
+            className="flex items-center gap-2.5 rounded-full bg-[#ECF2EE] border border-[#C9D9CE] px-3.5 py-1.5 text-xs text-[#2D312E]"
+            data-testid="fasting-top-pill"
+          >
+            <Clock className="w-3.5 h-3.5 text-[#587864] shrink-0" aria-hidden="true" />
+            <span className="font-medium whitespace-nowrap">
+              {fastingRemainingSeconds > 0 ? (
+                <>
+                  Ayuno ·{' '}
+                  <span className="font-mono tabular-nums">
+                    {formatDurationHMS(fastingRemainingSeconds)}
+                  </span>{' '}
+                  <span className="text-[#656C67]">
+                    (hasta {formatTime12Hour(fastingTargetTimeHHMM)})
+                  </span>
+                </>
+              ) : (
+                <>
+                  Ventana de ayuno cumplida ({formatTime12Hour(fastingTargetTimeHHMM)})
+                </>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={onStopFasting}
+              className="ml-1 text-[11px] text-[#656C67] hover:text-[#2D312E] underline underline-offset-2 whitespace-nowrap cursor-pointer"
+              aria-label="Finalizar seguimiento de ayuno"
+            >
+              Cerrar
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      <section
+        aria-label="Objetivo diario y objetivos secundarios"
+        className="bg-white rounded-3xl border border-[#E7E3DA] px-4 py-3.5 sm:px-5 sm:py-4 shadow-[0_2px_14px_rgba(45,49,46,0.03)]"
+      >
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onToggleObjectiveDone}
+            aria-pressed={compass.objectiveDone}
+            aria-label={
+              compass.objectiveDone
+                ? 'Marcar objetivo diario como pendiente'
+                : 'Marcar objetivo diario como completado'
+            }
+            className={`min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center rounded-full transition-colors cursor-pointer shrink-0 ${
+              compass.objectiveDone ? 'text-[#587864]' : 'text-[#A8A398] hover:text-[#6B8E78]'
+            }`}
+          >
+            <span
+              className={`w-6 h-6 rounded-full border flex items-center justify-center transition-colors ${
+                compass.objectiveDone
+                  ? 'bg-[#6B8E78] border-[#6B8E78] text-white'
+                  : 'border-[#CFCAC0] bg-[#FAF8F4]'
+              }`}
+            >
+              {compass.objectiveDone ? <Check className="w-3.5 h-3.5" strokeWidth={2.5} /> : null}
+            </span>
+          </button>
+
+          <div className="flex-1 min-w-0">
+            <label
+              htmlFor="daily-objective-input"
+              className="block text-[11px] font-medium text-[#6B8E78] tracking-wide"
+            >
+              Objetivo diario
+            </label>
+            <input
+              id="daily-objective-input"
+              type="text"
+              value={compass.objective}
+              onChange={(e) => onChangeObjective(e.target.value)}
+              placeholder="Tu enfoque principal para hoy..."
+              className={`w-full bg-transparent text-[15px] sm:text-base font-medium placeholder:text-[#A39E93] focus:outline-none py-0.5 ${
+                compass.objectiveDone ? 'line-through text-[#8A8F8B]' : 'text-[#2D312E]'
+              }`}
+            />
+          </div>
+        </div>
+
+        <div className="mt-2.5 pt-2.5 border-t border-[#F0ECE3] grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3">
+          {compass.secondaryGoals.map((goal, index) => (
+            <div key={goal.id} className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => onToggleSecondaryDone(goal.id)}
+                aria-pressed={goal.done}
+                aria-label={
+                  goal.done
+                    ? `Marcar secundario ${index + 1} como pendiente`
+                    : `Marcar secundario ${index + 1} como completado`
+                }
+                className="min-h-[36px] min-w-[36px] -ml-1 flex items-center justify-center rounded-full cursor-pointer shrink-0"
+              >
+                <span
+                  className={`w-4 h-4 rounded-full border flex items-center justify-center transition-colors ${
+                    goal.done
+                      ? 'bg-[#6B8E78] border-[#6B8E78] text-white'
+                      : 'border-[#D4CFC5] bg-[#FAF8F4]'
+                  }`}
+                >
+                  {goal.done ? <Check className="w-2.5 h-2.5" strokeWidth={2.5} /> : null}
+                </span>
+              </button>
+              <input
+                type="text"
+                aria-label={`Objetivo secundario ${index + 1}`}
+                value={goal.text}
+                onChange={(e) => onChangeSecondaryGoal(goal.id, e.target.value)}
+                placeholder={`Secundario ${index + 1}`}
+                className={`w-full min-w-0 bg-transparent text-xs sm:text-[13px] placeholder:text-[#ACA79D] focus:outline-none py-1 ${
+                  goal.done ? 'line-through text-[#8A8F8B]' : 'text-[#4B514D]'
+                }`}
+              />
+            </div>
+          ))}
+        </div>
+      </section>
+    </header>
+  );
+}
