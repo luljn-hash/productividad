@@ -1,5 +1,11 @@
-import { Minus, Pause, Play, Plus, RotateCcw, Volume2 } from 'lucide-react';
-import { clampPomodoroMinutes } from '../utils/habitsAndExport';
+import { Check, Minus, Pause, Play, Plus, RotateCcw, Volume2 } from 'lucide-react';
+import { formatTime12Hour } from '../utils/anclaLogic';
+import {
+  HourlyHabit,
+  PriorityHabit,
+  clampPomodoroMinutes,
+  sortHourlyHabits,
+} from '../utils/habitsAndExport';
 import { CircularCountdown } from './CircularCountdown';
 
 const POMODORO_PRESETS = [15, 25, 45] as const;
@@ -12,6 +18,15 @@ interface PomodoroCardProps {
   ttsEnabled: boolean;
   halfwayMessage: string;
   endMessage: string;
+  objective: string;
+  closingNote: string;
+  selectedHabitRef: string;
+  priorityHabits: PriorityHabit[];
+  hourlyHabits: HourlyHabit[];
+  onChangeObjective: (value: string) => void;
+  onChangeClosingNote: (value: string) => void;
+  onChangeSelectedHabitRef: (ref: string) => void;
+  onToggleSelectedHabit: () => void;
   onChangeDurationMinutes: (minutes: number) => void;
   onToggleRun: () => void;
   onReset: () => void;
@@ -25,10 +40,32 @@ export function PomodoroCard({
   ttsEnabled,
   halfwayMessage,
   endMessage,
+  objective,
+  closingNote,
+  selectedHabitRef,
+  priorityHabits,
+  hourlyHabits,
+  onChangeObjective,
+  onChangeClosingNote,
+  onChangeSelectedHabitRef,
+  onToggleSelectedHabit,
   onChangeDurationMinutes,
   onToggleRun,
   onReset,
 }: PomodoroCardProps) {
+  const sortedHourly = sortHourlyHabits(hourlyHabits);
+
+  let selectedHabit: { text: string; done: boolean } | null = null;
+  if (selectedHabitRef.startsWith('priority:')) {
+    const id = selectedHabitRef.slice('priority:'.length);
+    const match = priorityHabits.find((h) => h.id === id);
+    if (match) selectedHabit = { text: match.text, done: match.done };
+  } else if (selectedHabitRef.startsWith('hourly:')) {
+    const id = selectedHabitRef.slice('hourly:'.length);
+    const match = sortedHourly.find((h) => h.id === id);
+    if (match) selectedHabit = { text: match.text, done: match.done };
+  }
+
   return (
     <section
       aria-label="Temporizador Pomodoro ajustable"
@@ -47,6 +84,86 @@ export function PomodoroCard({
         <p className="text-sm text-[#656C67]">
           Un solo bloque a la vez. Tus mensajes de voz te acompañan a la mitad y al cierre.
         </p>
+      </div>
+
+      {/* Block objective & linked habit selector */}
+      <div className="text-left space-y-3 rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] p-4">
+        <div>
+          <label
+            htmlFor="pomodoro-objective-input"
+            className="block text-[11px] font-medium text-[#587864] mb-1"
+          >
+            Objetivo de este bloque
+          </label>
+          <input
+            id="pomodoro-objective-input"
+            type="text"
+            value={objective}
+            onChange={(e) => onChangeObjective(e.target.value)}
+            placeholder="¿Qué quieres terminar o avanzar en este Pomodoro?"
+            className="w-full min-h-[42px] rounded-xl border border-[#E2DDD2] bg-white px-3.5 py-2 text-sm text-[#2D312E] placeholder:text-[#A39E93] focus:border-[#6B8E78] focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="pomodoro-habit-select"
+            className="block text-[11px] font-medium text-[#656C67] mb-1"
+          >
+            Hábito vinculado (opcional)
+          </label>
+          <div className="flex items-center gap-2">
+            <select
+              id="pomodoro-habit-select"
+              value={selectedHabit ? selectedHabitRef : ''}
+              onChange={(e) => onChangeSelectedHabitRef(e.target.value)}
+              className="flex-1 min-w-0 min-h-[42px] rounded-xl border border-[#E2DDD2] bg-white px-3 py-2 text-xs sm:text-sm text-[#2D312E] focus:border-[#6B8E78] focus:outline-none cursor-pointer"
+            >
+              <option value="">Ningún hábito seleccionado</option>
+              {priorityHabits.length > 0 ? (
+                <optgroup label="Hábitos clave">
+                  {priorityHabits.map((h) => (
+                    <option key={h.id} value={`priority:${h.id}`}>
+                      {h.done ? '✓ ' : ''}
+                      {h.text}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
+              {sortedHourly.length > 0 ? (
+                <optgroup label="Hábitos por hora">
+                  {sortedHourly.map((h) => (
+                    <option key={h.id} value={`hourly:${h.id}`}>
+                      {h.done ? '✓ ' : ''}
+                      {formatTime12Hour(h.timeHHMM)} · {h.text}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
+            </select>
+
+            {selectedHabit ? (
+              <button
+                type="button"
+                onClick={onToggleSelectedHabit}
+                aria-pressed={selectedHabit.done}
+                aria-label={
+                  selectedHabit.done
+                    ? 'Marcar hábito vinculado como pendiente'
+                    : 'Marcar hábito vinculado como completado'
+                }
+                title={selectedHabit.done ? 'Hecho' : 'Marcar como hecho'}
+                className={`min-h-[42px] min-w-[42px] shrink-0 inline-flex items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                  selectedHabit.done
+                    ? 'bg-[#6B8E78] border-[#6B8E78] text-white'
+                    : 'bg-white border-[#D6D0C4] text-[#656C67] hover:border-[#6B8E78] hover:text-[#466351]'
+                }`}
+              >
+                <Check className="w-4 h-4" strokeWidth={2.5} aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+        </div>
       </div>
 
       {/* Presets & custom stepper */}
@@ -172,6 +289,29 @@ export function PomodoroCard({
         <p className="text-[#5F6962] truncate">
           Final: “{endMessage.trim() || 'Sin mensaje'}”
         </p>
+      </div>
+
+      {/* Closing reflection at the bottom */}
+      <div className="text-left pt-2 border-t border-[#F0ECE3] space-y-1.5">
+        <label
+          htmlFor="pomodoro-closing-input"
+          className="block text-xs font-medium text-[#2D312E]"
+        >
+          Cierre
+        </label>
+        {secondsLeft === 0 ? (
+          <p className="text-[11px] text-[#466351]">
+            Bloque terminado. Anota tu cierre con calma.
+          </p>
+        ) : null}
+        <textarea
+          id="pomodoro-closing-input"
+          rows={2}
+          value={closingNote}
+          onChange={(e) => onChangeClosingNote(e.target.value)}
+          placeholder="¿Qué lograste en este bloque o cuál es el siguiente paso?"
+          className="w-full rounded-2xl border border-[#E5E1D8] bg-[#FAF8F4] px-3.5 py-2.5 text-sm text-[#2D312E] placeholder:text-[#A39E93] focus:border-[#6B8E78] focus:outline-none resize-y leading-relaxed"
+        />
       </div>
     </section>
   );

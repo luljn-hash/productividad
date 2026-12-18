@@ -71,7 +71,14 @@ const STORAGE_KEYS = {
   pomodoroMinutes: 'ancla_pomodoro_minutes_v1',
   pendingExport: 'ancla_pending_export_v1',
   dayPlanner: 'ancla_day_planner_v1',
+  pomodoroSession: 'ancla_pomodoro_session_v1',
 } as const;
+
+interface PomodoroSession {
+  objective: string;
+  closingNote: string;
+  selectedHabitRef: string;
+}
 
 type MainViewMode = 'routine' | 'pomodoro';
 
@@ -341,6 +348,25 @@ function readStoredPlannerEntries(): PlannerEntries {
   return {};
 }
 
+function readStoredPomodoroSession(): PomodoroSession {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.pomodoroSession);
+    if (!raw) return { objective: '', closingNote: '', selectedHabitRef: '' };
+    const parsed = JSON.parse(raw) as Partial<PomodoroSession>;
+    return {
+      objective: typeof parsed.objective === 'string' ? parsed.objective : '',
+      closingNote:
+        typeof parsed.closingNote === 'string' ? parsed.closingNote : '',
+      selectedHabitRef:
+        typeof parsed.selectedHabitRef === 'string'
+          ? parsed.selectedHabitRef
+          : '',
+    };
+  } catch {
+    return { objective: '', closingNote: '', selectedHabitRef: '' };
+  }
+}
+
 function getInitialViewMode(): MainViewMode {
   const params = new URLSearchParams(window.location.search);
   return params.get('mode') === 'pomodoro' ? 'pomodoro' : 'routine';
@@ -417,6 +443,9 @@ export default function App() {
   );
   const [plannerEntries, setPlannerEntries] = useState<PlannerEntries>(() =>
     readStoredPlannerEntries()
+  );
+  const [pomodoroSession, setPomodoroSession] = useState<PomodoroSession>(() =>
+    readStoredPomodoroSession()
   );
 
   const [floatingExpanded, setFloatingExpanded] = useState<boolean>(false);
@@ -504,6 +533,7 @@ export default function App() {
       setCompass(createDefaultCompass());
       setPlan({ priority: '', optional1: '', optional2: '' });
       setPlannerEntries({});
+      setPomodoroSession({ objective: '', closingNote: '', selectedHabitRef: '' });
       // Keep `notes` intact across days so all saved texts stay available for .xls/.txt export.
       setFasting({ active: false, targetTimeHHMM: '12:00', targetTimestampMs: null });
       setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
@@ -791,6 +821,17 @@ export default function App() {
     }
   }, [plannerEntries]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.pomodoroSession,
+        JSON.stringify(pomodoroSession)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [pomodoroSession]);
+
   const exportCurrentDayToDownloads = useCallback((): boolean => {
     const todayKey = getLocalDateKey();
     const content = buildDailySummaryText({
@@ -831,6 +872,7 @@ export default function App() {
     setCompass(createDefaultCompass());
     setPlan({ priority: '', optional1: '', optional2: '' });
     setPlannerEntries({});
+    setPomodoroSession({ objective: '', closingNote: '', selectedHabitRef: '' });
     // Keep `notes` intact across days so all saved texts remain available for .xls/.txt export.
     setFasting({ active: false, targetTimeHHMM: '12:00', targetTimestampMs: null });
     setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
@@ -1166,6 +1208,37 @@ export default function App() {
                 ttsEnabled={ttsConfig.enabled}
                 halfwayMessage={ttsConfig.halfwayMessage}
                 endMessage={ttsConfig.endMessage}
+                objective={pomodoroSession.objective}
+                closingNote={pomodoroSession.closingNote}
+                selectedHabitRef={pomodoroSession.selectedHabitRef}
+                priorityHabits={priorityHabits}
+                hourlyHabits={hourlyHabits}
+                onChangeObjective={(value) =>
+                  setPomodoroSession((prev) => ({ ...prev, objective: value }))
+                }
+                onChangeClosingNote={(value) =>
+                  setPomodoroSession((prev) => ({ ...prev, closingNote: value }))
+                }
+                onChangeSelectedHabitRef={(ref) =>
+                  setPomodoroSession((prev) => ({
+                    ...prev,
+                    selectedHabitRef: ref,
+                  }))
+                }
+                onToggleSelectedHabit={() => {
+                  const ref = pomodoroSession.selectedHabitRef;
+                  if (ref.startsWith('priority:')) {
+                    const id = ref.slice('priority:'.length);
+                    setPriorityHabits((prev) =>
+                      prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
+                    );
+                  } else if (ref.startsWith('hourly:')) {
+                    const id = ref.slice('hourly:'.length);
+                    setHourlyHabits((prev) =>
+                      prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
+                    );
+                  }
+                }}
                 onChangeDurationMinutes={handleChangePomodoroMinutes}
                 onToggleRun={() => setPomodoroRunning((prev) => !prev)}
                 onReset={handleResetPomodoro}
