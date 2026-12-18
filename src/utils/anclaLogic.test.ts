@@ -18,7 +18,7 @@ import {
 } from './anclaLogic';
 
 test('isValidEmail validates basic email addresses cleanly', () => {
-  assert.equal(isValidEmail('luis.ljn@gmail.com'), true);
+  assert.equal(isValidEmail('usuario@ejemplo.com'), true);
   assert.equal(isValidEmail('  ana@ejemplo.es '), true);
   assert.equal(isValidEmail(''), false);
   assert.equal(isValidEmail('sin-arroba.com'), false);
@@ -92,13 +92,13 @@ test('computeFastingTargetTimestamp rolls to next day when target hour has passe
   );
 });
 
-test('buildMailtoHref creates valid encoded mailto URI for luis.ljn@gmail.com', () => {
+test('buildMailtoHref creates valid encoded mailto URI for any recipient', () => {
   const href = buildMailtoHref(
-    'luis.ljn@gmail.com',
+    'usuario@ejemplo.com',
     'Simplificar la entrada',
     'Terminar prototipo'
   );
-  assert.ok(href.startsWith('mailto:luis.ljn%40gmail.com?subject='));
+  assert.ok(href.startsWith('mailto:usuario%40ejemplo.com?subject='));
   assert.ok(href.includes('Simplificar%20la%20entrada'));
   assert.ok(href.includes('Terminar%20prototipo'));
 });

@@ -75,13 +75,13 @@ export function TtsMessagesPanel({
               Probar voz
             </button>
           </div>
-          <input
+          <textarea
             id="tts-halfway-message"
-            type="text"
+            rows={2}
             value={config.halfwayMessage}
             onChange={(e) => onChangeHalfwayMessage(e.target.value)}
             placeholder="Mensaje leído a la mitad del temporizador..."
-            className="w-full min-h-[44px] rounded-2xl border border-[#E5E1D8] bg-[#FAF8F4] px-3.5 py-2 text-xs sm:text-sm text-[#2D312E] placeholder:text-[#A39E93] focus:border-[#6B8E78] focus:outline-none"
+            className="w-full rounded-2xl border border-[#E5E1D8] bg-[#FAF8F4] px-3.5 py-2 text-xs sm:text-[13px] leading-relaxed text-[#2D312E] placeholder:text-[#A39E93] focus:border-[#6B8E78] focus:outline-none resize-none"
           />
         </div>
 
@@ -101,13 +101,13 @@ export function TtsMessagesPanel({
               Probar voz
             </button>
           </div>
-          <input
+          <textarea
             id="tts-end-message"
-            type="text"
+            rows={2}
             value={config.endMessage}
             onChange={(e) => onChangeEndMessage(e.target.value)}
             placeholder="Mensaje leído cuando termine el temporizador..."
-            className="w-full min-h-[44px] rounded-2xl border border-[#E5E1D8] bg-[#FAF8F4] px-3.5 py-2 text-xs sm:text-sm text-[#2D312E] placeholder:text-[#A39E93] focus:border-[#6B8E78] focus:outline-none"
+            className="w-full rounded-2xl border border-[#E5E1D8] bg-[#FAF8F4] px-3.5 py-2 text-xs sm:text-[13px] leading-relaxed text-[#2D312E] placeholder:text-[#A39E93] focus:border-[#6B8E78] focus:outline-none resize-none"
           />
         </div>
       </div>

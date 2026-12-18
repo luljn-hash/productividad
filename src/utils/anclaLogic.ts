@@ -35,7 +35,7 @@ export interface ThoughtNote {
   mailtoHref: string;
 }
 
-export const DEFAULT_EMAIL = 'luis.ljn@gmail.com';
+export const DEFAULT_EMAIL = '';
 export const TARGET_EMAIL = DEFAULT_EMAIL;
 export const EXTERNAL_TIMER_URL = 'https://luljn-hash.github.io/timer/';
 

@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { HabitListTab } from './components/ActiveHabitsStrip';
+import { HabitsModal } from './components/HabitsModal';
+import { PomodoroCard } from './components/PomodoroCard';
 import { RoutineStepCard } from './components/RoutineStepCard';
 import { ThoughtBox } from './components/ThoughtBox';
 import { ToastBanner } from './components/ToastBanner';
@@ -25,6 +28,21 @@ import {
   shouldTriggerEndTts,
   shouldTriggerHalfwayTts,
 } from './utils/anclaLogic';
+import {
+  HourlyHabit,
+  PriorityHabit,
+  buildDailySummaryText,
+  clampPomodoroMinutes,
+  cloneDefaultHourlyHabits,
+  cloneDefaultPriorityHabits,
+  getActiveHourlyHabit,
+  getActivePriorityHabit,
+  getCurrentMinutesOfDay,
+  getLocalDateKey,
+  hasAnyDayActivity,
+  shouldAutoRolloverDay,
+  triggerTextFileDownload,
+} from './utils/habitsAndExport';
 import { cancelSpeech, speakMessageSpanish } from './utils/tts';
 
 const STORAGE_KEYS = {
@@ -33,7 +51,21 @@ const STORAGE_KEYS = {
   fasting: 'ancla_fasting_v1',
   recipientEmail: 'ancla_recipient_email_v1',
   tts: 'ancla_tts_v1',
+  priorityHabits: 'ancla_priority_habits_v1',
+  hourlyHabits: 'ancla_hourly_habits_v1',
+  plan: 'ancla_plan_v1',
+  activeDate: 'ancla_active_date_v1',
+  pomodoroMinutes: 'ancla_pomodoro_minutes_v1',
+  pendingExport: 'ancla_pending_export_v1',
 } as const;
+
+type MainViewMode = 'routine' | 'pomodoro';
+
+interface PendingExport {
+  dateKey: string;
+  filename: string;
+  content: string;
+}
 
 function readStoredCompass(): DailyCompass {
   try {
@@ -71,6 +103,21 @@ function readStoredCompass(): DailyCompass {
     // Ignore invalid storage
   }
   return createDefaultCompass();
+}
+
+function readStoredPlan(): DailyPlan {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.plan);
+    if (!raw) return { priority: '', optional1: '', optional2: '' };
+    const parsed = JSON.parse(raw) as Partial<DailyPlan>;
+    return {
+      priority: typeof parsed.priority === 'string' ? parsed.priority : '',
+      optional1: typeof parsed.optional1 === 'string' ? parsed.optional1 : '',
+      optional2: typeof parsed.optional2 === 'string' ? parsed.optional2 : '',
+    };
+  } catch {
+    return { priority: '', optional1: '', optional2: '' };
+  }
 }
 
 function readStoredNotes(): ThoughtNote[] {
@@ -125,7 +172,7 @@ function readStoredFasting(): FastingState {
 function readStoredRecipientEmail(): string {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.recipientEmail);
-    if (typeof raw === 'string' && raw.length > 0) {
+    if (raw !== null) {
       return raw;
     }
   } catch {
@@ -156,12 +203,94 @@ function readStoredTtsConfig(): TtsConfig {
   }
 }
 
+function readStoredPriorityHabits(): PriorityHabit[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.priorityHabits);
+    if (!raw) return cloneDefaultPriorityHabits();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (h): h is PriorityHabit =>
+          Boolean(h) &&
+          typeof h.id === 'string' &&
+          typeof h.text === 'string' &&
+          typeof h.done === 'boolean'
+      );
+    }
+  } catch {
+    // Ignore invalid storage
+  }
+  return cloneDefaultPriorityHabits();
+}
+
+function readStoredHourlyHabits(): HourlyHabit[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.hourlyHabits);
+    if (!raw) return cloneDefaultHourlyHabits();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (h): h is HourlyHabit =>
+          Boolean(h) &&
+          typeof h.id === 'string' &&
+          typeof h.timeHHMM === 'string' &&
+          typeof h.text === 'string' &&
+          typeof h.done === 'boolean'
+      );
+    }
+  } catch {
+    // Ignore invalid storage
+  }
+  return cloneDefaultHourlyHabits();
+}
+
+function readStoredPomodoroMinutes(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(STORAGE_KEYS.pomodoroMinutes));
+    if (Number.isFinite(raw) && raw >= 1) {
+      return clampPomodoroMinutes(raw);
+    }
+  } catch {
+    // Ignore invalid storage
+  }
+  return 25;
+}
+
+function readStoredPendingExport(): PendingExport | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.pendingExport);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingExport>;
+    if (
+      typeof parsed.dateKey === 'string' &&
+      typeof parsed.filename === 'string' &&
+      typeof parsed.content === 'string'
+    ) {
+      return parsed as PendingExport;
+    }
+  } catch {
+    // Ignore invalid storage
+  }
+  return null;
+}
+
+function getInitialViewMode(): MainViewMode {
+  const params = new URLSearchParams(window.location.search);
+  return params.get('mode') === 'pomodoro' ? 'pomodoro' : 'routine';
+}
+
 export default function App() {
   const timerOverrideSeconds = getTimerOverrideSecondsFromSearch(
     window.location.search
   );
   const initialSeconds = timerOverrideSeconds ?? getDurationSeconds(180, 'normal');
+  const initialPomodoroMinutes = readStoredPomodoroMinutes();
+  const initialPomodoroSeconds =
+    timerOverrideSeconds ?? initialPomodoroMinutes * 60;
 
+  const [viewMode, setViewMode] = useState<MainViewMode>(() =>
+    getInitialViewMode()
+  );
   const [step, setStep] = useState<RoutineStep>(() =>
     getInitialStepFromSearch(window.location.search)
   );
@@ -173,6 +302,18 @@ export default function App() {
   const [totalSeconds, setTotalSeconds] = useState<number>(initialSeconds);
   const [isRunning, setIsRunning] = useState<boolean>(false);
 
+  // Adjustable Pomodoro timer state
+  const [pomodoroMinutes, setPomodoroMinutes] = useState<number>(
+    initialPomodoroMinutes
+  );
+  const [pomodoroSecondsLeft, setPomodoroSecondsLeft] = useState<number>(
+    initialPomodoroSeconds
+  );
+  const [pomodoroTotalSeconds, setPomodoroTotalSeconds] = useState<number>(
+    initialPomodoroSeconds
+  );
+  const [pomodoroRunning, setPomodoroRunning] = useState<boolean>(false);
+
   const [fasting, setFasting] = useState<FastingState>(() => readStoredFasting());
   const [selectedFastingTime, setSelectedFastingTime] = useState<string>(
     () => readStoredFasting().targetTimeHHMM
@@ -182,11 +323,7 @@ export default function App() {
   );
 
   const [compass, setCompass] = useState<DailyCompass>(() => readStoredCompass());
-  const [plan, setPlan] = useState<DailyPlan>({
-    priority: '',
-    optional1: '',
-    optional2: '',
-  });
+  const [plan, setPlan] = useState<DailyPlan>(() => readStoredPlan());
   const [notes, setNotes] = useState<ThoughtNote[]>(() => readStoredNotes());
   const [recipientEmail, setRecipientEmail] = useState<string>(() =>
     readStoredRecipientEmail()
@@ -195,10 +332,30 @@ export default function App() {
     readStoredTtsConfig()
   );
 
+  // Two priority habit lists (one shown per list on main screen)
+  const [priorityHabits, setPriorityHabits] = useState<PriorityHabit[]>(() =>
+    readStoredPriorityHabits()
+  );
+  const [hourlyHabits, setHourlyHabits] = useState<HourlyHabit[]>(() =>
+    readStoredHourlyHabits()
+  );
+  const [habitsModalOpen, setHabitsModalOpen] = useState<boolean>(false);
+  const [habitsModalTab, setHabitsModalTab] = useState<HabitListTab>('priority');
+  const [currentMinutesOfDay, setCurrentMinutesOfDay] = useState<number>(() =>
+    getCurrentMinutesOfDay()
+  );
+
+  const [pendingExport, setPendingExport] = useState<PendingExport | null>(() =>
+    readStoredPendingExport()
+  );
+
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const halfwaySpokenRef = useRef<boolean>(false);
   const prevSecondsRef = useRef<number>(initialSeconds);
+  const pomodoroHalfwaySpokenRef = useRef<boolean>(false);
+  const pomodoroPrevSecondsRef = useRef<number>(initialPomodoroSeconds);
+  const rolloverCheckedRef = useRef<boolean>(false);
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -207,7 +364,7 @@ export default function App() {
     }
     toastTimerRef.current = window.setTimeout(() => {
       setToastMessage(null);
-    }, 3200);
+    }, 3600);
   }, []);
 
   useEffect(() => {
@@ -218,6 +375,82 @@ export default function App() {
     };
   }, []);
 
+  // Keep current minute updated so the hourly habit follows the clock
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setCurrentMinutesOfDay(getCurrentMinutesOfDay());
+    }, 30000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Automatic day-rollover detection & export
+  useEffect(() => {
+    if (rolloverCheckedRef.current) return;
+    rolloverCheckedRef.current = true;
+
+    const todayKey = getLocalDateKey();
+    let storedDate: string | null = null;
+    try {
+      storedDate = window.localStorage.getItem(STORAGE_KEYS.activeDate);
+    } catch {
+      return;
+    }
+
+    if (shouldAutoRolloverDay(storedDate, todayKey)) {
+      const snapshot = {
+        dateKey: storedDate!,
+        compass,
+        plan,
+        fasting,
+        priorityHabits,
+        hourlyHabits,
+        notes,
+      };
+      if (hasAnyDayActivity(snapshot)) {
+        const content = buildDailySummaryText(snapshot);
+        const filename = `ancla-resumen-${storedDate}.txt`;
+        const pending: PendingExport = { dateKey: storedDate!, filename, content };
+        triggerTextFileDownload(filename, content);
+        setPendingExport(pending);
+        try {
+          window.localStorage.setItem(
+            STORAGE_KEYS.pendingExport,
+            JSON.stringify(pending)
+          );
+        } catch {
+          // Ignore quota error
+        }
+        showToast(
+          `Nuevo día detectado: preparamos la descarga de tu resumen del ${storedDate}.`
+        );
+      }
+
+      // Softly reset daily checkboxes while preserving custom lists, email, and TTS
+      setCompass(createDefaultCompass());
+      setPlan({ priority: '', optional1: '', optional2: '' });
+      setNotes([]);
+      setFasting({ active: false, targetTimeHHMM: '12:00', targetTimestampMs: null });
+      setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
+      setHourlyHabits((prev) => prev.map((h) => ({ ...h, done: false })));
+      setStep(0);
+    }
+
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.activeDate, todayKey);
+    } catch {
+      // Ignore quota error
+    }
+  }, [
+    compass,
+    plan,
+    fasting,
+    priorityHabits,
+    hourlyHabits,
+    notes,
+    showToast,
+  ]);
+
+  // Persistence effects
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEYS.compass, JSON.stringify(compass));
@@ -225,6 +458,14 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [compass]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.plan, JSON.stringify(plan));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [plan]);
 
   useEffect(() => {
     try {
@@ -257,6 +498,39 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [ttsConfig]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.priorityHabits,
+        JSON.stringify(priorityHabits)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [priorityHabits]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.hourlyHabits,
+        JSON.stringify(hourlyHabits)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [hourlyHabits]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.pomodoroMinutes,
+        String(pomodoroMinutes)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [pomodoroMinutes]);
 
   const configureTimerForStep = useCallback(
     (
@@ -297,7 +571,7 @@ export default function App() {
     [timerOverrideSeconds]
   );
 
-  // Active step countdown tick
+  // Active routine step countdown tick
   useEffect(() => {
     if (!isRunning) {
       return;
@@ -315,7 +589,7 @@ export default function App() {
     return () => window.clearInterval(intervalId);
   }, [isRunning]);
 
-  // TTS halfway and completion milestones
+  // TTS halfway and completion milestones for routine timers
   useEffect(() => {
     const prev = prevSecondsRef.current;
     prevSecondsRef.current = secondsLeft;
@@ -346,6 +620,56 @@ export default function App() {
       }
     }
   }, [secondsLeft, totalSeconds, ttsConfig, showToast]);
+
+  // Adjustable Pomodoro countdown tick
+  useEffect(() => {
+    if (!pomodoroRunning) {
+      return;
+    }
+    const intervalId = window.setInterval(() => {
+      setPomodoroSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setPomodoroRunning(false);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(intervalId);
+  }, [pomodoroRunning]);
+
+  // TTS halfway and completion milestones for Pomodoro
+  useEffect(() => {
+    const prev = pomodoroPrevSecondsRef.current;
+    pomodoroPrevSecondsRef.current = pomodoroSecondsLeft;
+
+    if (!ttsConfig.enabled) {
+      return;
+    }
+
+    if (
+      shouldTriggerHalfwayTts(
+        prev,
+        pomodoroSecondsLeft,
+        pomodoroTotalSeconds,
+        pomodoroHalfwaySpokenRef.current
+      )
+    ) {
+      pomodoroHalfwaySpokenRef.current = true;
+      const msg = ttsConfig.halfwayMessage.trim();
+      if (msg) {
+        speakMessageSpanish(msg);
+        showToast(`Pomodoro (mitad): "${msg}"`);
+      }
+    } else if (shouldTriggerEndTts(prev, pomodoroSecondsLeft)) {
+      const msg = ttsConfig.endMessage.trim();
+      if (msg) {
+        speakMessageSpanish(msg);
+        showToast(`Pomodoro finalizado: "${msg}"`);
+      }
+    }
+  }, [pomodoroSecondsLeft, pomodoroTotalSeconds, ttsConfig, showToast]);
 
   // Background fasting countdown tick
   useEffect(() => {
@@ -379,168 +703,304 @@ export default function App() {
     [compass.objective, configureTimerForStep, energy, movementIntensity]
   );
 
-  const handleStartMorning = () => {
-    goToStep(1);
-  };
-
-  const handleSelectMovement = (intensity: MovementIntensity) => {
-    cancelSpeech();
-    halfwaySpokenRef.current = false;
-    setMovementIntensity(intensity);
-    const secs = timerOverrideSeconds ?? getMovementSeconds(intensity, energy);
-    prevSecondsRef.current = secs;
-    setSecondsLeft(secs);
-    setTotalSeconds(secs);
-    setIsRunning(false);
-  };
-
-  const handleAddTwoMinutes = () => {
-    setSecondsLeft((prev) => prev + 120);
-    setTotalSeconds((prev) => Math.max(prev + 120, secondsLeft + 120));
-  };
-
-  const handleConfirmFasting = () => {
-    const targetTimestampMs = computeFastingTargetTimestamp(selectedFastingTime);
-    setFasting({
-      active: true,
-      targetTimeHHMM: selectedFastingTime,
-      targetTimestampMs,
+  const exportCurrentDayToDownloads = useCallback((): boolean => {
+    const todayKey = getLocalDateKey();
+    const content = buildDailySummaryText({
+      dateKey: todayKey,
+      compass,
+      plan,
+      fasting,
+      priorityHabits,
+      hourlyHabits,
+      notes,
     });
-    setFastingRemainingSeconds(
-      computeFastingRemainingSeconds(targetTimestampMs)
+    const filename = `ancla-resumen-${todayKey}.txt`;
+    return triggerTextFileDownload(filename, content);
+  }, [compass, plan, fasting, priorityHabits, hourlyHabits, notes]);
+
+  const handleExportNow = () => {
+    const ok = exportCurrentDayToDownloads();
+    showToast(
+      ok
+        ? 'Resumen descargado en tu carpeta de Descargas.'
+        : 'No se pudo iniciar la descarga automática en este navegador.'
     );
-    goToStep(5);
   };
 
-  const handleNoFastingToday = () => {
-    setFasting({
-      active: false,
-      targetTimeHHMM: selectedFastingTime,
-      targetTimestampMs: null,
-    });
-    goToStep(5);
-  };
-
-  const handleStopFasting = () => {
-    setFasting((prev) => ({
-      ...prev,
-      active: false,
-      targetTimestampMs: null,
-    }));
-  };
-
-  const handleFinishRoutine = () => {
-    if (compass.objective.trim() === '' && plan.priority.trim() !== '') {
-      setCompass((prev) => ({
-        ...prev,
-        objective: plan.priority.trim(),
-      }));
+  const handleFinishDayAndExport = () => {
+    const ok = exportCurrentDayToDownloads();
+    const todayKey = getLocalDateKey();
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.activeDate, todayKey);
+      window.localStorage.removeItem(STORAGE_KEYS.pendingExport);
+    } catch {
+      // Ignore storage error
     }
-    goToStep(6);
-  };
+    setPendingExport(null);
 
-  const handleRestartRoutine = () => {
-    setToastMessage(null);
+    // Reset daily checkmarks & fields while keeping editable habits, TTS, and email
+    setCompass(createDefaultCompass());
+    setPlan({ priority: '', optional1: '', optional2: '' });
+    setNotes([]);
+    setFasting({ active: false, targetTimeHHMM: '12:00', targetTimestampMs: null });
+    setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
+    setHourlyHabits((prev) => prev.map((h) => ({ ...h, done: false })));
     setIsRunning(false);
+    setPomodoroRunning(false);
     setStep(0);
+    setHabitsModalOpen(false);
+
+    showToast(
+      ok
+        ? 'Resumen exportado a Descargas. Nuevo día listo para empezar con calma.'
+        : 'Nuevo día iniciado. (Tus listas, correo y voces se conservaron.)'
+    );
   };
 
-  const handleChangeObjective = (value: string) => {
-    setCompass((prev) => ({ ...prev, objective: value }));
+  const handleDownloadPendingExport = () => {
+    if (!pendingExport) return;
+    triggerTextFileDownload(pendingExport.filename, pendingExport.content);
+    setPendingExport(null);
+    try {
+      window.localStorage.removeItem(STORAGE_KEYS.pendingExport);
+    } catch {
+      // Ignore error
+    }
+    showToast(`Resumen del ${pendingExport.dateKey} descargado.`);
   };
 
-  const handleToggleObjectiveDone = () => {
-    setCompass((prev) => ({ ...prev, objectiveDone: !prev.objectiveDone }));
+  const handleDismissPendingExport = () => {
+    setPendingExport(null);
+    try {
+      window.localStorage.removeItem(STORAGE_KEYS.pendingExport);
+    } catch {
+      // Ignore error
+    }
   };
 
-  const handleChangeSecondaryGoal = (id: string, value: string) => {
-    setCompass((prev) => ({
-      ...prev,
-      secondaryGoals: prev.secondaryGoals.map((g) =>
-        g.id === id ? { ...g, text: value } : g
-      ) as DailyCompass['secondaryGoals'],
-    }));
+  const handleChangePomodoroMinutes = (minutes: number) => {
+    const clamped = clampPomodoroMinutes(minutes);
+    cancelSpeech();
+    pomodoroHalfwaySpokenRef.current = false;
+    setPomodoroMinutes(clamped);
+    const secs = clamped * 60;
+    pomodoroPrevSecondsRef.current = secs;
+    setPomodoroSecondsLeft(secs);
+    setPomodoroTotalSeconds(secs);
+    setPomodoroRunning(false);
   };
 
-  const handleToggleSecondaryDone = (id: string) => {
-    setCompass((prev) => ({
-      ...prev,
-      secondaryGoals: prev.secondaryGoals.map((g) =>
-        g.id === id ? { ...g, done: !g.done } : g
-      ) as DailyCompass['secondaryGoals'],
-    }));
+  const handleResetPomodoro = () => {
+    cancelSpeech();
+    pomodoroHalfwaySpokenRef.current = false;
+    const secs = timerOverrideSeconds ?? pomodoroMinutes * 60;
+    pomodoroPrevSecondsRef.current = secs;
+    setPomodoroSecondsLeft(secs);
+    setPomodoroTotalSeconds(secs);
+    setPomodoroRunning(false);
   };
 
-  const handleSaveAndSendNote = (note: ThoughtNote) => {
-    setNotes((prev) => [note, ...prev]);
-  };
+  const priorityActive = useMemo(
+    () => getActivePriorityHabit(priorityHabits),
+    [priorityHabits]
+  );
 
-  const handleDeleteNote = (id: string) => {
-    setNotes((prev) => prev.filter((n) => n.id !== id));
-  };
+  const hourlyActive = useMemo(
+    () => getActiveHourlyHabit(hourlyHabits, currentMinutesOfDay),
+    [hourlyHabits, currentMinutesOfDay]
+  );
 
   return (
     <div
       className="min-h-screen bg-[#F7F5F0] text-[#2D312E] flex flex-col"
       data-step={step}
       data-energy={energy}
+      data-mode={viewMode}
     >
       <TopBarAndCompass
         currentStep={step}
         fastingActive={fasting.active}
         fastingTargetTimeHHMM={fasting.targetTimeHHMM}
         fastingRemainingSeconds={fastingRemainingSeconds}
-        onStopFasting={handleStopFasting}
+        onStopFasting={() =>
+          setFasting((prev) => ({ ...prev, active: false, targetTimestampMs: null }))
+        }
         compass={compass}
-        onChangeObjective={handleChangeObjective}
-        onToggleObjectiveDone={handleToggleObjectiveDone}
-        onChangeSecondaryGoal={handleChangeSecondaryGoal}
-        onToggleSecondaryDone={handleToggleSecondaryDone}
+        onChangeObjective={(value) =>
+          setCompass((prev) => ({ ...prev, objective: value }))
+        }
+        onToggleObjectiveDone={() =>
+          setCompass((prev) => ({ ...prev, objectiveDone: !prev.objectiveDone }))
+        }
+        onChangeSecondaryGoal={(id, value) =>
+          setCompass((prev) => ({
+            ...prev,
+            secondaryGoals: prev.secondaryGoals.map((g) =>
+              g.id === id ? { ...g, text: value } : g
+            ) as DailyCompass['secondaryGoals'],
+          }))
+        }
+        onToggleSecondaryDone={(id) =>
+          setCompass((prev) => ({
+            ...prev,
+            secondaryGoals: prev.secondaryGoals.map((g) =>
+              g.id === id ? { ...g, done: !g.done } : g
+            ) as DailyCompass['secondaryGoals'],
+          }))
+        }
+        priorityActive={priorityActive}
+        hourlyActive={hourlyActive}
+        onTogglePriorityHabit={(id) =>
+          setPriorityHabits((prev) =>
+            prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
+          )
+        }
+        onToggleHourlyHabit={(id) =>
+          setHourlyHabits((prev) =>
+            prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
+          )
+        }
+        onOpenHabitsModal={(tab) => {
+          setHabitsModalTab(tab);
+          setHabitsModalOpen(true);
+        }}
+        onFinishDayAndExport={handleFinishDayAndExport}
+        pendingExportDateKey={pendingExport?.dateKey ?? null}
+        onDownloadPendingExport={handleDownloadPendingExport}
+        onDismissPendingExport={handleDismissPendingExport}
       />
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24">
         <div className="grid grid-cols-1 lg:grid-cols-[1.28fr_0.72fr] gap-6 items-start">
-          <RoutineStepCard
-            step={step}
-            energy={energy}
-            onSelectEnergy={setEnergy}
-            onStartMorning={handleStartMorning}
-            secondsLeft={secondsLeft}
-            totalSeconds={totalSeconds}
-            isRunning={isRunning}
-            onToggleRun={() => setIsRunning((prev) => !prev)}
-            onAddTwoMinutes={handleAddTwoMinutes}
-            onNextStep={() => goToStep((step + 1) as RoutineStep)}
-            onSkipStep={() => goToStep((step + 1) as RoutineStep)}
-            movementIntensity={movementIntensity}
-            onSelectMovement={handleSelectMovement}
-            selectedFastingTime={selectedFastingTime}
-            onSelectFastingTime={setSelectedFastingTime}
-            onConfirmFasting={handleConfirmFasting}
-            onNoFastingToday={handleNoFastingToday}
-            fastingActive={fasting.active}
-            fastingTargetTimeHHMM={fasting.targetTimeHHMM}
-            fastingRemainingSeconds={fastingRemainingSeconds}
-            plan={plan}
-            onChangePlan={(field, value) =>
-              setPlan((prev) => ({ ...prev, [field]: value }))
-            }
-            onFinishRoutine={handleFinishRoutine}
-            onRestartRoutine={handleRestartRoutine}
-            onShowToast={showToast}
-          />
+          <div className="space-y-4">
+            {/* Clean segmented toggle: keeps ONLY one focal timer card visible at a time */}
+            <div
+              className="inline-flex items-center gap-1 p-1 rounded-full bg-[#ECE8DF] border border-[#E2DDD2]"
+              role="tablist"
+              aria-label="Modo de enfoque"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'routine'}
+                onClick={() => setViewMode('routine')}
+                className={`min-h-[40px] rounded-full px-4 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === 'routine'
+                    ? 'bg-white text-[#2D312E] shadow-xs'
+                    : 'text-[#656C67] hover:text-[#2D312E]'
+                }`}
+              >
+                Rutina matutina
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'pomodoro'}
+                onClick={() => setViewMode('pomodoro')}
+                className={`min-h-[40px] rounded-full px-4 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === 'pomodoro'
+                    ? 'bg-white text-[#2D312E] shadow-xs'
+                    : 'text-[#656C67] hover:text-[#2D312E]'
+                }`}
+              >
+                Pomodoro ({pomodoroMinutes} min)
+              </button>
+            </div>
+
+            {viewMode === 'routine' ? (
+              <RoutineStepCard
+                step={step}
+                energy={energy}
+                onSelectEnergy={setEnergy}
+                onStartMorning={() => goToStep(1)}
+                secondsLeft={secondsLeft}
+                totalSeconds={totalSeconds}
+                isRunning={isRunning}
+                onToggleRun={() => setIsRunning((prev) => !prev)}
+                onAddTwoMinutes={() => {
+                  setSecondsLeft((prev) => prev + 120);
+                  setTotalSeconds((prev) => Math.max(prev + 120, secondsLeft + 120));
+                }}
+                onNextStep={() => goToStep((step + 1) as RoutineStep)}
+                onSkipStep={() => goToStep((step + 1) as RoutineStep)}
+                movementIntensity={movementIntensity}
+                onSelectMovement={(intensity) => {
+                  cancelSpeech();
+                  halfwaySpokenRef.current = false;
+                  setMovementIntensity(intensity);
+                  const secs =
+                    timerOverrideSeconds ?? getMovementSeconds(intensity, energy);
+                  prevSecondsRef.current = secs;
+                  setSecondsLeft(secs);
+                  setTotalSeconds(secs);
+                  setIsRunning(false);
+                }}
+                selectedFastingTime={selectedFastingTime}
+                onSelectFastingTime={setSelectedFastingTime}
+                onConfirmFasting={() => {
+                  const targetTimestampMs =
+                    computeFastingTargetTimestamp(selectedFastingTime);
+                  setFasting({
+                    active: true,
+                    targetTimeHHMM: selectedFastingTime,
+                    targetTimestampMs,
+                  });
+                  setFastingRemainingSeconds(
+                    computeFastingRemainingSeconds(targetTimestampMs)
+                  );
+                  goToStep(5);
+                }}
+                onNoFastingToday={() => {
+                  setFasting({
+                    active: false,
+                    targetTimeHHMM: selectedFastingTime,
+                    targetTimestampMs: null,
+                  });
+                  goToStep(5);
+                }}
+                fastingActive={fasting.active}
+                fastingTargetTimeHHMM={fasting.targetTimeHHMM}
+                fastingRemainingSeconds={fastingRemainingSeconds}
+                plan={plan}
+                onChangePlan={(field, value) =>
+                  setPlan((prev) => ({ ...prev, [field]: value }))
+                }
+                onFinishRoutine={() => {
+                  if (
+                    compass.objective.trim() === '' &&
+                    plan.priority.trim() !== ''
+                  ) {
+                    setCompass((prev) => ({
+                      ...prev,
+                      objective: plan.priority.trim(),
+                    }));
+                  }
+                  goToStep(6);
+                }}
+                onRestartRoutine={() => {
+                  setToastMessage(null);
+                  setIsRunning(false);
+                  setStep(0);
+                }}
+                onShowToast={showToast}
+              />
+            ) : (
+              <PomodoroCard
+                durationMinutes={pomodoroMinutes}
+                secondsLeft={pomodoroSecondsLeft}
+                totalSeconds={pomodoroTotalSeconds}
+                isRunning={pomodoroRunning}
+                ttsEnabled={ttsConfig.enabled}
+                halfwayMessage={ttsConfig.halfwayMessage}
+                endMessage={ttsConfig.endMessage}
+                onChangeDurationMinutes={handleChangePomodoroMinutes}
+                onToggleRun={() => setPomodoroRunning((prev) => !prev)}
+                onReset={handleResetPomodoro}
+              />
+            )}
+          </div>
 
           <div className="space-y-6">
-            <ThoughtBox
-              recipientEmail={recipientEmail}
-              onChangeRecipientEmail={setRecipientEmail}
-              dailyObjective={compass.objective || plan.priority}
-              notes={notes}
-              onSaveAndSendNote={handleSaveAndSendNote}
-              onDeleteNote={handleDeleteNote}
-              onShowToast={showToast}
-            />
-
             <TtsMessagesPanel
               config={ttsConfig}
               onToggleEnabled={() =>
@@ -570,9 +1030,78 @@ export default function App() {
                 );
               }}
             />
+
+            <ThoughtBox
+              recipientEmail={recipientEmail}
+              onChangeRecipientEmail={setRecipientEmail}
+              dailyObjective={compass.objective || plan.priority}
+              notes={notes}
+              onSaveAndSendNote={(note) => setNotes((prev) => [note, ...prev])}
+              onDeleteNote={(id) =>
+                setNotes((prev) => prev.filter((n) => n.id !== id))
+              }
+              onShowToast={showToast}
+            />
           </div>
         </div>
       </main>
+
+      <HabitsModal
+        isOpen={habitsModalOpen}
+        initialTab={habitsModalTab}
+        priorityHabits={priorityHabits}
+        hourlyHabits={hourlyHabits}
+        onClose={() => setHabitsModalOpen(false)}
+        onTogglePriority={(id) =>
+          setPriorityHabits((prev) =>
+            prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
+          )
+        }
+        onUpdatePriorityText={(id, text) =>
+          setPriorityHabits((prev) =>
+            prev.map((h) => (h.id === id ? { ...h, text } : h))
+          )
+        }
+        onAddPriority={(text) =>
+          setPriorityHabits((prev) => [
+            ...prev,
+            {
+              id: `ph-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              text,
+              done: false,
+            },
+          ])
+        }
+        onDeletePriority={(id) =>
+          setPriorityHabits((prev) => prev.filter((h) => h.id !== id))
+        }
+        onToggleHourly={(id) =>
+          setHourlyHabits((prev) =>
+            prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
+          )
+        }
+        onUpdateHourly={(id, patch) =>
+          setHourlyHabits((prev) =>
+            prev.map((h) => (h.id === id ? { ...h, ...patch } : h))
+          )
+        }
+        onAddHourly={(timeHHMM, text) =>
+          setHourlyHabits((prev) => [
+            ...prev,
+            {
+              id: `hh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              timeHHMM,
+              text,
+              done: false,
+            },
+          ])
+        }
+        onDeleteHourly={(id) =>
+          setHourlyHabits((prev) => prev.filter((h) => h.id !== id))
+        }
+        onExportNow={handleExportNow}
+        onFinishAndStartNewDay={handleFinishDayAndExport}
+      />
 
       <ToastBanner
         message={toastMessage}

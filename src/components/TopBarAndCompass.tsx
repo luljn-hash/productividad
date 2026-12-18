@@ -1,10 +1,12 @@
-import { Check, Clock } from 'lucide-react';
+import { Check, Clock, Download } from 'lucide-react';
 import {
   DailyCompass,
   RoutineStep,
   formatDurationHMS,
   formatTime12Hour,
 } from '../utils/anclaLogic';
+import { HourlyHabit, PriorityHabit } from '../utils/habitsAndExport';
+import { ActiveHabitsStrip, HabitListTab } from './ActiveHabitsStrip';
 
 interface TopBarAndCompassProps {
   currentStep: RoutineStep;
@@ -17,6 +19,25 @@ interface TopBarAndCompassProps {
   onToggleObjectiveDone: () => void;
   onChangeSecondaryGoal: (id: string, value: string) => void;
   onToggleSecondaryDone: (id: string) => void;
+  priorityActive: {
+    habit: PriorityHabit | null;
+    doneCount: number;
+    totalCount: number;
+    allDone: boolean;
+  };
+  hourlyActive: {
+    habit: HourlyHabit | null;
+    doneCount: number;
+    totalCount: number;
+    allDone: boolean;
+  };
+  onTogglePriorityHabit: (id: string) => void;
+  onToggleHourlyHabit: (id: string) => void;
+  onOpenHabitsModal: (tab: HabitListTab) => void;
+  onFinishDayAndExport: () => void;
+  pendingExportDateKey: string | null;
+  onDownloadPendingExport: () => void;
+  onDismissPendingExport: () => void;
 }
 
 export function TopBarAndCompass({
@@ -30,6 +51,15 @@ export function TopBarAndCompass({
   onToggleObjectiveDone,
   onChangeSecondaryGoal,
   onToggleSecondaryDone,
+  priorityActive,
+  hourlyActive,
+  onTogglePriorityHabit,
+  onToggleHourlyHabit,
+  onOpenHabitsModal,
+  onFinishDayAndExport,
+  pendingExportDateKey,
+  onDownloadPendingExport,
+  onDismissPendingExport,
 }: TopBarAndCompassProps) {
   const showProgressDots = currentStep >= 1 && currentStep <= 5;
 
@@ -73,40 +103,79 @@ export function TopBarAndCompass({
           ) : null}
         </div>
 
-        {fastingActive ? (
-          <div
-            className="flex items-center gap-2.5 rounded-full bg-[#ECF2EE] border border-[#C9D9CE] px-3.5 py-1.5 text-xs text-[#2D312E]"
-            data-testid="fasting-top-pill"
+        <div className="flex flex-wrap items-center gap-2">
+          {fastingActive ? (
+            <div
+              className="flex items-center gap-2.5 rounded-full bg-[#ECF2EE] border border-[#C9D9CE] px-3.5 py-1.5 text-xs text-[#2D312E]"
+              data-testid="fasting-top-pill"
+            >
+              <Clock className="w-3.5 h-3.5 text-[#587864] shrink-0" aria-hidden="true" />
+              <span className="font-medium whitespace-nowrap">
+                {fastingRemainingSeconds > 0 ? (
+                  <>
+                    Ayuno ·{' '}
+                    <span className="font-mono tabular-nums">
+                      {formatDurationHMS(fastingRemainingSeconds)}
+                    </span>{' '}
+                    <span className="text-[#656C67]">
+                      (hasta {formatTime12Hour(fastingTargetTimeHHMM)})
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    Ventana de ayuno cumplida ({formatTime12Hour(fastingTargetTimeHHMM)})
+                  </>
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={onStopFasting}
+                className="ml-1 text-[11px] text-[#656C67] hover:text-[#2D312E] underline underline-offset-2 whitespace-nowrap cursor-pointer"
+                aria-label="Finalizar seguimiento de ayuno"
+              >
+                Cerrar
+              </button>
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={onFinishDayAndExport}
+            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] px-3 py-1.5 text-xs font-medium text-[#4B514D] transition-colors cursor-pointer whitespace-nowrap"
           >
-            <Clock className="w-3.5 h-3.5 text-[#587864] shrink-0" aria-hidden="true" />
-            <span className="font-medium whitespace-nowrap">
-              {fastingRemainingSeconds > 0 ? (
-                <>
-                  Ayuno ·{' '}
-                  <span className="font-mono tabular-nums">
-                    {formatDurationHMS(fastingRemainingSeconds)}
-                  </span>{' '}
-                  <span className="text-[#656C67]">
-                    (hasta {formatTime12Hour(fastingTargetTimeHHMM)})
-                  </span>
-                </>
-              ) : (
-                <>
-                  Ventana de ayuno cumplida ({formatTime12Hour(fastingTargetTimeHHMM)})
-                </>
-              )}
-            </span>
+            <Download className="w-3.5 h-3.5 text-[#587864]" aria-hidden="true" />
+            <span>Cerrar día</span>
+          </button>
+        </div>
+      </div>
+
+      {pendingExportDateKey ? (
+        <div
+          role="status"
+          className="rounded-2xl bg-[#ECF2EE] border border-[#C9D9CE] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#2D312E]"
+        >
+          <span>
+            Se guardó tu resumen del día anterior ({pendingExportDateKey}).
+          </span>
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onStopFasting}
-              className="ml-1 text-[11px] text-[#656C67] hover:text-[#2D312E] underline underline-offset-2 whitespace-nowrap cursor-pointer"
-              aria-label="Finalizar seguimiento de ayuno"
+              onClick={onDownloadPendingExport}
+              className="min-h-[36px] inline-flex items-center gap-1 rounded-full bg-[#6B8E78] hover:bg-[#587864] text-white font-medium px-3 py-1 cursor-pointer whitespace-nowrap"
             >
-              Cerrar
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Descargar resumen</span>
+            </button>
+            <button
+              type="button"
+              onClick={onDismissPendingExport}
+              className="min-h-[36px] px-2 text-[#656C67] hover:text-[#2D312E] underline underline-offset-2 cursor-pointer"
+            >
+              Ocultar
             </button>
           </div>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       <section
         aria-label="Objetivo diario y objetivos secundarios"
@@ -195,6 +264,14 @@ export function TopBarAndCompass({
           ))}
         </div>
       </section>
+
+      <ActiveHabitsStrip
+        priorityActive={priorityActive}
+        hourlyActive={hourlyActive}
+        onTogglePriorityHabit={onTogglePriorityHabit}
+        onToggleHourlyHabit={onToggleHourlyHabit}
+        onOpenModal={onOpenHabitsModal}
+      />
     </header>
   );
 }
