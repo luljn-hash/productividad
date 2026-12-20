@@ -6,6 +6,7 @@ import { FloatingAnchor } from './components/FloatingAnchor';
 import { HabitsModal } from './components/HabitsModal';
 import { PomodoroCard } from './components/PomodoroCard';
 import { RoutineStepCard } from './components/RoutineStepCard';
+import { SundayChecklistPanel } from './components/SundayChecklistPanel';
 import { ThoughtBox } from './components/ThoughtBox';
 import { ToastBanner } from './components/ToastBanner';
 import { TopBarAndCompass } from './components/TopBarAndCompass';
@@ -51,8 +52,18 @@ import {
 import {
   PlannerEntries,
   getTimeOverrideMinutesFromSearch,
+  pushPlannerForward30Min,
+  reorderPlannerRows,
+  rolloverPlannerForNewDay,
   shouldShowEveningReminder,
 } from './utils/dayPlanner';
+import {
+  SundayChecklistItem,
+  cloneDefaultSundayChecklist,
+  isSundayDate,
+  moveSundayItem,
+  shouldAutoOpenSundayTab,
+} from './utils/sundayChecklist';
 import {
   DashboardMetrics,
   ThemeMode,
@@ -89,6 +100,7 @@ const STORAGE_KEYS = {
   yearlyGoals: 'ancla_yearly_goals_v1',
   metrics: 'ancla_metrics_v1',
   theme: 'ancla_theme_v1',
+  sundayChecklist: 'ancla_sunday_checklist_v1',
 } as const;
 
 interface PomodoroSession {
@@ -97,7 +109,7 @@ interface PomodoroSession {
   selectedHabitRef: string;
 }
 
-type MainViewMode = 'routine' | 'pomodoro' | 'dashboard';
+type MainViewMode = 'routine' | 'pomodoro' | 'dashboard' | 'sunday';
 
 interface PendingExport {
   dateKey: string;
@@ -454,11 +466,33 @@ function readStoredMetrics(): DashboardMetrics {
   }
 }
 
+function readStoredSundayChecklist(): SundayChecklistItem[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.sundayChecklist);
+    if (!raw) return cloneDefaultSundayChecklist();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (item): item is SundayChecklistItem =>
+          Boolean(item) &&
+          typeof item.id === 'string' &&
+          typeof item.text === 'string' &&
+          typeof item.done === 'boolean'
+      );
+    }
+  } catch {
+    // Ignore invalid storage
+  }
+  return cloneDefaultSundayChecklist();
+}
+
 function getInitialViewMode(): MainViewMode {
   const params = new URLSearchParams(window.location.search);
   const mode = params.get('mode');
   if (mode === 'pomodoro') return 'pomodoro';
   if (mode === 'dashboard') return 'dashboard';
+  if (mode === 'routine') return 'routine';
+  if (shouldAutoOpenSundayTab(window.location.search)) return 'sunday';
   return 'routine';
 }
 
@@ -544,6 +578,14 @@ export default function App() {
     readStoredMetrics()
   );
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
+  const [sundayChecklist, setSundayChecklist] = useState<SundayChecklistItem[]>(() =>
+    readStoredSundayChecklist()
+  );
+  const isTodaySunday = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('day') === 'sunday' || params.get('mode') === 'sunday') return true;
+    return isSundayDate();
+  }, []);
 
   const [floatingExpanded, setFloatingExpanded] = useState<boolean>(false);
   const [pipWindow, setPipWindow] = useState<DocumentPipWindowLike | null>(null);
@@ -654,12 +696,13 @@ export default function App() {
       // Softly reset daily checkboxes while preserving custom lists, notes archive, goals, metrics, email, and TTS
       setCompass(createDefaultCompass());
       setPlan({ priority: '', optional1: '', optional2: '' });
-      setPlannerEntries({});
+      setPlannerEntries((prev) => rolloverPlannerForNewDay(prev));
       setPomodoroSession({ objective: '', closingNote: '', selectedHabitRef: '' });
       // Keep `notes` intact across days so all saved texts stay available for .xls/.txt export.
       setFasting({ active: false, targetTimeHHMM: '12:00', targetTimestampMs: null });
       setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
       setHourlyHabits((prev) => prev.map((h) => ({ ...h, done: false })));
+      setSundayChecklist((prev) => prev.map((item) => ({ ...item, done: false })));
       setStep(0);
     }
 
@@ -966,6 +1009,17 @@ export default function App() {
   useEffect(() => {
     try {
       window.localStorage.setItem(
+        STORAGE_KEYS.sundayChecklist,
+        JSON.stringify(sundayChecklist)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sundayChecklist]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
         STORAGE_KEYS.pomodoroSession,
         JSON.stringify(pomodoroSession)
       );
@@ -1020,6 +1074,7 @@ export default function App() {
       plannerEntries,
       yearlyGoals,
       metrics,
+      sundayChecklist,
     });
     const ok = triggerFileDownload(
       `ancla-respaldo-completo-${todayKey}.xls`,
@@ -1044,6 +1099,7 @@ export default function App() {
     plannerEntries,
     yearlyGoals,
     metrics,
+    sundayChecklist,
     showToast,
   ]);
 
@@ -1069,6 +1125,9 @@ export default function App() {
         setPlannerEntries(imported.plannerEntries);
         setYearlyGoals(imported.yearlyGoals);
         setMetrics(imported.metrics);
+        if (imported.sundayChecklist && imported.sundayChecklist.length > 0) {
+          setSundayChecklist(imported.sundayChecklist);
+        }
         showToast(
           `Respaldo importado: ${imported.notes.length} textos, ${imported.metrics.pomodoroCount} pomodoros, ${imported.metrics.breathingCycles} ciclos y ${imported.metrics.dailyHistory.length} días.`
         );
@@ -1145,12 +1204,13 @@ export default function App() {
     // Reset daily checkmarks & fields while keeping editable habits, notes archive, goals, metrics, TTS, and email
     setCompass(createDefaultCompass());
     setPlan({ priority: '', optional1: '', optional2: '' });
-    setPlannerEntries({});
+    setPlannerEntries((prev) => rolloverPlannerForNewDay(prev));
     setPomodoroSession({ objective: '', closingNote: '', selectedHabitRef: '' });
     // Keep `notes` intact across days so all saved texts remain available for .xls/.txt export.
     setFasting({ active: false, targetTimeHHMM: '12:00', targetTimestampMs: null });
     setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
     setHourlyHabits((prev) => prev.map((h) => ({ ...h, done: false })));
+    setSundayChecklist((prev) => prev.map((item) => ({ ...item, done: false })));
     setIsRunning(false);
     setPomodoroRunning(false);
     setStep(0);
@@ -1368,7 +1428,7 @@ export default function App() {
           <div className="space-y-4">
             {/* Clean segmented toggle: keeps ONLY one focal timer card visible at a time */}
             <div
-              className="inline-flex items-center gap-1 p-1 rounded-full bg-[#ECE8DF] border border-[#E2DDD2]"
+              className="inline-flex flex-wrap items-center gap-1 p-1 rounded-3xl sm:rounded-full bg-[#ECE8DF] border border-[#E2DDD2]"
               role="tablist"
               aria-label="Modo de enfoque"
             >
@@ -1377,7 +1437,7 @@ export default function App() {
                 role="tab"
                 aria-selected={viewMode === 'routine'}
                 onClick={() => setViewMode('routine')}
-                className={`min-h-[40px] rounded-full px-4 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   viewMode === 'routine'
                     ? 'bg-white text-[#2D312E] shadow-xs'
                     : 'text-[#656C67] hover:text-[#2D312E]'
@@ -1390,7 +1450,7 @@ export default function App() {
                 role="tab"
                 aria-selected={viewMode === 'pomodoro'}
                 onClick={() => setViewMode('pomodoro')}
-                className={`min-h-[40px] rounded-full px-4 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   viewMode === 'pomodoro'
                     ? 'bg-white text-[#2D312E] shadow-xs'
                     : 'text-[#656C67] hover:text-[#2D312E]'
@@ -1403,7 +1463,7 @@ export default function App() {
                 role="tab"
                 aria-selected={viewMode === 'dashboard'}
                 onClick={() => setViewMode('dashboard')}
-                className={`min-h-[40px] rounded-full px-4 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   viewMode === 'dashboard'
                     ? 'bg-white text-[#2D312E] shadow-xs'
                     : 'text-[#656C67] hover:text-[#2D312E]'
@@ -1411,9 +1471,69 @@ export default function App() {
               >
                 Dashboard
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'sunday'}
+                onClick={() => setViewMode('sunday')}
+                className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === 'sunday'
+                    ? 'bg-white text-[#2D312E] shadow-xs'
+                    : 'text-[#656C67] hover:text-[#2D312E]'
+                }`}
+              >
+                <span>Domingo</span>
+                {isTodaySunday ? (
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full bg-[#6B8E78]"
+                  />
+                ) : null}
+              </button>
             </div>
 
-            {viewMode === 'dashboard' ? (
+            {viewMode === 'sunday' ? (
+              <SundayChecklistPanel
+                items={sundayChecklist}
+                isTodaySunday={isTodaySunday}
+                onToggleItem={(id) =>
+                  setSundayChecklist((prev) =>
+                    prev.map((item) =>
+                      item.id === id ? { ...item, done: !item.done } : item
+                    )
+                  )
+                }
+                onUpdateText={(id, text) =>
+                  setSundayChecklist((prev) =>
+                    prev.map((item) => (item.id === id ? { ...item, text } : item))
+                  )
+                }
+                onAddItem={(text) =>
+                  setSundayChecklist((prev) => [
+                    ...prev,
+                    {
+                      id: `sun-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      text,
+                      done: false,
+                    },
+                  ])
+                }
+                onDeleteItem={(id) =>
+                  setSundayChecklist((prev) => prev.filter((item) => item.id !== id))
+                }
+                onMoveItem={(id, direction) =>
+                  setSundayChecklist((prev) => moveSundayItem(prev, id, direction))
+                }
+                onResetChecks={() =>
+                  setSundayChecklist((prev) =>
+                    prev.map((item) => ({ ...item, done: false }))
+                  )
+                }
+                onRestoreDefaults={() =>
+                  setSundayChecklist(cloneDefaultSundayChecklist())
+                }
+              />
+            ) : viewMode === 'dashboard' ? (
               <DashboardPanel
                 metrics={metrics}
                 priorityHabits={priorityHabits}
@@ -1636,6 +1756,26 @@ export default function App() {
                   };
                 })
               }
+              onPushForward30Min={(slots, currentSlotKey) => {
+                setPlannerEntries((prev) => {
+                  const res = pushPlannerForward30Min(prev, slots, currentSlotKey);
+                  if (res.movedCount === 0) {
+                    showToast('No hay tareas desde la hora actual para empujar.');
+                  } else if (res.overflowedToTomorrow) {
+                    showToast(
+                      'Todo se recorrió +30 min y el último pendiente pasó a Mañana.'
+                    );
+                  } else {
+                    showToast('Todo se recorrió media hora desde la hora actual.');
+                  }
+                  return res.entries;
+                });
+              }}
+              onReorderRows={(orderedKeys, fromKey, toKey) => {
+                setPlannerEntries((prev) =>
+                  reorderPlannerRows(prev, orderedKeys, fromKey, toKey)
+                );
+              }}
             />
 
             <TtsMessagesPanel

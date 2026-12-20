@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check } from 'lucide-react';
+import { DragEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDownToLine, Check, GripVertical } from 'lucide-react';
 import { formatTime12Hour } from '../utils/anclaLogic';
 import {
+  PLANNER_TODAY_KEY,
+  PLANNER_TOMORROW_KEY,
   PlannerEntries,
   countPlannerEntries,
   generateHalfHourSlots,
@@ -11,8 +13,10 @@ import {
 interface DayPlannerProps {
   entries: PlannerEntries;
   currentMinutesOfDay: number;
-  onChangeText: (timeHHMM: string, text: string) => void;
-  onToggleDone: (timeHHMM: string) => void;
+  onChangeText: (slotKey: string, text: string) => void;
+  onToggleDone: (slotKey: string) => void;
+  onPushForward30Min: (slots: string[], currentSlotKey: string) => void;
+  onReorderRows: (orderedKeys: string[], fromKey: string, toKey: string) => void;
 }
 
 export function DayPlanner({
@@ -20,8 +24,12 @@ export function DayPlanner({
   currentMinutesOfDay,
   onChangeText,
   onToggleDone,
+  onPushForward30Min,
+  onReorderRows,
 }: DayPlannerProps) {
   const [showFullDay, setShowFullDay] = useState(false);
+  const [draggingKey, setDraggingKey] = useState<string | null>(null);
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const currentRowRef = useRef<HTMLDivElement | null>(null);
   const autoScrolledRef = useRef(false);
@@ -29,6 +37,11 @@ export function DayPlanner({
   const slots = useMemo(
     () => (showFullDay ? generateHalfHourSlots(0, 23) : generateHalfHourSlots(6, 22)),
     [showFullDay]
+  );
+
+  const orderedKeys = useMemo(
+    () => [PLANNER_TODAY_KEY, ...slots, PLANNER_TOMORROW_KEY],
+    [slots]
   );
 
   const currentSlotKey = getCurrentHalfHourKey(currentMinutesOfDay);
@@ -45,12 +58,163 @@ export function DayPlanner({
     container.scrollTop = Math.max(0, offset);
   }, [currentSlotKey, slots]);
 
+  const handleDragStart = (e: DragEvent<HTMLElement>, key: string) => {
+    setDraggingKey(key);
+    setDragOverKey(key);
+    e.dataTransfer.effectAllowed = 'move';
+    try {
+      e.dataTransfer.setData('text/plain', key);
+    } catch {
+      // Ignore synthetic drag environments
+    }
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>, key: string) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOverKey !== key) {
+      setDragOverKey(key);
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>, targetKey: string) => {
+    e.preventDefault();
+    const sourceKey =
+      draggingKey ||
+      (() => {
+        try {
+          return e.dataTransfer.getData('text/plain');
+        } catch {
+          return '';
+        }
+      })();
+    if (sourceKey && sourceKey !== targetKey) {
+      onReorderRows(orderedKeys, sourceKey, targetKey);
+    }
+    setDraggingKey(null);
+    setDragOverKey(null);
+  };
+
+  const handleDragEnd = () => {
+    setDraggingKey(null);
+    setDragOverKey(null);
+  };
+
+  const renderRow = (rowKey: string, options?: { isSpecial?: 'today' | 'tomorrow' }) => {
+    const entry = entries[rowKey] ?? { text: '', done: false };
+    const hasText = entry.text.trim().length > 0;
+    const isSpecial = options?.isSpecial;
+    const isCurrent = !isSpecial && rowKey === currentSlotKey;
+    const isDragging = draggingKey === rowKey;
+    const isDragOver = dragOverKey === rowKey && draggingKey !== null && draggingKey !== rowKey;
+
+    const label =
+      isSpecial === 'today'
+        ? 'Para hoy'
+        : isSpecial === 'tomorrow'
+          ? 'Mañana'
+          : formatTime12Hour(rowKey);
+
+    const placeholder =
+      isSpecial === 'today'
+        ? 'Pendiente traído de ayer...'
+        : isSpecial === 'tomorrow'
+          ? 'Se llena si empujas al final...'
+          : 'Una tarea...';
+
+    return (
+      <div
+        key={rowKey}
+        ref={isCurrent ? currentRowRef : undefined}
+        data-slot={rowKey}
+        data-current={isCurrent ? 'true' : undefined}
+        draggable
+        onDragStart={(e) => handleDragStart(e, rowKey)}
+        onDragOver={(e) => handleDragOver(e, rowKey)}
+        onDrop={(e) => handleDrop(e, rowKey)}
+        onDragEnd={handleDragEnd}
+        className={`flex items-center gap-1.5 py-1.5 px-1.5 -mx-0.5 rounded-xl transition-colors ${
+          isDragging ? 'opacity-45' : ''
+        } ${
+          isDragOver
+            ? 'ring-2 ring-[#6B8E78] bg-[#ECF2EE]'
+            : isSpecial === 'today'
+              ? 'bg-[#F5F8F6]'
+              : isSpecial === 'tomorrow'
+                ? 'bg-[#F2EFE7]/75'
+                : isCurrent
+                  ? 'bg-[#ECF2EE]/80'
+                  : 'hover:bg-[#FAF8F4]/80'
+        }`}
+      >
+        <span
+          title="Arrastra para reordenar"
+          aria-hidden="true"
+          className="inline-flex items-center justify-center w-4 h-6 text-[#A39E93] hover:text-[#587864] cursor-grab active:cursor-grabbing shrink-0"
+        >
+          <GripVertical className="w-3.5 h-3.5" />
+        </span>
+
+        <button
+          type="button"
+          onClick={() => onToggleDone(rowKey)}
+          disabled={!hasText}
+          aria-pressed={entry.done}
+          aria-label={
+            entry.done ? `Marcar pendiente ${label}` : `Completar tarea de ${label}`
+          }
+          className={`min-h-[28px] min-w-[28px] flex items-center justify-center rounded-full shrink-0 transition-colors ${
+            hasText ? 'cursor-pointer' : 'cursor-default opacity-45'
+          }`}
+        >
+          <span
+            className={`w-4 h-4 rounded-full border flex items-center justify-center transition-colors ${
+              entry.done && hasText
+                ? 'bg-[#6B8E78] border-[#6B8E78] text-white'
+                : 'border-[#CFCAC0] bg-[#FAF8F4]'
+            }`}
+          >
+            {entry.done && hasText ? (
+              <Check className="w-2.5 h-2.5" strokeWidth={2.75} />
+            ) : null}
+          </span>
+        </button>
+
+        <span
+          className={`text-[11px] w-[62px] shrink-0 whitespace-nowrap ${
+            isSpecial
+              ? 'font-semibold text-[#587864]'
+              : isCurrent
+                ? 'font-mono tabular-nums font-semibold text-[#2F4A39]'
+                : 'font-mono tabular-nums text-[#757C77]'
+          }`}
+        >
+          {label}
+        </span>
+
+        <input
+          type="text"
+          value={entry.text}
+          onChange={(e) => onChangeText(rowKey, e.target.value)}
+          onDragStart={(e) => e.stopPropagation()}
+          aria-label={`Tarea para ${label}`}
+          placeholder={placeholder}
+          className={`flex-1 min-w-0 bg-transparent text-xs sm:text-[13px] placeholder:text-[#B4B0A6] focus:outline-none py-1 px-1.5 rounded-lg focus:bg-white/90 focus:ring-1 focus:ring-[#6B8E78]/40 ${
+            entry.done && hasText
+              ? 'line-through text-[#8A8F8B]'
+              : 'text-[#2D312E]'
+          }`}
+        />
+      </div>
+    );
+  };
+
   return (
     <section
       aria-label="Planeador del día por media hora"
       className="bg-white rounded-3xl border border-[#E7E3DA] p-5 sm:p-6 shadow-[0_2px_16px_rgba(45,49,46,0.03)] space-y-3"
     >
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-2.5">
         <div className="space-y-0.5 min-w-0">
           <h2
             className="font-display text-lg font-medium text-[#2D312E]"
@@ -60,92 +224,51 @@ export function DayPlanner({
           </h2>
           <p className="text-xs text-[#656C67] leading-relaxed">
             {filled > 0
-              ? `Una tarea por cada media hora · ${done}/${filled} completadas`
-              : 'Una tarea breve por cada media hora.'}
+              ? `${done}/${filled} completadas · arrastra para reordenar`
+              : 'Arrastra para reordenar o empuja todo +30 min.'}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            autoScrolledRef.current = false;
-            setShowFullDay((prev) => !prev);
-          }}
-          className="min-h-[32px] shrink-0 rounded-full border border-[#E2DDD2] bg-[#FAF8F4] hover:bg-[#EFECE4] px-3 text-[11px] font-medium text-[#4B514D] transition-colors cursor-pointer whitespace-nowrap"
-        >
-          {showFullDay ? '6 AM – 10 PM' : 'Ver 24 h'}
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => onPushForward30Min(slots, currentSlotKey)}
+            title="Empujar tareas desde la hora actual media hora hacia abajo"
+            className="min-h-[32px] inline-flex items-center gap-1 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-2.5 text-[11px] font-medium text-[#2F4A39] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <ArrowDownToLine className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span>+30 min</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              autoScrolledRef.current = false;
+              setShowFullDay((prev) => !prev);
+            }}
+            className="min-h-[32px] rounded-full border border-[#E2DDD2] bg-[#FAF8F4] hover:bg-[#EFECE4] px-2.5 text-[11px] font-medium text-[#4B514D] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {showFullDay ? '6 AM – 10 PM' : 'Ver 24 h'}
+          </button>
+        </div>
       </div>
 
+      {/* Special pinned first row: Para hoy (auto-filled from yesterday's Mañana) */}
+      <div className="space-y-1 border-t border-[#F0ECE3] pt-2">
+        {renderRow(PLANNER_TODAY_KEY, { isSpecial: 'today' })}
+      </div>
+
+      {/* Scrollable half-hour slots */}
       <div
         ref={listRef}
-        className="relative max-h-[410px] overflow-y-auto pr-1 divide-y divide-[#F2EEE5] border-t border-[#F0ECE3]"
+        className="relative max-h-[370px] overflow-y-auto pr-1 divide-y divide-[#F2EEE5] border-y border-[#F0ECE3]"
       >
-        {slots.map((timeHHMM) => {
-          const entry = entries[timeHHMM] ?? { text: '', done: false };
-          const hasText = entry.text.trim().length > 0;
-          const isCurrent = timeHHMM === currentSlotKey;
+        {slots.map((timeHHMM) => renderRow(timeHHMM))}
+      </div>
 
-          return (
-            <div
-              key={timeHHMM}
-              ref={isCurrent ? currentRowRef : undefined}
-              data-slot={timeHHMM}
-              data-current={isCurrent ? 'true' : undefined}
-              className={`flex items-center gap-2 py-1.5 px-2 -mx-0.5 rounded-xl transition-colors ${
-                isCurrent ? 'bg-[#ECF2EE]/80' : 'hover:bg-[#FAF8F4]/80'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => onToggleDone(timeHHMM)}
-                disabled={!hasText}
-                aria-pressed={entry.done}
-                aria-label={
-                  entry.done
-                    ? `Marcar pendiente ${formatTime12Hour(timeHHMM)}`
-                    : `Completar tarea de ${formatTime12Hour(timeHHMM)}`
-                }
-                className={`min-h-[30px] min-w-[30px] -ml-1 flex items-center justify-center rounded-full shrink-0 transition-colors ${
-                  hasText ? 'cursor-pointer' : 'cursor-default opacity-45'
-                }`}
-              >
-                <span
-                  className={`w-4 h-4 rounded-full border flex items-center justify-center transition-colors ${
-                    entry.done && hasText
-                      ? 'bg-[#6B8E78] border-[#6B8E78] text-white'
-                      : 'border-[#CFCAC0] bg-[#FAF8F4]'
-                  }`}
-                >
-                  {entry.done && hasText ? (
-                    <Check className="w-2.5 h-2.5" strokeWidth={2.75} />
-                  ) : null}
-                </span>
-              </button>
-
-              <span
-                className={`font-mono tabular-nums text-[11px] w-[60px] shrink-0 whitespace-nowrap ${
-                  isCurrent ? 'font-semibold text-[#2F4A39]' : 'text-[#757C77]'
-                }`}
-              >
-                {formatTime12Hour(timeHHMM)}
-              </span>
-
-              <input
-                type="text"
-                value={entry.text}
-                onChange={(e) => onChangeText(timeHHMM, e.target.value)}
-                aria-label={`Tarea para ${formatTime12Hour(timeHHMM)}`}
-                placeholder="Una tarea..."
-                className={`flex-1 min-w-0 bg-transparent text-xs sm:text-[13px] placeholder:text-[#B4B0A6] focus:outline-none py-1 px-1.5 rounded-lg focus:bg-white/90 focus:ring-1 focus:ring-[#6B8E78]/40 ${
-                  entry.done && hasText
-                    ? 'line-through text-[#8A8F8B]'
-                    : 'text-[#2D312E]'
-                }`}
-              />
-            </div>
-          );
-        })}
+      {/* Special pinned last row: Mañana (collects overflow and carries over to Para hoy) */}
+      <div className="space-y-1">
+        {renderRow(PLANNER_TOMORROW_KEY, { isSpecial: 'tomorrow' })}
       </div>
     </section>
   );

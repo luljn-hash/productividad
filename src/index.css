@@ -58,8 +58,12 @@ html.dark .focus\:bg-white\/90:focus {
 html.dark .bg-\[\#ECE8DF\] {
   background-color: #2A312C;
 }
-html.dark .bg-\[\#F2EFE7\] {
+html.dark .bg-\[\#F2EFE7\],
+html.dark .bg-\[\#F2EFE7\]\/75 {
   background-color: #242A25;
+}
+html.dark .bg-\[\#E2DDD2\] {
+  background-color: #2E3631;
 }
 html.dark .bg-\[\#ECF2EE\],
 html.dark .bg-\[\#ECF2EE\]\/80,

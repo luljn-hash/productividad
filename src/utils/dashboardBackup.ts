@@ -1,7 +1,8 @@
 import { DailyCompass, DailyPlan, ThoughtNote, TtsConfig } from './anclaLogic';
-import { PlannerEntries } from './dayPlanner';
+import { PlannerEntries, isSpecialPlannerKey } from './dayPlanner';
 import { HourlyHabit, PriorityHabit } from './habitsAndExport';
 import { escapeXml, formatTagsCell, parseTagsInput } from './notesExport';
+import { SundayChecklistItem } from './sundayChecklist';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -53,6 +54,7 @@ export interface AnclaBackupPayload {
   plannerEntries: PlannerEntries;
   yearlyGoals: YearlyGoals;
   metrics: DashboardMetrics;
+  sundayChecklist?: SundayChecklistItem[];
 }
 
 export const MONTH_NAMES_ES = [
@@ -381,9 +383,17 @@ ${buildWorksheetXml(
 )}
 ${buildWorksheetXml(
   'Planeador',
-  [70, 60, 300],
+  [90, 60, 300],
   ['Hora', 'Hecho', 'Texto'],
   plannerRows
+)}
+${buildWorksheetXml(
+  'Domingo',
+  [120, 60, 320],
+  ['ID', 'Hecho', 'Texto'],
+  (payload.sundayChecklist ?? []).map((item) => [
+    xmlRow([xmlCell(item.id), xmlCell(item.done ? '1' : '0'), xmlCell(item.text)]),
+  ])
 )}
 ${buildWorksheetXml(
   'Configuracion',
@@ -528,12 +538,23 @@ export function parseFullBackupXlsContent(xml: string): AnclaBackupPayload {
 
   const plannerEntries: PlannerEntries = {};
   for (const row of parseWorksheetRows(xml, 'Planeador')) {
-    const timeHHMM = (row[0] ?? '').trim();
-    if (!/^\d{2}:\d{2}$/.test(timeHHMM)) continue;
-    plannerEntries[timeHHMM] = {
+    const slotKey = (row[0] ?? '').trim();
+    if (!/^\d{2}:\d{2}$/.test(slotKey) && !isSpecialPlannerKey(slotKey)) continue;
+    plannerEntries[slotKey] = {
       done: toBool(row[1]),
       text: row[2] ?? '',
     };
+  }
+
+  const sundayChecklist: SundayChecklistItem[] = [];
+  for (const row of parseWorksheetRows(xml, 'Domingo')) {
+    const text = row[2] ?? '';
+    if (!text.trim()) continue;
+    sundayChecklist.push({
+      id: (row[0] ?? '').trim() || `sun-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      done: toBool(row[1]),
+      text,
+    });
   }
 
   const rawTheme = (summaryMap.get('theme') ?? 'light').trim().toLowerCase();
@@ -593,6 +614,7 @@ export function parseFullBackupXlsContent(xml: string): AnclaBackupPayload {
       todayBreathingCycles: toInt(summaryMap.get('todayBreathingCycles')),
       dailyHistory,
     },
+    ...(sundayChecklist.length > 0 ? { sundayChecklist } : {}),
   };
 }
 
