@@ -128,7 +128,9 @@ test('buildFullBackupXlsContent and parseFullBackupXlsContent round-trip all dat
       },
     ],
     plannerEntries: {
-      '16:00': { text: 'Cerrar día', done: true },
+      '10:00': { text: 'Bloque profundo', done: false, mode: 'focus' },
+      '16:00': { text: 'Cerrar día', done: true, mode: 'facil' },
+      '19:00': { text: 'Caminar tranquilo', done: false, mode: 're' },
     },
     yearlyGoals: {
       weekly: {

@@ -51,6 +51,7 @@ import {
 } from './utils/habitsAndExport';
 import {
   PlannerEntries,
+  duplicatePlannerSlotAndPush,
   getTimeOverrideMinutesFromSearch,
   pushPlannerForward30Min,
   reorderPlannerRows,
@@ -1740,6 +1741,7 @@ export default function App() {
                   [timeHHMM]: {
                     text,
                     done: prev[timeHHMM]?.done ?? false,
+                    ...(prev[timeHHMM]?.mode ? { mode: prev[timeHHMM].mode } : {}),
                   },
                 }))
               }
@@ -1756,6 +1758,44 @@ export default function App() {
                   };
                 })
               }
+              onChangeMode={(slotKey, mode) =>
+                setPlannerEntries((prev) => {
+                  const existing = prev[slotKey] ?? { text: '', done: false };
+                  const next = { ...prev };
+                  if (mode) {
+                    next[slotKey] = {
+                      text: existing.text,
+                      done: existing.done,
+                      mode,
+                    };
+                  } else if (existing.text.trim().length > 0 || existing.done) {
+                    next[slotKey] = {
+                      text: existing.text,
+                      done: existing.done,
+                    };
+                  } else {
+                    delete next[slotKey];
+                  }
+                  return next;
+                })
+              }
+              onDuplicateAndPush={(slots, sourceKey) => {
+                setPlannerEntries((prev) => {
+                  const res = duplicatePlannerSlotAndPush(prev, slots, sourceKey);
+                  if (!res.targetKey) {
+                    showToast('Escribe una tarea o elige un modo antes de duplicar.');
+                  } else if (res.overflowedToTomorrow) {
+                    showToast(
+                      'Se duplicó la tarea y el último pendiente pasó a Mañana.'
+                    );
+                  } else {
+                    showToast(
+                      'Se duplicó la tarea en la siguiente media hora y se recorrió todo.'
+                    );
+                  }
+                  return res.entries;
+                });
+              }}
               onPushForward30Min={(slots, currentSlotKey) => {
                 setPlannerEntries((prev) => {
                   const res = pushPlannerForward30Min(prev, slots, currentSlotKey);

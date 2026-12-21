@@ -1,11 +1,67 @@
 import { formatTime12Hour } from './anclaLogic';
 
+export type PlannerEnergyMode = 'focus' | 'facil' | 're';
+
 export interface PlannerEntry {
   text: string;
   done: boolean;
+  mode?: PlannerEnergyMode;
 }
 
 export type PlannerEntries = Record<string, PlannerEntry>;
+
+export const PLANNER_MODE_ORDER: PlannerEnergyMode[] = ['focus', 'facil', 're'];
+
+export const PLANNER_MODE_META: Record<
+  PlannerEnergyMode,
+  {
+    label: string;
+    shortLabel: string;
+    dotColor: string;
+    rowClass: string;
+    activePillClass: string;
+    badgeTextClass: string;
+  }
+> = {
+  focus: {
+    label: 'Focus',
+    shortLabel: 'Focus',
+    dotColor: '#8B6FC2',
+    rowClass: 'bg-[#EFE8F8] hover:bg-[#E7DDF4]',
+    activePillClass: 'bg-[#D9CCF0] text-[#3F2E5E] border-[#BFAADF]',
+    badgeTextClass: 'text-[#5A4285]',
+  },
+  facil: {
+    label: 'Fácil',
+    shortLabel: 'Fácil',
+    dotColor: '#5B93C7',
+    rowClass: 'bg-[#E6F0FA] hover:bg-[#DBE8F6]',
+    activePillClass: 'bg-[#C8DFF4] text-[#234766] border-[#A7CAE9]',
+    badgeTextClass: 'text-[#315E85]',
+  },
+  re: {
+    label: 'RE',
+    shortLabel: 'RE',
+    dotColor: '#5EA372',
+    rowClass: 'bg-[#E4F4E7] hover:bg-[#D8EEDC]',
+    activePillClass: 'bg-[#C4E5CA] text-[#224A2E] border-[#A1D1AA]',
+    badgeTextClass: 'text-[#30633F]',
+  },
+};
+
+export function parsePlannerEnergyMode(
+  raw: string | undefined
+): PlannerEnergyMode | undefined {
+  const clean = (raw ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (clean === 'focus') return 'focus';
+  if (clean === 'facil') return 'facil';
+  if (clean === 're') return 're';
+  return undefined;
+}
 
 export const EVENING_REMINDER_MESSAGE =
   'El objetivo es estar listo mañana temprano.';
@@ -66,6 +122,17 @@ export function isSpecialPlannerKey(key: string): boolean {
   return key === PLANNER_TODAY_KEY || key === PLANNER_TOMORROW_KEY;
 }
 
+function hasEntryData(entry: PlannerEntry | undefined): entry is PlannerEntry {
+  return Boolean(
+    entry && (entry.text.trim().length > 0 || entry.done || entry.mode)
+  );
+}
+
+function formatModeSuffix(mode: PlannerEnergyMode | undefined): string {
+  if (!mode) return '';
+  return ` (${PLANNER_MODE_META[mode].label})`;
+}
+
 export function countPlannerEntries(entries: PlannerEntries): {
   filled: number;
   done: number;
@@ -85,7 +152,9 @@ export function formatPlannerEntriesForExport(entries: PlannerEntries): string[]
   const lines: string[] = [];
   const todayEntry = entries[PLANNER_TODAY_KEY];
   if (todayEntry && todayEntry.text.trim().length > 0) {
-    lines.push(`[${todayEntry.done ? 'x' : ' '}] Para hoy · ${todayEntry.text.trim()}`);
+    lines.push(
+      `[${todayEntry.done ? 'x' : ' '}] Para hoy · ${todayEntry.text.trim()}${formatModeSuffix(todayEntry.mode)}`
+    );
   }
 
   const slotLines = Object.entries(entries)
@@ -93,16 +162,39 @@ export function formatPlannerEntriesForExport(entries: PlannerEntries): string[]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(
       ([timeHHMM, entry]) =>
-        `[${entry.done ? 'x' : ' '}] ${formatTime12Hour(timeHHMM)} · ${entry.text.trim()}`
+        `[${entry.done ? 'x' : ' '}] ${formatTime12Hour(timeHHMM)} · ${entry.text.trim()}${formatModeSuffix(entry.mode)}`
     );
   lines.push(...slotLines);
 
   const tomorrowEntry = entries[PLANNER_TOMORROW_KEY];
   if (tomorrowEntry && tomorrowEntry.text.trim().length > 0) {
-    lines.push(`[${tomorrowEntry.done ? 'x' : ' '}] Mañana · ${tomorrowEntry.text.trim()}`);
+    lines.push(
+      `[${tomorrowEntry.done ? 'x' : ' '}] Mañana · ${tomorrowEntry.text.trim()}${formatModeSuffix(tomorrowEntry.mode)}`
+    );
   }
 
   return lines;
+}
+
+function appendOverflowToTomorrow(
+  next: PlannerEntries,
+  lastEntry: PlannerEntry | undefined
+): boolean {
+  if (!lastEntry || lastEntry.text.trim().length === 0) return false;
+  const existingTomorrow = next[PLANNER_TOMORROW_KEY]?.text.trim() ?? '';
+  const overflowText = lastEntry.text.trim();
+  const combinedText = existingTomorrow
+    ? `${existingTomorrow} · ${overflowText}`
+    : overflowText;
+  const nextMode = existingTomorrow
+    ? next[PLANNER_TOMORROW_KEY]?.mode
+    : lastEntry.mode;
+  next[PLANNER_TOMORROW_KEY] = {
+    text: combinedText,
+    done: false,
+    ...(nextMode ? { mode: nextMode } : {}),
+  };
+  return true;
 }
 
 export function pushPlannerForward30Min(
@@ -134,13 +226,7 @@ export function pushPlannerForward30Min(
   // Handle overflow from the last visible slot into "Mañana"
   const lastSlotKey = slots[slots.length - 1];
   const lastEntry = entries[lastSlotKey];
-  if (lastEntry && lastEntry.text.trim().length > 0) {
-    const existingTomorrow = next[PLANNER_TOMORROW_KEY]?.text.trim() ?? '';
-    const overflowText = lastEntry.text.trim();
-    const combinedText = existingTomorrow
-      ? `${existingTomorrow} · ${overflowText}`
-      : overflowText;
-    next[PLANNER_TOMORROW_KEY] = { text: combinedText, done: false };
+  if (appendOverflowToTomorrow(next, lastEntry)) {
     overflowedToTomorrow = true;
     movedCount += 1;
   }
@@ -150,7 +236,7 @@ export function pushPlannerForward30Min(
     const sourceKey = slots[i];
     const targetKey = slots[i + 1];
     const sourceEntry = entries[sourceKey];
-    if (sourceEntry && (sourceEntry.text.trim().length > 0 || sourceEntry.done)) {
+    if (hasEntryData(sourceEntry)) {
       next[targetKey] = { ...sourceEntry };
       if (sourceEntry.text.trim().length > 0) {
         movedCount += 1;
@@ -166,6 +252,73 @@ export function pushPlannerForward30Min(
   return { entries: next, movedCount, overflowedToTomorrow };
 }
 
+export function duplicatePlannerSlotAndPush(
+  entries: PlannerEntries,
+  slots: string[],
+  sourceKey: string
+): {
+  entries: PlannerEntries;
+  targetKey: string | null;
+  overflowedToTomorrow: boolean;
+} {
+  if (slots.length === 0 || sourceKey === PLANNER_TOMORROW_KEY) {
+    return { entries, targetKey: null, overflowedToTomorrow: false };
+  }
+
+  const sourceEntry = entries[sourceKey];
+  if (!hasEntryData(sourceEntry)) {
+    return { entries, targetKey: null, overflowedToTomorrow: false };
+  }
+
+  const insertIdx =
+    sourceKey === PLANNER_TODAY_KEY ? 0 : slots.indexOf(sourceKey) + 1;
+
+  if (insertIdx < 0) {
+    return { entries, targetKey: null, overflowedToTomorrow: false };
+  }
+
+  const next: PlannerEntries = { ...entries };
+
+  // If duplicating the very last visible slot, send the copy to "Mañana"
+  if (insertIdx >= slots.length) {
+    const overflowed = appendOverflowToTomorrow(next, sourceEntry);
+    return {
+      entries: next,
+      targetKey: overflowed ? PLANNER_TOMORROW_KEY : null,
+      overflowedToTomorrow: overflowed,
+    };
+  }
+
+  // Overflow the last visible slot into "Mañana" before shifting down
+  const lastSlotKey = slots[slots.length - 1];
+  const overflowedToTomorrow = appendOverflowToTomorrow(next, entries[lastSlotKey]);
+
+  // Shift slots from end down to insertIdx forward by 1 half-hour step
+  for (let i = slots.length - 2; i >= insertIdx; i -= 1) {
+    const fromKey = slots[i];
+    const toKey = slots[i + 1];
+    const moving = entries[fromKey];
+    if (hasEntryData(moving)) {
+      next[toKey] = { ...moving };
+    } else {
+      delete next[toKey];
+    }
+  }
+
+  const duplicated: PlannerEntry = {
+    text: sourceEntry.text,
+    done: false,
+    ...(sourceEntry.mode ? { mode: sourceEntry.mode } : {}),
+  };
+  next[slots[insertIdx]] = duplicated;
+
+  return {
+    entries: next,
+    targetKey: slots[insertIdx],
+    overflowedToTomorrow,
+  };
+}
+
 export function rolloverPlannerForNewDay(entries: PlannerEntries): PlannerEntries {
   const tomorrow = entries[PLANNER_TOMORROW_KEY];
   if (tomorrow && tomorrow.text.trim().length > 0) {
@@ -173,6 +326,7 @@ export function rolloverPlannerForNewDay(entries: PlannerEntries): PlannerEntrie
       [PLANNER_TODAY_KEY]: {
         text: tomorrow.text.trim(),
         done: false,
+        ...(tomorrow.mode ? { mode: tomorrow.mode } : {}),
       },
     };
   }
@@ -201,7 +355,7 @@ export function reorderPlannerRows(
   const next: PlannerEntries = { ...entries };
   orderedKeys.forEach((key, idx) => {
     const item = list[idx];
-    if (item.text.trim().length > 0 || item.done) {
+    if (hasEntryData(item)) {
       next[key] = item;
     } else {
       delete next[key];

@@ -5,10 +5,12 @@ import {
   PLANNER_TODAY_KEY,
   PLANNER_TOMORROW_KEY,
   countPlannerEntries,
+  duplicatePlannerSlotAndPush,
   formatPlannerEntriesForExport,
   generateHalfHourSlots,
   getCurrentHalfHourKey,
   getTimeOverrideMinutesFromSearch,
+  parsePlannerEnergyMode,
   pushPlannerForward30Min,
   reorderPlannerRows,
   rolloverPlannerForNewDay,
@@ -55,17 +57,17 @@ test('getTimeOverrideMinutesFromSearch parses valid hour and timeHHMM params', (
 test('countPlannerEntries and formatPlannerEntriesForExport summarize Para hoy, slots, and Mañana', () => {
   const entries = {
     [PLANNER_TODAY_KEY]: { text: 'De ayer', done: false },
-    '14:30': { text: 'Revisar notas', done: false },
-    '08:00': { text: 'Planificar mañana', done: true },
+    '14:30': { text: 'Revisar notas', done: false, mode: 'focus' as const },
+    '08:00': { text: 'Planificar mañana', done: true, mode: 'facil' as const },
     '10:00': { text: '   ', done: false },
-    [PLANNER_TOMORROW_KEY]: { text: 'Llevar libro', done: false },
+    [PLANNER_TOMORROW_KEY]: { text: 'Llevar libro', done: false, mode: 're' as const },
   };
   assert.deepEqual(countPlannerEntries(entries), { filled: 4, done: 1 });
   assert.deepEqual(formatPlannerEntriesForExport(entries), [
     '[ ] Para hoy · De ayer',
-    '[x] 8:00 AM · Planificar mañana',
-    '[ ] 2:30 PM · Revisar notas',
-    '[ ] Mañana · Llevar libro',
+    '[x] 8:00 AM · Planificar mañana (Fácil)',
+    '[ ] 2:30 PM · Revisar notas (Focus)',
+    '[ ] Mañana · Llevar libro (RE)',
   ]);
 });
 
@@ -73,9 +75,9 @@ test('pushPlannerForward30Min shifts tasks from current slot onward and overflow
   const slots = ['19:00', '19:30', '20:00'];
   const entries = {
     '18:30': { text: 'Antes de ahora', done: true },
-    '19:00': { text: 'Cena', done: false },
-    '19:30': { text: 'Leer', done: false },
-    '20:00': { text: 'Preparar ropa', done: false },
+    '19:00': { text: 'Cena', done: false, mode: 're' as const },
+    '19:30': { text: 'Leer', done: false, mode: 'focus' as const },
+    '20:00': { text: 'Preparar ropa', done: false, mode: 'facil' as const },
   };
 
   const pushed = pushPlannerForward30Min(entries, slots, '19:00');
@@ -84,8 +86,11 @@ test('pushPlannerForward30Min shifts tasks from current slot onward and overflow
   assert.equal(pushed.entries['18:30'].text, 'Antes de ahora');
   assert.equal(pushed.entries['19:00'], undefined);
   assert.equal(pushed.entries['19:30'].text, 'Cena');
+  assert.equal(pushed.entries['19:30'].mode, 're');
   assert.equal(pushed.entries['20:00'].text, 'Leer');
+  assert.equal(pushed.entries['20:00'].mode, 'focus');
   assert.equal(pushed.entries[PLANNER_TOMORROW_KEY].text, 'Preparar ropa');
+  assert.equal(pushed.entries[PLANNER_TOMORROW_KEY].mode, 'facil');
 
   // Overflow appends instead of overwriting existing Mañana text
   const pushedAgain = pushPlannerForward30Min(pushed.entries, slots, '19:30');
@@ -99,10 +104,18 @@ test('rolloverPlannerForNewDay moves Mañana to Para hoy and clears slots', () =
   const rolled = rolloverPlannerForNewDay({
     [PLANNER_TODAY_KEY]: { text: 'Viejo pendiente', done: true },
     '10:00': { text: 'Tarea de hoy', done: false },
-    [PLANNER_TOMORROW_KEY]: { text: 'Traer cargador · Leer 10 min', done: false },
+    [PLANNER_TOMORROW_KEY]: {
+      text: 'Traer cargador · Leer 10 min',
+      done: false,
+      mode: 'focus',
+    },
   });
   assert.deepEqual(rolled, {
-    [PLANNER_TODAY_KEY]: { text: 'Traer cargador · Leer 10 min', done: false },
+    [PLANNER_TODAY_KEY]: {
+      text: 'Traer cargador · Leer 10 min',
+      done: false,
+      mode: 'focus',
+    },
   });
 
   assert.deepEqual(rolloverPlannerForNewDay({ '10:00': { text: 'Solo hoy', done: true } }), {});
@@ -111,18 +124,65 @@ test('rolloverPlannerForNewDay moves Mañana to Para hoy and clears slots', () =
 test('reorderPlannerRows reorders entries cleanly on drag-and-drop without losing tasks', () => {
   const orderedKeys = [PLANNER_TODAY_KEY, '08:00', '08:30', '09:00', PLANNER_TOMORROW_KEY];
   const entries = {
-    '08:00': { text: 'A', done: false },
-    '08:30': { text: 'B', done: false },
-    '09:00': { text: 'C', done: false },
+    '08:00': { text: 'A', done: false, mode: 'focus' as const },
+    '08:30': { text: 'B', done: false, mode: 'facil' as const },
+    '09:00': { text: 'C', done: false, mode: 're' as const },
   };
   const down = reorderPlannerRows(entries, orderedKeys, '08:00', '09:00');
   assert.equal(down['08:00'].text, 'B');
   assert.equal(down['08:30'].text, 'C');
   assert.equal(down['09:00'].text, 'A');
+  assert.equal(down['09:00'].mode, 'focus');
 
   const toToday = reorderPlannerRows(down, orderedKeys, '09:00', PLANNER_TODAY_KEY);
   assert.equal(toToday[PLANNER_TODAY_KEY].text, 'A');
   assert.equal(toToday['08:00'], undefined);
   assert.equal(toToday['08:30'].text, 'B');
   assert.equal(toToday['09:00'].text, 'C');
+});
+
+test('parsePlannerEnergyMode normalizes accents and case safely', () => {
+  assert.equal(parsePlannerEnergyMode('Focus'), 'focus');
+  assert.equal(parsePlannerEnergyMode('Fácil'), 'facil');
+  assert.equal(parsePlannerEnergyMode('facil'), 'facil');
+  assert.equal(parsePlannerEnergyMode('re'), 're');
+  assert.equal(parsePlannerEnergyMode('RE'), 're');
+  assert.equal(parsePlannerEnergyMode('otro'), undefined);
+  assert.equal(parsePlannerEnergyMode(''), undefined);
+});
+
+test('duplicatePlannerSlotAndPush clones task into next slot and pushes everything down with Mañana overflow', () => {
+  const slots = ['09:00', '09:30', '10:00'];
+  const entries = {
+    '09:00': { text: 'Deep work', done: true, mode: 'focus' as const },
+    '09:30': { text: 'Correo', done: false, mode: 'facil' as const },
+    '10:00': { text: 'Descanso', done: false, mode: 're' as const },
+  };
+
+  const res = duplicatePlannerSlotAndPush(entries, slots, '09:00');
+  assert.equal(res.targetKey, '09:30');
+  assert.equal(res.overflowedToTomorrow, true);
+  assert.deepEqual(res.entries['09:00'], { text: 'Deep work', done: true, mode: 'focus' });
+  assert.deepEqual(res.entries['09:30'], { text: 'Deep work', done: false, mode: 'focus' });
+  assert.deepEqual(res.entries['10:00'], { text: 'Correo', done: false, mode: 'facil' });
+  assert.deepEqual(res.entries[PLANNER_TOMORROW_KEY], { text: 'Descanso', done: false, mode: 're' });
+
+  // Duplicating the last visible slot sends the copy directly into Mañana
+  const lastRes = duplicatePlannerSlotAndPush(res.entries, slots, '10:00');
+  assert.equal(lastRes.targetKey, PLANNER_TOMORROW_KEY);
+  assert.equal(lastRes.overflowedToTomorrow, true);
+  assert.equal(lastRes.entries[PLANNER_TOMORROW_KEY].text, 'Descanso · Correo');
+
+  // Duplicating Para hoy inserts into first slot and pushes all slots down
+  const fromToday = duplicatePlannerSlotAndPush(
+    {
+      [PLANNER_TODAY_KEY]: { text: 'Prioridad', done: false, mode: 'focus' },
+      '09:00': { text: 'A', done: false },
+    },
+    slots,
+    PLANNER_TODAY_KEY
+  );
+  assert.equal(fromToday.targetKey, '09:00');
+  assert.equal(fromToday.entries['09:00'].text, 'Prioridad');
+  assert.equal(fromToday.entries['09:30'].text, 'A');
 });

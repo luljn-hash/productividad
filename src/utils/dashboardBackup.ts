@@ -1,5 +1,9 @@
 import { DailyCompass, DailyPlan, ThoughtNote, TtsConfig } from './anclaLogic';
-import { PlannerEntries, isSpecialPlannerKey } from './dayPlanner';
+import {
+  PlannerEntries,
+  isSpecialPlannerKey,
+  parsePlannerEnergyMode,
+} from './dayPlanner';
 import { HourlyHabit, PriorityHabit } from './habitsAndExport';
 import { escapeXml, formatTagsCell, parseTagsInput } from './notesExport';
 import { SundayChecklistItem } from './sundayChecklist';
@@ -296,13 +300,14 @@ export function buildFullBackupXlsContent(payload: AnclaBackupPayload): string {
   ]);
 
   const plannerRows = Object.entries(payload.plannerEntries)
-    .filter(([, entry]) => entry.text.trim() || entry.done)
+    .filter(([, entry]) => entry.text.trim() || entry.done || entry.mode)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([timeHHMM, entry]) => [
       xmlRow([
         xmlCell(timeHHMM),
         xmlCell(entry.done ? '1' : '0'),
         xmlCell(entry.text),
+        xmlCell(entry.mode ?? ''),
       ]),
     ]);
 
@@ -383,8 +388,8 @@ ${buildWorksheetXml(
 )}
 ${buildWorksheetXml(
   'Planeador',
-  [90, 60, 300],
-  ['Hora', 'Hecho', 'Texto'],
+  [90, 60, 300, 80],
+  ['Hora', 'Hecho', 'Texto', 'Modo'],
   plannerRows
 )}
 ${buildWorksheetXml(
@@ -540,9 +545,11 @@ export function parseFullBackupXlsContent(xml: string): AnclaBackupPayload {
   for (const row of parseWorksheetRows(xml, 'Planeador')) {
     const slotKey = (row[0] ?? '').trim();
     if (!/^\d{2}:\d{2}$/.test(slotKey) && !isSpecialPlannerKey(slotKey)) continue;
+    const mode = parsePlannerEnergyMode(row[3]);
     plannerEntries[slotKey] = {
       done: toBool(row[1]),
       text: row[2] ?? '',
+      ...(mode ? { mode } : {}),
     };
   }
 
