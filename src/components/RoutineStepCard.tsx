@@ -1,4 +1,14 @@
-import { ArrowUpRight, Clock, Pause, Play, Plus, RotateCcw } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  CalendarClock,
+  Clock,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+} from 'lucide-react';
 import {
   DailyPlan,
   EXTERNAL_TIMER_URL,
@@ -7,12 +17,20 @@ import {
   MOVEMENT_OPTIONS,
   MovementIntensity,
   RoutineStep,
+  SecondaryGoal,
   computeFastingRemainingSeconds,
   computeFastingTargetTimestamp,
   formatDurationHMS,
   formatTime12Hour,
   getMovementMinutesLabel,
 } from '../utils/anclaLogic';
+import {
+  PLANNER_MODE_META,
+  PLANNER_MODE_ORDER,
+  PlannerEnergySummary,
+  formatDurationEs,
+  getModeMinutesFromSummary,
+} from '../utils/dayPlanner';
 import { CircularCountdown } from './CircularCountdown';
 
 interface RoutineStepCardProps {
@@ -37,6 +55,10 @@ interface RoutineStepCardProps {
   fastingTargetTimeHHMM: string;
   fastingRemainingSeconds: number;
   plan: DailyPlan;
+  secondaryGoals: [SecondaryGoal, SecondaryGoal, SecondaryGoal];
+  plannerSummary?: PlannerEnergySummary;
+  onChangeSecondaryGoal: (index: 0 | 1 | 2, text: string) => void;
+  onFocusPlanner?: () => void;
   onChangePlan: (field: keyof DailyPlan, value: string) => void;
   onFinishRoutine: () => void;
   onRestartRoutine: () => void;
@@ -65,11 +87,22 @@ export function RoutineStepCard({
   fastingTargetTimeHHMM,
   fastingRemainingSeconds,
   plan,
+  secondaryGoals,
+  plannerSummary,
+  onChangeSecondaryGoal,
+  onFocusPlanner,
   onChangePlan,
   onFinishRoutine,
   onRestartRoutine,
   onShowToast,
 }: RoutineStepCardProps) {
+  const [planSubStep, setPlanSubStep] = useState<'schedule' | 'goals'>('schedule');
+  useEffect(() => {
+    if (step === 5) {
+      setPlanSubStep('schedule');
+    }
+  }, [step]);
+
   const previewFastingTarget = computeFastingTargetTimestamp(selectedFastingTime);
   const previewFastingSeconds = computeFastingRemainingSeconds(previewFastingTarget);
 
@@ -520,90 +553,210 @@ export function RoutineStepCard({
             </button>
           </div>
 
-          <div className="space-y-1">
-            <h1
-              className="font-display text-2xl sm:text-[26px] font-medium text-[#2D312E] text-balance"
-              style={{ fontFamily: 'var(--font-display)' }}
-            >
-              5. Claridad para hoy
-            </h1>
-            <p className="text-sm text-[#656C67]">
-              Máximo tres espacios para mantener tu mente ligera.
-            </p>
-          </div>
+          {planSubStep === 'schedule' ? (
+            <div className="space-y-5" data-testid="step5-schedule-phase">
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-[#6B8E78] tracking-wide">
+                  5a. Antes de elegir tus metas
+                </p>
+                <h1
+                  className="font-display text-2xl sm:text-[26px] font-medium text-[#2D312E] text-balance"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  Llena tu horario con realismo
+                </h1>
+                <p className="text-sm text-[#656C67]">
+                  Acomoda tus bloques de media hora en el planeador de al lado antes de fijar tu prioridad.
+                </p>
+              </div>
 
-          <div className="space-y-4">
-            <div>
-              <label
-                htmlFor="plan-priority"
-                className="block text-sm font-medium text-[#2D312E] mb-2"
-              >
-                🎯 Mi ÚNICA prioridad hoy
-              </label>
-              <input
-                id="plan-priority"
-                type="text"
-                value={plan.priority}
-                onChange={(e) => onChangePlan('priority', e.target.value)}
-                placeholder="Si solo lograra una cosa hoy, sería..."
-                className="w-full min-h-[52px] rounded-2xl border border-[#C9D9CE] bg-[#F8FBF9] px-4 py-3 text-base font-medium text-[#2D312E] placeholder:text-[#9AA39C] focus:border-[#6B8E78] focus:outline-none"
-              />
+              <div className="rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] p-4 space-y-2.5 text-left">
+                <p className="text-xs font-semibold text-[#2D312E]">
+                  Tres recordatorios para negociar tu día:
+                </p>
+                <ul className="space-y-2 text-xs sm:text-[13px] text-[#4B514D] leading-relaxed">
+                  <li className="flex items-start gap-2">
+                    <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#6B8E78] shrink-0" aria-hidden="true" />
+                    <span>
+                      <strong className="font-medium text-[#2D312E]">
+                        Todo toma el doble de tiempo:
+                      </strong>{' '}
+                      deja aire entre bloques para no correr.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#8B6FC2] shrink-0" aria-hidden="true" />
+                    <span>
+                      <strong className="font-medium text-[#2D312E]">
+                        Empieza con lo difícil:
+                      </strong>{' '}
+                      aprovecha tu primera mente clara.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#5B93C7] shrink-0" aria-hidden="true" />
+                    <span>
+                      <strong className="font-medium text-[#2D312E]">
+                        Focus abajo, Fácil arriba:
+                      </strong>{' '}
+                      si te cuesta arrancar, negocia con algo ligero primero y baja el Focus.
+                    </span>
+                  </li>
+                </ul>
+              </div>
+
+              {plannerSummary ? (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {PLANNER_MODE_ORDER.map((modeKey) => {
+                    const meta = PLANNER_MODE_META[modeKey];
+                    const mins = getModeMinutesFromSummary(plannerSummary, modeKey);
+                    return (
+                      <span
+                        key={modeKey}
+                        title={meta.label}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-medium whitespace-nowrap ${
+                          mins > 0
+                            ? `${meta.rowClass} border-transparent ${meta.badgeTextClass}`
+                            : 'bg-[#FAF8F4] border-[#EDE9DF] text-[#757C77]'
+                        }`}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: meta.dotColor }}
+                          aria-hidden="true"
+                        />
+                        <span>{meta.shortLabel}:</span>
+                        <span className="font-mono tabular-nums">
+                          {formatDurationEs(mins)}
+                        </span>
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              <div className="space-y-2.5 pt-1 text-center">
+                {onFocusPlanner ? (
+                  <button
+                    type="button"
+                    onClick={onFocusPlanner}
+                    className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] text-[#2F4A39] font-medium text-sm px-5 py-2.5 transition-colors cursor-pointer"
+                  >
+                    <CalendarClock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Ir al horario y abrir Modos</span>
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  onClick={() => setPlanSubStep('goals')}
+                  data-testid="step5-continue-to-goals"
+                  className="w-full min-h-[52px] rounded-full bg-[#6B8E78] hover:bg-[#587864] text-white font-medium text-[15px] px-6 py-3 transition-colors cursor-pointer"
+                >
+                  Listo el horario · elegir metas
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onSkipStep}
+                  className="inline-flex items-center justify-center min-h-[44px] px-4 text-xs text-[#737A75] hover:text-[#2D312E] underline underline-offset-4 transition-colors cursor-pointer"
+                >
+                  Saltar por hoy
+                </button>
+              </div>
             </div>
+          ) : (
+            <div className="space-y-5" data-testid="step5-goals-phase">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-[#6B8E78] tracking-wide">
+                    5b. Claridad para hoy
+                  </p>
+                  <h1
+                    className="font-display text-2xl sm:text-[26px] font-medium text-[#2D312E] text-balance"
+                    style={{ fontFamily: 'var(--font-display)' }}
+                  >
+                    Primero secundarios, luego tu meta principal
+                  </h1>
+                  <p className="text-sm text-[#656C67]">
+                    Refleja lo secundario arriba para despejar la cabeza y elegir con calma tu única prioridad.
+                  </p>
+                </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPlanSubStep('schedule')}
+                  className="inline-flex items-center gap-1 min-h-[34px] rounded-full border border-[#E2DDD2] bg-[#FAF8F4] hover:bg-[#EFECE4] px-3 text-[11px] font-medium text-[#4B514D] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>Horario</span>
+                </button>
+              </div>
+
+              {/* Secondary goals reflected FIRST (synced live with top Daily Compass) */}
+              <div className="rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] p-4 space-y-2.5">
+                <p className="text-xs font-medium text-[#587864]">
+                  Objetivos secundarios de hoy
+                </p>
+                <div className="space-y-2">
+                  {([0, 1, 2] as const).map((idx) => (
+                    <div key={secondaryGoals[idx].id}>
+                      <label
+                        htmlFor={`routine-secondary-${idx + 1}`}
+                        className="sr-only"
+                      >
+                        Objetivo secundario {idx + 1}
+                      </label>
+                      <input
+                        id={`routine-secondary-${idx + 1}`}
+                        type="text"
+                        value={secondaryGoals[idx].text}
+                        onChange={(e) => onChangeSecondaryGoal(idx, e.target.value)}
+                        placeholder={`Secundario ${idx + 1}`}
+                        className="w-full min-h-[42px] rounded-xl border border-[#E5E1D8] bg-white px-3.5 py-2 text-sm text-[#2D312E] placeholder:text-[#A8A398] focus:border-[#6B8E78] focus:outline-none"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Big goal AFTER secondary goals */}
               <div>
                 <label
-                  htmlFor="plan-optional-1"
-                  className="block text-xs font-medium text-[#656C67] mb-2"
+                  htmlFor="plan-priority"
+                  className="block text-sm font-medium text-[#2D312E] mb-2"
                 >
-                  🔹 Opcional 1
+                  🎯 Mi ÚNICA prioridad hoy
                 </label>
                 <input
-                  id="plan-optional-1"
+                  id="plan-priority"
                   type="text"
-                  value={plan.optional1}
-                  onChange={(e) => onChangePlan('optional1', e.target.value)}
-                  placeholder="Algo pequeño si queda energía"
-                  className="w-full min-h-[44px] rounded-2xl border border-[#E5E1D8] bg-[#FAF8F4] px-3.5 py-2.5 text-sm text-[#2D312E] placeholder:text-[#A8A398] focus:border-[#6B8E78] focus:outline-none"
+                  value={plan.priority}
+                  onChange={(e) => onChangePlan('priority', e.target.value)}
+                  placeholder="Si solo lograra una cosa hoy, sería..."
+                  className="w-full min-h-[52px] rounded-2xl border border-[#C9D9CE] bg-[#F8FBF9] px-4 py-3 text-base font-medium text-[#2D312E] placeholder:text-[#9AA39C] focus:border-[#6B8E78] focus:outline-none"
                 />
               </div>
 
-              <div>
-                <label
-                  htmlFor="plan-optional-2"
-                  className="block text-xs font-medium text-[#656C67] mb-2"
+              <div className="space-y-2.5 pt-2 text-center">
+                <button
+                  type="button"
+                  onClick={onFinishRoutine}
+                  className="w-full min-h-[52px] rounded-full bg-[#6B8E78] hover:bg-[#587864] text-white font-medium text-[15px] px-6 py-3 transition-colors cursor-pointer"
                 >
-                  🔹 Opcional 2
-                </label>
-                <input
-                  id="plan-optional-2"
-                  type="text"
-                  value={plan.optional2}
-                  onChange={(e) => onChangePlan('optional2', e.target.value)}
-                  placeholder="Otro detalle ligero"
-                  className="w-full min-h-[44px] rounded-2xl border border-[#E5E1D8] bg-[#FAF8F4] px-3.5 py-2.5 text-sm text-[#2D312E] placeholder:text-[#A8A398] focus:border-[#6B8E78] focus:outline-none"
-                />
+                  Cerrar rutina y empezar el día
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onSkipStep}
+                  className="inline-flex items-center justify-center min-h-[44px] px-4 text-xs text-[#737A75] hover:text-[#2D312E] underline underline-offset-4 transition-colors cursor-pointer"
+                >
+                  Saltar por hoy
+                </button>
               </div>
             </div>
-          </div>
-
-          <div className="space-y-2.5 pt-2 text-center">
-            <button
-              type="button"
-              onClick={onFinishRoutine}
-              className="w-full min-h-[52px] rounded-full bg-[#6B8E78] hover:bg-[#587864] text-white font-medium text-[15px] px-6 py-3 transition-colors cursor-pointer"
-            >
-              Cerrar rutina y empezar el día
-            </button>
-
-            <button
-              type="button"
-              onClick={onSkipStep}
-              className="inline-flex items-center justify-center min-h-[44px] px-4 text-xs text-[#737A75] hover:text-[#2D312E] underline underline-offset-4 transition-colors cursor-pointer"
-            >
-              Saltar por hoy
-            </button>
-          </div>
+          )}
         </div>
       ) : null}
 

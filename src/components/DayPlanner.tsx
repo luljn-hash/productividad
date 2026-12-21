@@ -6,6 +6,7 @@ import {
   GripVertical,
   MoreHorizontal,
   SlidersHorizontal,
+  Timer,
 } from 'lucide-react';
 import { formatTime12Hour } from '../utils/anclaLogic';
 import {
@@ -15,18 +16,23 @@ import {
   PLANNER_TOMORROW_KEY,
   PlannerEnergyMode,
   PlannerEntries,
+  computePlannerEnergySummary,
   countPlannerEntries,
+  formatDurationEs,
   generateHalfHourSlots,
   getCurrentHalfHourKey,
+  getModeMinutesFromSummary,
 } from '../utils/dayPlanner';
 
 interface DayPlannerProps {
   entries: PlannerEntries;
   currentMinutesOfDay: number;
+  forceOpenModesToken?: number;
   onChangeText: (slotKey: string, text: string) => void;
   onToggleDone: (slotKey: string) => void;
   onChangeMode: (slotKey: string, mode: PlannerEnergyMode | undefined) => void;
   onDuplicateAndPush: (slots: string[], sourceKey: string) => void;
+  onSendToPomodoro: (slotKey: string, text: string, mode?: PlannerEnergyMode) => void;
   onPushForward30Min: (slots: string[], currentSlotKey: string) => void;
   onReorderRows: (orderedKeys: string[], fromKey: string, toKey: string) => void;
 }
@@ -34,21 +40,33 @@ interface DayPlannerProps {
 export function DayPlanner({
   entries,
   currentMinutesOfDay,
+  forceOpenModesToken,
   onChangeText,
   onToggleDone,
   onChangeMode,
   onDuplicateAndPush,
+  onSendToPomodoro,
   onPushForward30Min,
   onReorderRows,
 }: DayPlannerProps) {
   const [showFullDay, setShowFullDay] = useState(false);
   const [showAllModesMenu, setShowAllModesMenu] = useState(false);
   const [openRowMenuKey, setOpenRowMenuKey] = useState<string | null>(null);
+  const [editingModeKey, setEditingModeKey] = useState<string | null>(null);
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const currentRowRef = useRef<HTMLDivElement | null>(null);
   const autoScrolledRef = useRef(false);
+
+  useEffect(() => {
+    if (!forceOpenModesToken) return;
+    setShowAllModesMenu(true);
+    setOpenRowMenuKey(null);
+    setEditingModeKey(null);
+    sectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [forceOpenModesToken]);
 
   const slots = useMemo(
     () => (showFullDay ? generateHalfHourSlots(0, 23) : generateHalfHourSlots(6, 22)),
@@ -62,6 +80,7 @@ export function DayPlanner({
 
   const currentSlotKey = getCurrentHalfHourKey(currentMinutesOfDay);
   const { filled, done } = useMemo(() => countPlannerEntries(entries), [entries]);
+  const energySummary = useMemo(() => computePlannerEnergySummary(entries), [entries]);
 
   // Gently scroll the planner list once on load so the current half hour is visible
   useEffect(() => {
@@ -74,15 +93,18 @@ export function DayPlanner({
     container.scrollTop = Math.max(0, offset);
   }, [currentSlotKey, slots]);
 
-  // Close individual row menu on Escape
+  // Close individual row menu or expanded mode switch on Escape
   useEffect(() => {
-    if (!openRowMenuKey) return;
+    if (!openRowMenuKey && !editingModeKey) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenRowMenuKey(null);
+      if (e.key === 'Escape') {
+        setOpenRowMenuKey(null);
+        setEditingModeKey(null);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [openRowMenuKey]);
+  }, [openRowMenuKey, editingModeKey]);
 
   const handleDragStart = (e: DragEvent<HTMLElement>, key: string) => {
     setDraggingKey(key);
@@ -138,6 +160,8 @@ export function DayPlanner({
     const isDragOver = dragOverKey === rowKey && draggingKey !== null && draggingKey !== rowKey;
     const modeMeta = entry.mode ? PLANNER_MODE_META[entry.mode] : null;
     const isRowMenuVisible = showAllModesMenu || openRowMenuKey === rowKey;
+    const isFullSwitchExpanded = editingModeKey === rowKey || showAllModesMenu;
+    const showQuickDots = !entry.mode && !isFullSwitchExpanded;
 
     const label =
       isSpecial === 'today'
@@ -181,11 +205,11 @@ export function DayPlanner({
           isDragging ? 'opacity-45' : ''
         } ${rowBgClass}`}
       >
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1">
           <span
             title="Arrastra para reordenar"
             aria-hidden="true"
-            className="inline-flex items-center justify-center w-4 h-6 text-[#A39E93] hover:text-[#587864] cursor-grab active:cursor-grabbing shrink-0"
+            className="inline-flex items-center justify-center w-3.5 h-6 text-[#A39E93] hover:text-[#587864] cursor-grab active:cursor-grabbing shrink-0"
           >
             <GripVertical className="w-3.5 h-3.5" />
           </span>
@@ -198,7 +222,7 @@ export function DayPlanner({
             aria-label={
               entry.done ? `Marcar pendiente ${label}` : `Completar tarea de ${label}`
             }
-            className={`min-h-[28px] min-w-[28px] flex items-center justify-center rounded-full shrink-0 transition-colors ${
+            className={`min-h-[26px] min-w-[26px] flex items-center justify-center rounded-full shrink-0 transition-colors ${
               hasText ? 'cursor-pointer' : 'cursor-default opacity-45'
             }`}
           >
@@ -216,7 +240,7 @@ export function DayPlanner({
           </button>
 
           <span
-            className={`text-[11px] w-[62px] shrink-0 whitespace-nowrap ${
+            className={`text-[10.5px] sm:text-[11px] w-[54px] sm:w-[58px] shrink-0 whitespace-nowrap ${
               isSpecial
                 ? 'font-semibold text-[#587864]'
                 : isCurrent
@@ -234,12 +258,65 @@ export function DayPlanner({
             onDragStart={(e) => e.stopPropagation()}
             aria-label={`Tarea para ${label}`}
             placeholder={placeholder}
-            className={`flex-1 min-w-0 bg-transparent text-xs sm:text-[13px] placeholder:text-[#A39E93] focus:outline-none py-1 px-1.5 rounded-lg focus:bg-white/90 focus:ring-1 focus:ring-[#6B8E78]/40 ${
+            className={`flex-1 min-w-[100px] bg-transparent text-xs sm:text-[13px] placeholder:text-[#A39E93] focus:outline-none py-1 px-1.5 rounded-lg focus:bg-white/90 focus:ring-1 focus:ring-[#6B8E78]/40 ${
               entry.done && hasText
                 ? 'line-through text-[#8A8F8B]'
                 : 'text-[#2D312E]'
             }`}
           />
+
+          {/* Direct 5-dot quick category picker on unassigned rows (1 click -> collapses to labeled pill) */}
+          {showQuickDots ? (
+            <div
+              role="group"
+              aria-label={`Elegir categoría para ${label}`}
+              data-slot-mode-dots={rowKey}
+              className="inline-flex items-center rounded-full bg-white/75 border border-[#DFD8C8] px-1 py-0.5 gap-1 shrink-0 ml-[44px] sm:ml-0 order-last sm:order-none"
+            >
+              {PLANNER_MODE_ORDER.map((modeKey) => {
+                const meta = PLANNER_MODE_META[modeKey];
+                return (
+                  <button
+                    key={modeKey}
+                    type="button"
+                    aria-label={`${meta.label} (${label})`}
+                    title={meta.label}
+                    onClick={() => {
+                      onChangeMode(rowKey, modeKey);
+                      setEditingModeKey(null);
+                    }}
+                    className="w-4 h-4 rounded-full inline-flex items-center justify-center hover:scale-115 hover:bg-black/5 transition-transform cursor-pointer shrink-0"
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: meta.dotColor }}
+                      aria-hidden="true"
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {/* Compact collapsed pill when a category is selected (click to expand full switch) */}
+          {!isFullSwitchExpanded && modeMeta ? (
+            <button
+              type="button"
+              data-slot-mode-badge={rowKey}
+              aria-expanded={false}
+              aria-label={`Modo ${modeMeta.label} en ${label}. Toca para cambiar`}
+              title={`${modeMeta.label} — toca para cambiar o quitar`}
+              onClick={() => setEditingModeKey(rowKey)}
+              className={`min-h-[22px] inline-flex items-center gap-1 rounded-full border px-2 text-[10px] font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap ${modeMeta.activePillClass}`}
+            >
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: modeMeta.dotColor }}
+                aria-hidden="true"
+              />
+              <span>{modeMeta.shortLabel}</span>
+            </button>
+          ) : null}
 
           <button
             type="button"
@@ -248,37 +325,26 @@ export function DayPlanner({
             }
             aria-expanded={openRowMenuKey === rowKey}
             aria-label={`Opciones de ${label}`}
-            title="Cambiar modo o duplicar"
-            className={`min-h-[26px] px-1.5 inline-flex items-center justify-center gap-1 rounded-full text-[10px] font-medium transition-colors cursor-pointer shrink-0 ${
-              modeMeta
-                ? `${modeMeta.badgeTextClass} hover:bg-black/5`
-                : openRowMenuKey === rowKey
-                  ? 'bg-[#ECE8DF] text-[#2D312E]'
-                  : 'text-[#8A8F8B] hover:text-[#2D312E] hover:bg-black/5'
+            title="Enviar a Pomodoro o duplicar"
+            className={`min-h-[24px] w-6 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer shrink-0 ${
+              openRowMenuKey === rowKey
+                ? 'bg-[#ECE8DF] text-[#2D312E]'
+                : 'text-[#8A8F8B] hover:text-[#2D312E] hover:bg-black/5'
             }`}
           >
-            {modeMeta ? (
-              <span
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: modeMeta.dotColor }}
-                aria-hidden="true"
-              />
-            ) : null}
             <MoreHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Inline switch menu: Focus / Fácil / RE + Duplicate & push */}
-        {isRowMenuVisible ? (
+        {/* Full labeled 5-category switch (shown when clicking a collapsed pill or toggling Modos) */}
+        {isFullSwitchExpanded ? (
           <div
-            data-slot-menu={rowKey}
-            className="mt-1.5 ml-[46px] mr-1 flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-black/5"
+            role="group"
+            aria-label={`Tipo de bloque para ${label}`}
+            data-slot-mode-switch={rowKey}
+            className="mt-1.5 ml-[42px] mr-1 flex flex-wrap items-center gap-1"
           >
-            <div
-              role="group"
-              aria-label={`Tipo de bloque para ${label}`}
-              className="inline-flex items-center rounded-full bg-white/75 border border-[#DFD8C8] p-0.5 gap-0.5"
-            >
+            <div className="inline-flex flex-wrap items-center rounded-2xl sm:rounded-full bg-white/75 border border-[#DFD8C8] p-0.5 gap-0.5">
               {PLANNER_MODE_ORDER.map((modeKey) => {
                 const meta = PLANNER_MODE_META[modeKey];
                 const isSelected = entry.mode === modeKey;
@@ -287,11 +353,15 @@ export function DayPlanner({
                     key={modeKey}
                     type="button"
                     aria-pressed={isSelected}
-                    onClick={() => onChangeMode(rowKey, isSelected ? undefined : modeKey)}
-                    className={`min-h-[24px] inline-flex items-center gap-1 rounded-full px-2 text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap border ${
+                    title={meta.label}
+                    onClick={() => {
+                      onChangeMode(rowKey, isSelected ? undefined : modeKey);
+                      setEditingModeKey(null);
+                    }}
+                    className={`min-h-[22px] inline-flex items-center gap-1 rounded-full px-2 text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap border ${
                       isSelected
                         ? meta.activePillClass
-                        : 'border-transparent text-[#656C67] hover:text-[#2D312E]'
+                        : 'border-transparent text-[#656C67] hover:text-[#2D312E] hover:bg-black/5'
                     }`}
                   >
                     <span
@@ -304,6 +374,26 @@ export function DayPlanner({
                 );
               })}
             </div>
+          </div>
+        ) : null}
+
+        {/* Row action bar: Pomodoro & Duplicar ↓ */}
+        {isRowMenuVisible ? (
+          <div
+            data-slot-menu={rowKey}
+            className="mt-1.5 ml-[42px] mr-1 flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t border-black/5"
+          >
+            {hasText ? (
+              <button
+                type="button"
+                onClick={() => onSendToPomodoro(rowKey, entry.text.trim(), entry.mode)}
+                title="Llevar esta tarea al objetivo del Pomodoro"
+                className="min-h-[26px] inline-flex items-center gap-1 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-2 text-[10px] font-medium text-[#2F4A39] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Timer className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>Pomodoro</span>
+              </button>
+            ) : null}
 
             {isSpecial !== 'tomorrow' ? (
               <button
@@ -325,6 +415,7 @@ export function DayPlanner({
 
   return (
     <section
+      ref={sectionRef}
       aria-label="Planeador del día por media hora"
       className="bg-white rounded-3xl border border-[#E7E3DA] p-5 sm:p-6 shadow-[0_2px_16px_rgba(45,49,46,0.03)] space-y-3"
     >
@@ -349,9 +440,10 @@ export function DayPlanner({
             onClick={() => {
               setShowAllModesMenu((prev) => !prev);
               setOpenRowMenuKey(null);
+              setEditingModeKey(null);
             }}
             aria-pressed={showAllModesMenu}
-            title="Mostrar switch Focus / Fácil / RE y duplicar en cada media hora"
+            title="Expandir todos los modos y acciones de duplicar o Pomodoro"
             className={`min-h-[32px] inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
               showAllModesMenu
                 ? 'border-[#BFAADF] bg-[#EFE8F8] text-[#3F2E5E]'
@@ -385,18 +477,33 @@ export function DayPlanner({
         </div>
       </div>
 
-      {/* Subtle color key */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[#757C77]">
+      {/* Live Focus / Fácil / RE time summary */}
+      <div
+        data-testid="planner-energy-summary"
+        className="flex flex-wrap items-center gap-1.5 text-[10px]"
+      >
         {PLANNER_MODE_ORDER.map((modeKey) => {
           const meta = PLANNER_MODE_META[modeKey];
+          const mins = getModeMinutesFromSummary(energySummary, modeKey);
           return (
-            <span key={modeKey} className="inline-flex items-center gap-1">
+            <span
+              key={modeKey}
+              title={meta.label}
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium whitespace-nowrap ${
+                mins > 0
+                  ? `${meta.rowClass} border-transparent ${meta.badgeTextClass}`
+                  : 'bg-[#FAF8F4] border-[#EDE9DF] text-[#757C77]'
+              }`}
+            >
               <span
                 className="w-2 h-2 rounded-full shrink-0"
                 style={{ backgroundColor: meta.dotColor }}
                 aria-hidden="true"
               />
-              <span>{meta.label}</span>
+              <span>{meta.shortLabel}</span>
+              <span className="font-mono tabular-nums opacity-85">
+                {formatDurationEs(mins)}
+              </span>
             </span>
           );
         })}

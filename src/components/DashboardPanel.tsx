@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Download,
   FileSpreadsheet,
+  Flame,
   Minus,
   Plus,
   TrendingDown,
@@ -26,12 +27,21 @@ import {
   getWeekDateRangeLabel,
   getWeeksInQuarter,
 } from '../utils/dashboardBackup';
+import {
+  PLANNER_MODE_META,
+  PLANNER_MODE_ORDER,
+  PlannerEntries,
+  computePlannerEnergySummary,
+  formatDurationEs,
+  getModeMinutesFromSummary,
+} from '../utils/dayPlanner';
 import { HourlyHabit, PriorityHabit, getLocalDateKey } from '../utils/habitsAndExport';
 
 interface DashboardPanelProps {
   metrics: DashboardMetrics;
   priorityHabits: PriorityHabit[];
   hourlyHabits: HourlyHabit[];
+  plannerEntries: PlannerEntries;
   notesCount: number;
   yearlyGoals: YearlyGoals;
   onUpdateMonthlyGoal: (
@@ -57,6 +67,7 @@ export function DashboardPanel({
   metrics,
   priorityHabits,
   hourlyHabits,
+  plannerEntries,
   notesCount,
   yearlyGoals,
   onUpdateMonthlyGoal,
@@ -136,6 +147,22 @@ export function DashboardPanel({
   const hasIndividualHistory = metrics.dailyHistory.some((d) =>
     Array.isArray(d.completedHabitIds)
   );
+
+  const energySummary = useMemo(
+    () => computePlannerEnergySummary(plannerEntries),
+    [plannerEntries]
+  );
+
+  const bestStreakHabit = useMemo(() => {
+    const all = [...individualPriority, ...individualHourly];
+    let best: (typeof all)[number] | null = null;
+    for (const item of all) {
+      if (item.longestStreak > (best?.longestStreak ?? 0)) {
+        best = item;
+      }
+    }
+    return best;
+  }, [individualPriority, individualHourly]);
 
   const statusTone = (status: HabitEstablishmentStatus) => {
     if (status === 'established') {
@@ -365,6 +392,52 @@ export function DashboardPanel({
         </div>
       </div>
 
+      {/* Planned Energy Balance (Focus / Fácil / RE) */}
+      <div
+        data-testid="dashboard-energy-balance"
+        className="rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold text-[#2D312E]">
+            Balance de energía planeado hoy
+          </h2>
+          <span className="font-mono tabular-nums text-[11px] text-[#656C67]">
+            Total clasificado: {formatDurationEs(energySummary.totalTaggedMinutes)}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          {PLANNER_MODE_ORDER.map((modeKey) => {
+            const meta = PLANNER_MODE_META[modeKey];
+            const mins = getModeMinutesFromSummary(energySummary, modeKey);
+            return (
+              <div
+                key={modeKey}
+                title={meta.label}
+                className={`rounded-xl border border-[#EDE9DF] px-3 py-2.5 space-y-0.5 ${
+                  mins > 0 ? meta.rowClass : 'bg-white'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#2D312E] whitespace-nowrap">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: meta.dotColor }}
+                    aria-hidden="true"
+                  />
+                  <span>{meta.shortLabel}</span>
+                </span>
+                <p
+                  data-testid={`dashboard-energy-${modeKey}`}
+                  className="font-mono text-base sm:text-lg font-semibold tabular-nums text-[#2D312E] whitespace-nowrap"
+                >
+                  {formatDurationEs(mins)}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Habit Establishment Interpretation */}
       <div
         data-testid="habit-diagnosis-card"
@@ -475,6 +548,23 @@ export function DashboardPanel({
           </div>
         ) : null}
 
+        {/* Best streak highlight */}
+        {bestStreakHabit && bestStreakHabit.longestStreak > 0 ? (
+          <div
+            data-testid="dashboard-best-streak"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#ECF2EE] border border-[#C9D9CE] px-3 py-2 text-xs"
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium text-[#2F4A39] min-w-0">
+              <Flame className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Mejor racha: {bestStreakHabit.text}</span>
+            </span>
+            <span className="font-mono tabular-nums font-semibold text-[#2F4A39] whitespace-nowrap">
+              {bestStreakHabit.longestStreak}{' '}
+              {bestStreakHabit.longestStreak === 1 ? 'día' : 'días'}
+            </span>
+          </div>
+        ) : null}
+
         {/* Per-habit toggleable breakdown */}
         <div className="pt-1 border-t border-[#EDE9DF]">
           <button
@@ -483,7 +573,7 @@ export function DashboardPanel({
             aria-expanded={showPerHabitBreakdown}
             className="w-full flex items-center justify-between gap-2 text-xs font-medium text-[#466351] hover:text-[#2D312E] py-1 cursor-pointer"
           >
-            <span>Ver diagnóstico por hábito</span>
+            <span>Ver diagnóstico y rachas por hábito</span>
             {showPerHabitBreakdown ? (
               <ChevronUp className="w-4 h-4 shrink-0" aria-hidden="true" />
             ) : (
@@ -495,19 +585,28 @@ export function DashboardPanel({
             <div className="mt-2 space-y-2">
               {!hasIndividualHistory ? (
                 <p className="text-[11px] text-[#656C67]">
-                  A partir del próximo cierre de día se guardará cada hábito individual para decirte uno por uno si ya se está estableciendo.
+                  A partir del próximo cierre de día se guardará cada hábito individual para medir sus rachas y decirte uno por uno si ya se está estableciendo.
                 </p>
               ) : null}
               <ul className="divide-y divide-[#F2EEE5] rounded-xl bg-white border border-[#EDE9DF] px-3">
                 {[...individualPriority, ...individualHourly].map((item) => (
                   <li
                     key={item.id}
-                    className="py-2 flex items-center justify-between gap-3 text-xs"
+                    className="py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs"
                   >
                     <span className="text-[#2D312E] leading-snug min-w-0 flex-1">
                       {item.text}
                     </span>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <span
+                        title={`Racha actual: ${item.currentStreak} días · Mejor racha: ${item.longestStreak} días`}
+                        className="inline-flex items-center gap-1 rounded-full bg-[#FAF8F4] border border-[#EDE9DF] px-2 py-0.5 font-mono tabular-nums text-[10px] text-[#5F6962] whitespace-nowrap"
+                      >
+                        <Flame className="w-2.5 h-2.5 text-[#6B8E78]" aria-hidden="true" />
+                        <span>
+                          {item.currentStreak}d · Mejor {item.longestStreak}d
+                        </span>
+                      </span>
                       <span className="font-mono tabular-nums text-[11px] text-[#757C77]">
                         {item.doneDays}/{item.trackedDays}
                       </span>

@@ -4,13 +4,17 @@ import {
   EVENING_REMINDER_MESSAGE,
   PLANNER_TODAY_KEY,
   PLANNER_TOMORROW_KEY,
+  computePlannerEnergySummary,
   countPlannerEntries,
   duplicatePlannerSlotAndPush,
+  formatDurationEs,
   formatPlannerEntriesForExport,
   generateHalfHourSlots,
+  getActivePlannerBlock,
   getCurrentHalfHourKey,
   getTimeOverrideMinutesFromSearch,
   parsePlannerEnergyMode,
+  pickNextEasyPlannerTask,
   pushPlannerForward30Min,
   reorderPlannerRows,
   rolloverPlannerForNewDay,
@@ -147,6 +151,10 @@ test('parsePlannerEnergyMode normalizes accents and case safely', () => {
   assert.equal(parsePlannerEnergyMode('facil'), 'facil');
   assert.equal(parsePlannerEnergyMode('re'), 're');
   assert.equal(parsePlannerEnergyMode('RE'), 're');
+  assert.equal(parsePlannerEnergyMode('Con otras personas'), 'personas');
+  assert.equal(parsePlannerEnergyMode('Personas'), 'personas');
+  assert.equal(parsePlannerEnergyMode('Hábitos'), 'habitos');
+  assert.equal(parsePlannerEnergyMode('habitos'), 'habitos');
   assert.equal(parsePlannerEnergyMode('otro'), undefined);
   assert.equal(parsePlannerEnergyMode(''), undefined);
 });
@@ -186,3 +194,73 @@ test('duplicatePlannerSlotAndPush clones task into next slot and pushes everythi
   assert.equal(fromToday.entries['09:00'].text, 'Prioridad');
   assert.equal(fromToday.entries['09:30'].text, 'A');
 });
+
+test('computePlannerEnergySummary counts half-hour slots across all 5 categories excluding special rows', () => {
+  const summary = computePlannerEnergySummary({
+    [PLANNER_TODAY_KEY]: { text: 'De ayer', done: false, mode: 'focus' },
+    '09:00': { text: 'Diseño', done: false, mode: 'focus' },
+    '09:30': { text: 'Diseño', done: false, mode: 'focus' },
+    '10:00': { text: 'Código', done: false, mode: 'focus' },
+    '11:00': { text: 'Correo', done: false, mode: 'facil' },
+    '12:00': { text: 'Caminar', done: false, mode: 're' },
+    '12:30': { text: 'Siesta', done: false, mode: 're' },
+    '13:00': { text: 'Comida con Ana', done: false, mode: 'personas' },
+    '20:00': { text: 'Leer', done: false, mode: 'habitos' },
+    [PLANNER_TOMORROW_KEY]: { text: 'Después', done: false, mode: 're' },
+  });
+
+  assert.deepEqual(summary, {
+    focusSlots: 3,
+    facilSlots: 1,
+    reSlots: 2,
+    personasSlots: 1,
+    habitosSlots: 1,
+    focusMinutes: 90,
+    facilMinutes: 30,
+    reMinutes: 60,
+    personasMinutes: 30,
+    habitosMinutes: 30,
+    totalTaggedMinutes: 240,
+  });
+
+  assert.equal(formatDurationEs(0), '0 min');
+  assert.equal(formatDurationEs(30), '30 min');
+  assert.equal(formatDurationEs(60), '1 h');
+  assert.equal(formatDurationEs(90), '1.5 h');
+});
+
+test('getActivePlannerBlock returns the current half-hour slot when non-empty', () => {
+  const entries = {
+    '09:00': { text: 'Escribir propuesta', done: false, mode: 'focus' as const },
+    '09:30': { text: '   ', done: false },
+  };
+  assert.deepEqual(getActivePlannerBlock(entries, 9 * 60 + 18), {
+    slotKey: '09:00',
+    label: '9:00 AM',
+    text: 'Escribir propuesta',
+    mode: 'focus',
+  });
+  assert.equal(getActivePlannerBlock(entries, 9 * 60 + 45), null);
+  assert.equal(getActivePlannerBlock(entries, 10 * 60), null);
+});
+
+test('pickNextEasyPlannerTask returns earliest pending fácil task excluding Mañana', () => {
+  const entries = {
+    '08:00': { text: 'Ya hecho', done: true, mode: 'facil' as const },
+    '09:00': { text: 'Deep work', done: false, mode: 'focus' as const },
+    '10:00': { text: 'Responder correo', done: false, mode: 'facil' as const },
+    '11:00': { text: 'Ordenar escritorio', done: false, mode: 'facil' as const },
+    [PLANNER_TOMORROW_KEY]: { text: 'Mañana fácil', done: false, mode: 'facil' as const },
+  };
+  assert.deepEqual(pickNextEasyPlannerTask(entries), {
+    slotKey: '10:00',
+    text: 'Responder correo',
+  });
+  assert.equal(
+    pickNextEasyPlannerTask({
+      [PLANNER_TOMORROW_KEY]: { text: 'Mañana', done: false, mode: 'facil' },
+    }),
+    null
+  );
+});
+

@@ -4,7 +4,11 @@ import { DashboardPanel } from './components/DashboardPanel';
 import { DayPlanner } from './components/DayPlanner';
 import { FloatingAnchor } from './components/FloatingAnchor';
 import { HabitsModal } from './components/HabitsModal';
-import { PomodoroCard } from './components/PomodoroCard';
+import {
+  PomodoroCard,
+  PomodoroClosingChecklist,
+  PomodoroSessionKind,
+} from './components/PomodoroCard';
 import { RoutineStepCard } from './components/RoutineStepCard';
 import { SundayChecklistPanel } from './components/SundayChecklistPanel';
 import { ThoughtBox } from './components/ThoughtBox';
@@ -50,9 +54,15 @@ import {
   triggerTextFileDownload,
 } from './utils/habitsAndExport';
 import {
+  PLANNER_MODE_META,
   PlannerEntries,
+  computePlannerEnergySummary,
   duplicatePlannerSlotAndPush,
+  getActivePlannerBlock,
   getTimeOverrideMinutesFromSearch,
+  isSpecialPlannerKey,
+  parsePlannerEnergyMode,
+  pickNextEasyPlannerTask,
   pushPlannerForward30Min,
   reorderPlannerRows,
   rolloverPlannerForNewDay,
@@ -108,7 +118,21 @@ interface PomodoroSession {
   objective: string;
   closingNote: string;
   selectedHabitRef: string;
+  closingChecklist: PomodoroClosingChecklist;
 }
+
+const createEmptyClosingChecklist = (): PomodoroClosingChecklist => ({
+  todoEnOrden: false,
+  minihabito: false,
+  silencio: false,
+});
+
+const createEmptyPomodoroSession = (): PomodoroSession => ({
+  objective: '',
+  closingNote: '',
+  selectedHabitRef: '',
+  closingChecklist: createEmptyClosingChecklist(),
+});
 
 type MainViewMode = 'routine' | 'pomodoro' | 'dashboard' | 'sunday';
 
@@ -367,14 +391,20 @@ function readStoredPlannerEntries(): PlannerEntries {
       const cleaned: PlannerEntries = {};
       for (const [key, value] of Object.entries(parsed)) {
         if (
-          /^\d{2}:\d{2}$/.test(key) &&
+          (/^\d{2}:\d{2}$/.test(key) || isSpecialPlannerKey(key)) &&
           value &&
           typeof value === 'object' &&
           typeof (value as { text?: unknown }).text === 'string'
         ) {
+          const parsedMode = parsePlannerEnergyMode(
+            typeof (value as { mode?: unknown }).mode === 'string'
+              ? (value as { mode: string }).mode
+              : undefined
+          );
           cleaned[key] = {
             text: (value as { text: string }).text,
             done: Boolean((value as { done?: unknown }).done),
+            ...(parsedMode ? { mode: parsedMode } : {}),
           };
         }
       }
@@ -389,8 +419,9 @@ function readStoredPlannerEntries(): PlannerEntries {
 function readStoredPomodoroSession(): PomodoroSession {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.pomodoroSession);
-    if (!raw) return { objective: '', closingNote: '', selectedHabitRef: '' };
+    if (!raw) return createEmptyPomodoroSession();
     const parsed = JSON.parse(raw) as Partial<PomodoroSession>;
+    const cl = parsed.closingChecklist;
     return {
       objective: typeof parsed.objective === 'string' ? parsed.objective : '',
       closingNote:
@@ -399,9 +430,14 @@ function readStoredPomodoroSession(): PomodoroSession {
         typeof parsed.selectedHabitRef === 'string'
           ? parsed.selectedHabitRef
           : '',
+      closingChecklist: {
+        todoEnOrden: Boolean(cl?.todoEnOrden),
+        minihabito: Boolean(cl?.minihabito),
+        silencio: Boolean(cl?.silencio),
+      },
     };
   } catch {
-    return { objective: '', closingNote: '', selectedHabitRef: '' };
+    return createEmptyPomodoroSession();
   }
 }
 
@@ -588,6 +624,20 @@ export default function App() {
     return isSundayDate();
   }, []);
 
+  const [openModesToken, setOpenModesToken] = useState<number>(0);
+  const [pomodoroCheckInOpen, setPomodoroCheckInOpen] = useState<boolean>(false);
+  const [pomodoroKind, setPomodoroKind] = useState<PomodoroSessionKind>('focus');
+  const effectiveMinutesOfDay =
+    getTimeOverrideMinutesFromSearch(window.location.search) ?? currentMinutesOfDay;
+  const activePlannerBlock = useMemo(
+    () => getActivePlannerBlock(plannerEntries, effectiveMinutesOfDay),
+    [plannerEntries, effectiveMinutesOfDay]
+  );
+  const plannerEnergySummary = useMemo(
+    () => computePlannerEnergySummary(plannerEntries),
+    [plannerEntries]
+  );
+
   const [floatingExpanded, setFloatingExpanded] = useState<boolean>(false);
   const [pipWindow, setPipWindow] = useState<DocumentPipWindowLike | null>(null);
   const pipSupported = useMemo(() => isDocumentPipSupported(), []);
@@ -698,7 +748,9 @@ export default function App() {
       setCompass(createDefaultCompass());
       setPlan({ priority: '', optional1: '', optional2: '' });
       setPlannerEntries((prev) => rolloverPlannerForNewDay(prev));
-      setPomodoroSession({ objective: '', closingNote: '', selectedHabitRef: '' });
+      setPomodoroSession(createEmptyPomodoroSession());
+      setPomodoroCheckInOpen(false);
+      setPomodoroKind('focus');
       // Keep `notes` intact across days so all saved texts stay available for .xls/.txt export.
       setFasting({ active: false, targetTimeHHMM: '12:00', targetTimestampMs: null });
       setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
@@ -930,11 +982,14 @@ export default function App() {
 
     const ended = shouldTriggerEndTts(prev, pomodoroSecondsLeft);
     if (ended) {
-      setMetrics((m) => ({
-        ...m,
-        pomodoroCount: m.pomodoroCount + 1,
-        todayPomodoros: m.todayPomodoros + 1,
-      }));
+      setPomodoroCheckInOpen(true);
+      if (pomodoroKind !== 'walk') {
+        setMetrics((m) => ({
+          ...m,
+          pomodoroCount: m.pomodoroCount + 1,
+          todayPomodoros: m.todayPomodoros + 1,
+        }));
+      }
     }
 
     if (!ttsConfig.enabled) {
@@ -956,13 +1011,26 @@ export default function App() {
         showToast(`Pomodoro (mitad): "${msg}"`);
       }
     } else if (ended) {
-      const msg = ttsConfig.endMessage.trim();
+      const msg =
+        pomodoroKind === 'walk'
+          ? 'Caminata lista. ¿Cómo te sientes?'
+          : ttsConfig.endMessage.trim();
       if (msg) {
         speakMessageSpanish(msg);
-        showToast(`Pomodoro finalizado: "${msg}"`);
+        showToast(
+          pomodoroKind === 'walk'
+            ? msg
+            : `Pomodoro finalizado: "${msg}"`
+        );
       }
     }
-  }, [pomodoroSecondsLeft, pomodoroTotalSeconds, ttsConfig, showToast]);
+  }, [
+    pomodoroSecondsLeft,
+    pomodoroTotalSeconds,
+    pomodoroKind,
+    ttsConfig,
+    showToast,
+  ]);
 
   // Background fasting countdown tick
   useEffect(() => {
@@ -1206,7 +1274,9 @@ export default function App() {
     setCompass(createDefaultCompass());
     setPlan({ priority: '', optional1: '', optional2: '' });
     setPlannerEntries((prev) => rolloverPlannerForNewDay(prev));
-    setPomodoroSession({ objective: '', closingNote: '', selectedHabitRef: '' });
+    setPomodoroSession(createEmptyPomodoroSession());
+    setPomodoroCheckInOpen(false);
+    setPomodoroKind('focus');
     // Keep `notes` intact across days so all saved texts remain available for .xls/.txt export.
     setFasting({ active: false, targetTimeHHMM: '12:00', targetTimestampMs: null });
     setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
@@ -1255,6 +1325,8 @@ export default function App() {
     setPomodoroSecondsLeft(secs);
     setPomodoroTotalSeconds(secs);
     setPomodoroRunning(false);
+    setPomodoroCheckInOpen(false);
+    setPomodoroKind('focus');
   };
 
   const handleResetPomodoro = () => {
@@ -1265,6 +1337,75 @@ export default function App() {
     setPomodoroSecondsLeft(secs);
     setPomodoroTotalSeconds(secs);
     setPomodoroRunning(false);
+    setPomodoroCheckInOpen(false);
+    setPomodoroKind('focus');
+  };
+
+  const handleCheckInWalk = () => {
+    cancelSpeech();
+    pomodoroHalfwaySpokenRef.current = false;
+    const secs = 5 * 60;
+    pomodoroPrevSecondsRef.current = secs;
+    setPomodoroSecondsLeft(secs);
+    setPomodoroTotalSeconds(secs);
+    setPomodoroKind('walk');
+    setPomodoroCheckInOpen(false);
+    setPomodoroSession((prev) => ({
+      ...prev,
+      objective: 'Caminar y despejar la mente',
+      closingChecklist: createEmptyClosingChecklist(),
+    }));
+    setPomodoroRunning(true);
+    showToast('Caminemos 5 min para despejar la mente.');
+  };
+
+  const handleCheckInEasy = () => {
+    cancelSpeech();
+    pomodoroHalfwaySpokenRef.current = false;
+    const easyTask = pickNextEasyPlannerTask(plannerEntries);
+    const secs = 15 * 60;
+    pomodoroPrevSecondsRef.current = secs;
+    setPomodoroMinutes(15);
+    setPomodoroSecondsLeft(secs);
+    setPomodoroTotalSeconds(secs);
+    setPomodoroKind('facil');
+    setPomodoroCheckInOpen(false);
+    setPomodoroSession((prev) => ({
+      ...prev,
+      objective: easyTask ? easyTask.text : 'Bloque fácil y ligero',
+      closingChecklist: createEmptyClosingChecklist(),
+    }));
+    setPomodoroRunning(false);
+    showToast(
+      easyTask
+        ? `Bloque fácil de 15 min listo: ${easyTask.text}.`
+        : 'Listo para un bloque fácil de 15 min.'
+    );
+  };
+
+  const handleCheckInReorganize = () => {
+    setPomodoroCheckInOpen(false);
+    setOpenModesToken((n) => n + 1);
+    showToast('Reorganiza tu día con calma en el planeador.');
+  };
+
+  const handleCheckInContinue = () => {
+    cancelSpeech();
+    pomodoroHalfwaySpokenRef.current = false;
+    const nextMinutes = pomodoroKind === 'walk' ? 25 : pomodoroMinutes;
+    const secs = nextMinutes * 60;
+    pomodoroPrevSecondsRef.current = secs;
+    setPomodoroMinutes(nextMinutes);
+    setPomodoroSecondsLeft(secs);
+    setPomodoroTotalSeconds(secs);
+    setPomodoroKind('focus');
+    setPomodoroCheckInOpen(false);
+    setPomodoroSession((prev) => ({
+      ...prev,
+      closingChecklist: createEmptyClosingChecklist(),
+    }));
+    setPomodoroRunning(true);
+    showToast(`Seguimos con un nuevo bloque de ${nextMinutes} min.`);
   };
 
   const priorityActive = useMemo(
@@ -1353,6 +1494,19 @@ export default function App() {
     setViewMode('pomodoro');
     setPomodoroRunning(true);
   }, []);
+
+  const handleSelectPomodoroTab = useCallback(() => {
+    setViewMode('pomodoro');
+    if (pomodoroSession.objective.trim() === '' && activePlannerBlock) {
+      setPomodoroSession((prev) => ({
+        ...prev,
+        objective: activePlannerBlock.text,
+      }));
+      showToast(
+        `Objetivo cargado desde tu bloque de ${activePlannerBlock.label}.`
+      );
+    }
+  }, [activePlannerBlock, pomodoroSession.objective, showToast]);
 
   return (
     <div
@@ -1450,7 +1604,7 @@ export default function App() {
                 type="button"
                 role="tab"
                 aria-selected={viewMode === 'pomodoro'}
-                onClick={() => setViewMode('pomodoro')}
+                onClick={handleSelectPomodoroTab}
                 className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   viewMode === 'pomodoro'
                     ? 'bg-white text-[#2D312E] shadow-xs'
@@ -1539,6 +1693,7 @@ export default function App() {
                 metrics={metrics}
                 priorityHabits={priorityHabits}
                 hourlyHabits={hourlyHabits}
+                plannerEntries={plannerEntries}
                 notesCount={notes.length}
                 yearlyGoals={yearlyGoals}
                 onUpdateMonthlyGoal={(year, monthIndex, patch) => {
@@ -1659,6 +1814,16 @@ export default function App() {
                 fastingTargetTimeHHMM={fasting.targetTimeHHMM}
                 fastingRemainingSeconds={fastingRemainingSeconds}
                 plan={plan}
+                secondaryGoals={compass.secondaryGoals}
+                plannerSummary={plannerEnergySummary}
+                onChangeSecondaryGoal={(index, text) =>
+                  setCompass((prev) => {
+                    const next = [...prev.secondaryGoals] as DailyCompass['secondaryGoals'];
+                    next[index] = { ...next[index], text };
+                    return { ...prev, secondaryGoals: next };
+                  })
+                }
+                onFocusPlanner={() => setOpenModesToken((n) => n + 1)}
                 onChangePlan={(field, value) =>
                   setPlan((prev) => ({ ...prev, [field]: value }))
                 }
@@ -1692,15 +1857,52 @@ export default function App() {
                 endMessage={ttsConfig.endMessage}
                 objective={pomodoroSession.objective}
                 closingNote={pomodoroSession.closingNote}
+                closingChecklist={pomodoroSession.closingChecklist}
+                showCheckIn={pomodoroCheckInOpen}
+                sessionKind={pomodoroKind}
                 selectedHabitRef={pomodoroSession.selectedHabitRef}
                 priorityHabits={priorityHabits}
                 hourlyHabits={hourlyHabits}
+                activeBlock={activePlannerBlock}
+                onUseActiveBlock={() => {
+                  if (!activePlannerBlock) return;
+                  setPomodoroSession((prev) => ({
+                    ...prev,
+                    objective: activePlannerBlock.text,
+                  }));
+                  showToast(
+                    `Objetivo actualizado desde ${activePlannerBlock.label}.`
+                  );
+                }}
                 onChangeObjective={(value) =>
                   setPomodoroSession((prev) => ({ ...prev, objective: value }))
                 }
                 onChangeClosingNote={(value) =>
                   setPomodoroSession((prev) => ({ ...prev, closingNote: value }))
                 }
+                onToggleClosingCheck={(key) =>
+                  setPomodoroSession((prev) => ({
+                    ...prev,
+                    closingChecklist: {
+                      ...prev.closingChecklist,
+                      [key]: !prev.closingChecklist[key],
+                    },
+                  }))
+                }
+                onResetClosingChecklist={() =>
+                  setPomodoroSession((prev) => ({
+                    ...prev,
+                    closingChecklist: createEmptyClosingChecklist(),
+                  }))
+                }
+                onOpenCheckIn={() => {
+                  setPomodoroRunning(false);
+                  setPomodoroCheckInOpen(true);
+                }}
+                onCheckInWalk={handleCheckInWalk}
+                onCheckInEasy={handleCheckInEasy}
+                onCheckInReorganize={handleCheckInReorganize}
+                onCheckInContinue={handleCheckInContinue}
                 onChangeSelectedHabitRef={(ref) =>
                   setPomodoroSession((prev) => ({
                     ...prev,
@@ -1731,10 +1933,17 @@ export default function App() {
           <div className="space-y-6">
             <DayPlanner
               entries={plannerEntries}
-              currentMinutesOfDay={
-                getTimeOverrideMinutesFromSearch(window.location.search) ??
-                currentMinutesOfDay
-              }
+              currentMinutesOfDay={effectiveMinutesOfDay}
+              forceOpenModesToken={openModesToken}
+              onSendToPomodoro={(_slotKey, text, mode) => {
+                setPomodoroSession((prev) => ({ ...prev, objective: text }));
+                setViewMode('pomodoro');
+                showToast(
+                  `Bloque cargado en Pomodoro${
+                    mode ? ` (${PLANNER_MODE_META[mode].shortLabel})` : ''
+                  }.`
+                );
+              }}
               onChangeText={(timeHHMM, text) =>
                 setPlannerEntries((prev) => ({
                   ...prev,

@@ -1,6 +1,6 @@
 import { formatTime12Hour } from './anclaLogic';
 
-export type PlannerEnergyMode = 'focus' | 'facil' | 're';
+export type PlannerEnergyMode = 'focus' | 'facil' | 're' | 'personas' | 'habitos';
 
 export interface PlannerEntry {
   text: string;
@@ -10,7 +10,13 @@ export interface PlannerEntry {
 
 export type PlannerEntries = Record<string, PlannerEntry>;
 
-export const PLANNER_MODE_ORDER: PlannerEnergyMode[] = ['focus', 'facil', 're'];
+export const PLANNER_MODE_ORDER: PlannerEnergyMode[] = [
+  'focus',
+  'facil',
+  're',
+  'personas',
+  'habitos',
+];
 
 export const PLANNER_MODE_META: Record<
   PlannerEnergyMode,
@@ -47,6 +53,22 @@ export const PLANNER_MODE_META: Record<
     activePillClass: 'bg-[#C4E5CA] text-[#224A2E] border-[#A1D1AA]',
     badgeTextClass: 'text-[#30633F]',
   },
+  personas: {
+    label: 'Con otras personas',
+    shortLabel: 'Personas',
+    dotColor: '#D4A72C',
+    rowClass: 'bg-[#FBF3D6] hover:bg-[#F5E9BF]',
+    activePillClass: 'bg-[#F5E19E] text-[#5C450A] border-[#E0C46A]',
+    badgeTextClass: 'text-[#7A5C0C]',
+  },
+  habitos: {
+    label: 'Hábitos',
+    shortLabel: 'Hábitos',
+    dotColor: '#8C6244',
+    rowClass: 'bg-[#EFE5DC] hover:bg-[#E7D8CB]',
+    activePillClass: 'bg-[#DFC9B6] text-[#4A3222] border-[#C9AA90]',
+    badgeTextClass: 'text-[#684730]',
+  },
 };
 
 export function parsePlannerEnergyMode(
@@ -60,6 +82,10 @@ export function parsePlannerEnergyMode(
   if (clean === 'focus') return 'focus';
   if (clean === 'facil') return 'facil';
   if (clean === 're') return 're';
+  if (clean === 'personas' || clean === 'con otras personas' || clean === 'gente') {
+    return 'personas';
+  }
+  if (clean === 'habitos' || clean === 'habito') return 'habitos';
   return undefined;
 }
 
@@ -363,3 +389,126 @@ export function reorderPlannerRows(
   });
   return next;
 }
+
+export interface PlannerEnergySummary {
+  focusSlots: number;
+  facilSlots: number;
+  reSlots: number;
+  personasSlots: number;
+  habitosSlots: number;
+  focusMinutes: number;
+  facilMinutes: number;
+  reMinutes: number;
+  personasMinutes: number;
+  habitosMinutes: number;
+  totalTaggedMinutes: number;
+}
+
+export function getModeMinutesFromSummary(
+  summary: PlannerEnergySummary,
+  mode: PlannerEnergyMode
+): number {
+  switch (mode) {
+    case 'focus':
+      return summary.focusMinutes;
+    case 'facil':
+      return summary.facilMinutes;
+    case 're':
+      return summary.reMinutes;
+    case 'personas':
+      return summary.personasMinutes;
+    case 'habitos':
+      return summary.habitosMinutes;
+  }
+}
+
+export function computePlannerEnergySummary(
+  entries: PlannerEntries
+): PlannerEnergySummary {
+  let focusSlots = 0;
+  let facilSlots = 0;
+  let reSlots = 0;
+  let personasSlots = 0;
+  let habitosSlots = 0;
+
+  for (const [key, entry] of Object.entries(entries)) {
+    if (isSpecialPlannerKey(key) || !entry?.mode) continue;
+    if (entry.mode === 'focus') focusSlots += 1;
+    else if (entry.mode === 'facil') facilSlots += 1;
+    else if (entry.mode === 're') reSlots += 1;
+    else if (entry.mode === 'personas') personasSlots += 1;
+    else if (entry.mode === 'habitos') habitosSlots += 1;
+  }
+
+  const focusMinutes = focusSlots * 30;
+  const facilMinutes = facilSlots * 30;
+  const reMinutes = reSlots * 30;
+  const personasMinutes = personasSlots * 30;
+  const habitosMinutes = habitosSlots * 30;
+
+  return {
+    focusSlots,
+    facilSlots,
+    reSlots,
+    personasSlots,
+    habitosSlots,
+    focusMinutes,
+    facilMinutes,
+    reMinutes,
+    personasMinutes,
+    habitosMinutes,
+    totalTaggedMinutes:
+      focusMinutes + facilMinutes + reMinutes + personasMinutes + habitosMinutes,
+  };
+}
+
+export function formatDurationEs(minutes: number): string {
+  const safe = Math.max(0, Math.round(minutes));
+  if (safe < 60) return `${safe} min`;
+  const hours = safe / 60;
+  return Number.isInteger(hours) ? `${hours} h` : `${hours.toFixed(1)} h`;
+}
+
+export interface ActivePlannerBlock {
+  slotKey: string;
+  label: string;
+  text: string;
+  mode?: PlannerEnergyMode;
+}
+
+export function getActivePlannerBlock(
+  entries: PlannerEntries,
+  currentMinutesOfDay: number
+): ActivePlannerBlock | null {
+  const slotKey = getCurrentHalfHourKey(currentMinutesOfDay);
+  const entry = entries[slotKey];
+  if (!entry || entry.text.trim().length === 0) return null;
+  return {
+    slotKey,
+    label: formatTime12Hour(slotKey),
+    text: entry.text.trim(),
+    ...(entry.mode ? { mode: entry.mode } : {}),
+  };
+}
+
+export function pickNextEasyPlannerTask(
+  entries: PlannerEntries
+): { slotKey: string; text: string } | null {
+  const sortedKeys = Object.keys(entries).sort((a, b) => {
+    if (a === PLANNER_TODAY_KEY) return -1;
+    if (b === PLANNER_TODAY_KEY) return 1;
+    if (a === PLANNER_TOMORROW_KEY) return 1;
+    if (b === PLANNER_TOMORROW_KEY) return -1;
+    return a.localeCompare(b);
+  });
+
+  for (const key of sortedKeys) {
+    if (key === PLANNER_TOMORROW_KEY) continue;
+    const entry = entries[key];
+    if (entry && entry.mode === 'facil' && !entry.done && entry.text.trim().length > 0) {
+      return { slotKey: key, text: entry.text.trim() };
+    }
+  }
+  return null;
+}
+

@@ -657,6 +657,8 @@ export interface IndividualHabitStatus {
   doneDays: number;
   trackedDays: number;
   ratePct: number;
+  currentStreak: number;
+  longestStreak: number;
   status: HabitEstablishmentStatus;
   statusLabel: string;
 }
@@ -818,6 +820,72 @@ export function evaluateHabitEstablishment(
   };
 }
 
+function dateKeyToEpochDay(dateKey: string): number | null {
+  const m = dateKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  return Math.floor(Date.UTC(year, month, day) / 86_400_000);
+}
+
+export function computeHabitStreaks(
+  habitId: string,
+  history: DailyHistoryEntry[],
+  doneToday = false,
+  todayDateKey?: string
+): { currentStreak: number; longestStreak: number } {
+  const completedDayNumbers = new Set<number>();
+
+  for (const day of history) {
+    if (!Array.isArray(day.completedHabitIds)) continue;
+    if (day.completedHabitIds.includes(habitId)) {
+      const epochDay = dateKeyToEpochDay(day.dateKey);
+      if (epochDay !== null) completedDayNumbers.add(epochDay);
+    }
+  }
+
+  if (doneToday && todayDateKey) {
+    const todayEpoch = dateKeyToEpochDay(todayDateKey);
+    if (todayEpoch !== null) completedDayNumbers.add(todayEpoch);
+  }
+
+  if (completedDayNumbers.size === 0) {
+    return { currentStreak: 0, longestStreak: 0 };
+  }
+
+  const sorted = Array.from(completedDayNumbers).sort((a, b) => a - b);
+  let longestStreak = 1;
+  let running = 1;
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i] === sorted[i - 1] + 1) {
+      running += 1;
+      if (running > longestStreak) longestStreak = running;
+    } else {
+      running = 1;
+    }
+  }
+
+  let currentStreak = 0;
+  const anchorDay = todayDateKey
+    ? dateKeyToEpochDay(todayDateKey)
+    : sorted[sorted.length - 1];
+  if (anchorDay !== null) {
+    // Allow current streak to stay active if today is not yet closed/checked but yesterday was done
+    let cursor = completedDayNumbers.has(anchorDay)
+      ? anchorDay
+      : completedDayNumbers.has(anchorDay - 1)
+        ? anchorDay - 1
+        : null;
+    while (cursor !== null && completedDayNumbers.has(cursor)) {
+      currentStreak += 1;
+      cursor -= 1;
+    }
+  }
+
+  return { currentStreak, longestStreak };
+}
+
 export function evaluateIndividualHabitEstablishment(
   habits: Array<{ id: string; text: string; done: boolean }>,
   history: DailyHistoryEntry[],
@@ -846,6 +914,13 @@ export function evaluateIndividualHabitEstablishment(
       doneDays += 1;
     }
 
+    const { currentStreak, longestStreak } = computeHabitStreaks(
+      habit.id,
+      history,
+      habit.done,
+      todayDateKey
+    );
+
     const ratePct = trackedDays > 0 ? Math.round((doneDays / trackedDays) * 100) : 0;
 
     let status: HabitEstablishmentStatus = 'collecting';
@@ -869,6 +944,8 @@ export function evaluateIndividualHabitEstablishment(
       doneDays,
       trackedDays,
       ratePct,
+      currentStreak,
+      longestStreak,
       status,
       statusLabel,
     };

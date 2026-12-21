@@ -4,6 +4,7 @@ import {
   AnclaBackupPayload,
   DailyHistoryEntry,
   buildFullBackupXlsContent,
+  computeHabitStreaks,
   countYearlyGoalsProgress,
   evaluateHabitEstablishment,
   evaluateIndividualHabitEstablishment,
@@ -301,5 +302,49 @@ test('completedHabitIds round-trips cleanly through Excel backup', () => {
   };
   const parsed = parseFullBackupXlsContent(buildFullBackupXlsContent(sample));
   assert.deepEqual(parsed.metrics.dailyHistory[0].completedHabitIds, ['ph-f1', 'hh-t5']);
+});
+
+test('computeHabitStreaks computes longest and current consecutive day streaks accurately', () => {
+  const mk = (dateKey: string, ids: string[]): DailyHistoryEntry => ({
+    dateKey,
+    objective: '',
+    objectiveDone: false,
+    priorityDone: ids.length,
+    priorityTotal: 2,
+    hourlyDone: 0,
+    hourlyTotal: 0,
+    pomodoros: 0,
+    breathingCycles: 0,
+    notesCount: 0,
+    completedHabitIds: ids,
+  });
+
+  const history = [
+    mk('2026-12-10', ['h1']),
+    mk('2026-12-11', ['h1']),
+    mk('2026-12-12', ['h1']),
+    mk('2026-12-13', ['h1']), // 4-day longest streak
+    mk('2026-12-14', []),     // gap
+    mk('2026-12-19', ['h1']),
+    mk('2026-12-20', ['h1']),
+  ];
+
+  // Not yet checked today (2026-12-21): keeps 2-day active streak from yesterday
+  assert.deepEqual(computeHabitStreaks('h1', history, false, '2026-12-21'), {
+    currentStreak: 2,
+    longestStreak: 4,
+  });
+
+  // Checked today (2026-12-21): grows active streak to 3 while longest stays 4
+  assert.deepEqual(computeHabitStreaks('h1', history, true, '2026-12-21'), {
+    currentStreak: 3,
+    longestStreak: 4,
+  });
+
+  // No completions at all
+  assert.deepEqual(computeHabitStreaks('missing', history, false, '2026-12-21'), {
+    currentStreak: 0,
+    longestStreak: 0,
+  });
 });
 
