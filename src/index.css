@@ -255,3 +255,64 @@ html.dark circle[stroke="#EAE6DD"] {
     animation: none;
   }
 }
+
+/* Organic tactile range slider for Day Review */
+.ancla-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: #E2DDD2;
+  outline: none;
+}
+
+.ancla-slider:focus-visible {
+  box-shadow: 0 0 0 3px rgba(107, 142, 120, 0.28);
+}
+
+.ancla-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #6B8E78;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 1px 4px rgba(45, 49, 46, 0.22);
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+.ancla-slider::-webkit-slider-thumb:hover {
+  background: #587864;
+  transform: scale(1.08);
+}
+
+.ancla-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #6B8E78;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 1px 4px rgba(45, 49, 46, 0.22);
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+.ancla-slider::-moz-range-thumb:hover {
+  background: #587864;
+  transform: scale(1.08);
+}
+
+html.dark .ancla-slider {
+  background: #343D37;
+}
+
+html.dark .ancla-slider::-webkit-slider-thumb {
+  background: #84AC93;
+  border-color: #1E2320;
+}
+
+html.dark .ancla-slider::-moz-range-thumb {
+  background: #84AC93;
+  border-color: #1E2320;
+}
+

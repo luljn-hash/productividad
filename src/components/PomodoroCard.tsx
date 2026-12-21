@@ -31,6 +31,8 @@ export interface PomodoroClosingChecklist {
   todoEnOrden: boolean;
   minihabito: boolean;
   silencio: boolean;
+  siguienteAccion: boolean;
+  saltar: boolean;
 }
 
 const CLOSING_CHECKLIST_ITEMS: {
@@ -40,6 +42,8 @@ const CLOSING_CHECKLIST_ITEMS: {
   { key: 'todoEnOrden', label: 'Todo en orden' },
   { key: 'minihabito', label: 'Minihábito' },
   { key: 'silencio', label: 'Un minuto de silencio' },
+  { key: 'siguienteAccion', label: 'Preparar siguiente acción sostenible' },
+  { key: 'saltar', label: 'Saltar' },
 ];
 
 interface PomodoroCardProps {

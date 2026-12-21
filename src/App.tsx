@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HabitListTab } from './components/ActiveHabitsStrip';
 import { DashboardPanel } from './components/DashboardPanel';
 import { DayPlanner } from './components/DayPlanner';
+import { DayReviewBar } from './components/DayReviewBar';
 import { FloatingAnchor } from './components/FloatingAnchor';
+import { HabitColumnsBoard } from './components/HabitColumnsBoard';
 import { HabitsModal } from './components/HabitsModal';
 import {
   PomodoroCard,
@@ -92,6 +94,27 @@ import {
   isDocumentPipSupported,
 } from './utils/floatingWidget';
 import { triggerFileDownload } from './utils/notesExport';
+import {
+  DayReviewState,
+  addDayReviewQuestion,
+  createDefaultDayReviewState,
+  removeDayReviewQuestion,
+  resetDayReviewQuestions,
+  rolloverDayReviewState,
+  sanitizeDayReviewState,
+  updateDayReviewQuestionLabel,
+  updateDayReviewValue,
+} from './utils/dayReview';
+import {
+  HabitColumnsState,
+  addHabitToColumn,
+  createEmptyHabitColumns,
+  removeHabitFromColumn,
+  resetHabitColumnsChecks,
+  sanitizeHabitColumns,
+  toggleHabitInColumn,
+  updateHabitTextInColumn,
+} from './utils/habitColumns';
 import { cancelSpeech, speakMessageSpanish } from './utils/tts';
 
 const STORAGE_KEYS = {
@@ -112,6 +135,8 @@ const STORAGE_KEYS = {
   metrics: 'ancla_metrics_v1',
   theme: 'ancla_theme_v1',
   sundayChecklist: 'ancla_sunday_checklist_v1',
+  dayReview: 'ancla_day_review_v1',
+  habitColumns: 'ancla_habit_columns_v1',
 } as const;
 
 interface PomodoroSession {
@@ -125,6 +150,8 @@ const createEmptyClosingChecklist = (): PomodoroClosingChecklist => ({
   todoEnOrden: false,
   minihabito: false,
   silencio: false,
+  siguienteAccion: false,
+  saltar: false,
 });
 
 const createEmptyPomodoroSession = (): PomodoroSession => ({
@@ -134,7 +161,7 @@ const createEmptyPomodoroSession = (): PomodoroSession => ({
   closingChecklist: createEmptyClosingChecklist(),
 });
 
-type MainViewMode = 'routine' | 'pomodoro' | 'dashboard' | 'sunday';
+type MainViewMode = 'routine' | 'pomodoro' | 'habits' | 'dashboard' | 'sunday';
 
 interface PendingExport {
   dateKey: string;
@@ -434,6 +461,8 @@ function readStoredPomodoroSession(): PomodoroSession {
         todoEnOrden: Boolean(cl?.todoEnOrden),
         minihabito: Boolean(cl?.minihabito),
         silencio: Boolean(cl?.silencio),
+        siguienteAccion: Boolean(cl?.siguienteAccion),
+        saltar: Boolean(cl?.saltar),
       },
     };
   } catch {
@@ -500,6 +529,26 @@ function readStoredMetrics(): DashboardMetrics {
     };
   } catch {
     return defaults;
+  }
+}
+
+function readStoredHabitColumns(): HabitColumnsState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.habitColumns);
+    if (!raw) return createEmptyHabitColumns();
+    return sanitizeHabitColumns(JSON.parse(raw));
+  } catch {
+    return createEmptyHabitColumns();
+  }
+}
+
+function readStoredDayReview(todayKey: string): DayReviewState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.dayReview);
+    if (!raw) return createDefaultDayReviewState(todayKey);
+    return sanitizeDayReviewState(JSON.parse(raw), todayKey);
+  } catch {
+    return createDefaultDayReviewState(todayKey);
   }
 }
 
@@ -617,6 +666,12 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => readStoredTheme());
   const [sundayChecklist, setSundayChecklist] = useState<SundayChecklistItem[]>(() =>
     readStoredSundayChecklist()
+  );
+  const [dayReview, setDayReview] = useState<DayReviewState>(() =>
+    readStoredDayReview(getLocalDateKey())
+  );
+  const [habitColumns, setHabitColumns] = useState<HabitColumnsState>(() =>
+    readStoredHabitColumns()
   );
   const isTodaySunday = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
@@ -756,6 +811,8 @@ export default function App() {
       setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
       setHourlyHabits((prev) => prev.map((h) => ({ ...h, done: false })));
       setSundayChecklist((prev) => prev.map((item) => ({ ...item, done: false })));
+      setHabitColumns((prev) => resetHabitColumnsChecks(prev));
+      setDayReview((prev) => rolloverDayReviewState(prev, todayKey));
       setStep(0);
     }
 
@@ -1089,6 +1146,28 @@ export default function App() {
   useEffect(() => {
     try {
       window.localStorage.setItem(
+        STORAGE_KEYS.dayReview,
+        JSON.stringify(dayReview)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [dayReview]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.habitColumns,
+        JSON.stringify(habitColumns)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [habitColumns]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
         STORAGE_KEYS.pomodoroSession,
         JSON.stringify(pomodoroSession)
       );
@@ -1282,6 +1361,8 @@ export default function App() {
     setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
     setHourlyHabits((prev) => prev.map((h) => ({ ...h, done: false })));
     setSundayChecklist((prev) => prev.map((item) => ({ ...item, done: false })));
+    setHabitColumns((prev) => resetHabitColumnsChecks(prev));
+    setDayReview((prev) => rolloverDayReviewState(prev, todayKey));
     setIsRunning(false);
     setPomodoroRunning(false);
     setStep(0);
@@ -1578,74 +1659,142 @@ export default function App() {
         }
       />
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-24">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-28">
+        {/* Clean segmented toggle: keeps ONLY one focal view visible at a time */}
+        <div className="mb-4">
+          <div
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-3xl sm:rounded-full bg-[#ECE8DF] border border-[#E2DDD2]"
+            role="tablist"
+            aria-label="Modo de enfoque"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'routine'}
+              onClick={() => setViewMode('routine')}
+              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'routine'
+                  ? 'bg-white text-[#2D312E] shadow-xs'
+                  : 'text-[#656C67] hover:text-[#2D312E]'
+              }`}
+            >
+              Rutina matutina
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'pomodoro'}
+              onClick={handleSelectPomodoroTab}
+              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'pomodoro'
+                  ? 'bg-white text-[#2D312E] shadow-xs'
+                  : 'text-[#656C67] hover:text-[#2D312E]'
+              }`}
+            >
+              Pomodoro ({pomodoroMinutes} min)
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'habits'}
+              onClick={() => setViewMode('habits')}
+              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'habits'
+                  ? 'bg-white text-[#2D312E] shadow-xs'
+                  : 'text-[#656C67] hover:text-[#2D312E]'
+              }`}
+            >
+              Hábitos
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'dashboard'}
+              onClick={() => setViewMode('dashboard')}
+              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'dashboard'
+                  ? 'bg-white text-[#2D312E] shadow-xs'
+                  : 'text-[#656C67] hover:text-[#2D312E]'
+              }`}
+            >
+              Dashboard
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'sunday'}
+              onClick={() => setViewMode('sunday')}
+              className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'sunday'
+                  ? 'bg-white text-[#2D312E] shadow-xs'
+                  : 'text-[#656C67] hover:text-[#2D312E]'
+              }`}
+            >
+              <span>Domingo</span>
+              {isTodaySunday ? (
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full bg-[#6B8E78]"
+                />
+              ) : null}
+            </button>
+          </div>
+        </div>
+
+        {viewMode === 'habits' ? (
+          <HabitColumnsBoard
+            priorityHabits={priorityHabits}
+            columns={habitColumns}
+            onTogglePriority={(id) =>
+              setPriorityHabits((prev) =>
+                prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
+              )
+            }
+            onUpdatePriorityText={(id, text) =>
+              setPriorityHabits((prev) =>
+                prev.map((h) => (h.id === id ? { ...h, text } : h))
+              )
+            }
+            onAddPriority={(text) =>
+              setPriorityHabits((prev) => [
+                ...prev,
+                {
+                  id: `ph-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  text,
+                  done: false,
+                },
+              ])
+            }
+            onDeletePriority={(id) =>
+              setPriorityHabits((prev) => prev.filter((h) => h.id !== id))
+            }
+            onToggleColumnItem={(columnKey, id) =>
+              setHabitColumns((prev) =>
+                toggleHabitInColumn(prev, columnKey, id)
+              )
+            }
+            onUpdateColumnItemText={(columnKey, id, text) =>
+              setHabitColumns((prev) =>
+                updateHabitTextInColumn(prev, columnKey, id, text)
+              )
+            }
+            onAddColumnItem={(columnKey, text) =>
+              setHabitColumns((prev) => addHabitToColumn(prev, columnKey, text))
+            }
+            onDeleteColumnItem={(columnKey, id) =>
+              setHabitColumns((prev) =>
+                removeHabitFromColumn(prev, columnKey, id)
+              )
+            }
+            onResetAllChecks={() => {
+              setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
+              setHabitColumns((prev) => resetHabitColumnsChecks(prev));
+              showToast('Checks del tablero reiniciados para hoy.');
+            }}
+          />
+        ) : (
         <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-6 items-start">
           <div className="space-y-4">
-            {/* Clean segmented toggle: keeps ONLY one focal timer card visible at a time */}
-            <div
-              className="inline-flex flex-wrap items-center gap-1 p-1 rounded-3xl sm:rounded-full bg-[#ECE8DF] border border-[#E2DDD2]"
-              role="tablist"
-              aria-label="Modo de enfoque"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'routine'}
-                onClick={() => setViewMode('routine')}
-                className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  viewMode === 'routine'
-                    ? 'bg-white text-[#2D312E] shadow-xs'
-                    : 'text-[#656C67] hover:text-[#2D312E]'
-                }`}
-              >
-                Rutina matutina
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'pomodoro'}
-                onClick={handleSelectPomodoroTab}
-                className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  viewMode === 'pomodoro'
-                    ? 'bg-white text-[#2D312E] shadow-xs'
-                    : 'text-[#656C67] hover:text-[#2D312E]'
-                }`}
-              >
-                Pomodoro ({pomodoroMinutes} min)
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'dashboard'}
-                onClick={() => setViewMode('dashboard')}
-                className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  viewMode === 'dashboard'
-                    ? 'bg-white text-[#2D312E] shadow-xs'
-                    : 'text-[#656C67] hover:text-[#2D312E]'
-                }`}
-              >
-                Dashboard
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'sunday'}
-                onClick={() => setViewMode('sunday')}
-                className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  viewMode === 'sunday'
-                    ? 'bg-white text-[#2D312E] shadow-xs'
-                    : 'text-[#656C67] hover:text-[#2D312E]'
-                }`}
-              >
-                <span>Domingo</span>
-                {isTodaySunday ? (
-                  <span
-                    aria-hidden="true"
-                    className="w-1.5 h-1.5 rounded-full bg-[#6B8E78]"
-                  />
-                ) : null}
-              </button>
-            </div>
 
             {viewMode === 'sunday' ? (
               <SundayChecklistPanel
@@ -2075,6 +2224,31 @@ export default function App() {
             />
           </div>
         </div>
+        )}
+
+        <DayReviewBar
+          state={dayReview}
+          todayKey={getLocalDateKey()}
+          onChangeValue={(questionId, value) =>
+            setDayReview((prev) =>
+              updateDayReviewValue(prev, questionId, value, getLocalDateKey())
+            )
+          }
+          onUpdateLabel={(questionId, label) =>
+            setDayReview((prev) =>
+              updateDayReviewQuestionLabel(prev, questionId, label)
+            )
+          }
+          onAddQuestion={(label) =>
+            setDayReview((prev) => addDayReviewQuestion(prev, label))
+          }
+          onRemoveQuestion={(questionId) =>
+            setDayReview((prev) => removeDayReviewQuestion(prev, questionId))
+          }
+          onResetDefaults={() =>
+            setDayReview((prev) => resetDayReviewQuestions(prev))
+          }
+        />
       </main>
 
       <HabitsModal
