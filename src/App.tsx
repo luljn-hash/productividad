@@ -14,6 +14,7 @@ import {
 import { RoutineStepCard } from './components/RoutineStepCard';
 import { SundayChecklistPanel } from './components/SundayChecklistPanel';
 import { ThoughtBox } from './components/ThoughtBox';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { ToastBanner } from './components/ToastBanner';
 import { TopBarAndCompass } from './components/TopBarAndCompass';
 import { TtsMessagesPanel } from './components/TtsMessagesPanel';
@@ -2343,6 +2344,7 @@ export default function App() {
         message={toastMessage}
         onDismiss={() => setToastMessage(null)}
       />
+      <OfflineIndicator />
     </div>
   );
 }

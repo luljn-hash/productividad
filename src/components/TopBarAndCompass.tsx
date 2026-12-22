@@ -16,6 +16,7 @@ import {
 import { EVENING_REMINDER_MESSAGE } from '../utils/dayPlanner';
 import { HourlyHabit, PriorityHabit } from '../utils/habitsAndExport';
 import { ActiveHabitsStrip, HabitListTab } from './ActiveHabitsStrip';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarAndCompassProps {
   currentStep: RoutineStep;
@@ -156,6 +157,8 @@ export function TopBarAndCompass({
               </button>
             </div>
           ) : null}
+
+          <PWAInstallButton />
 
           <button
             type="button"
