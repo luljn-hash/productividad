@@ -1,0 +1,867 @@
+import {
+  DailyCompass,
+  DailyPlan,
+  ThoughtNote,
+  TtsConfig,
+  createDefaultCompass,
+  createDefaultTtsConfig,
+} from './anclaLogic';
+import {
+  DashboardMetrics,
+  ThemeMode,
+  YearlyGoals,
+  createDefaultMetrics,
+  createEmptyYearlyGoals,
+} from './dashboardBackup';
+import {
+  PlannerEntries,
+  isSpecialPlannerKey,
+  parsePlannerEnergyMode,
+} from './dayPlanner';
+import {
+  DayReviewState,
+  createDefaultDayReviewState,
+  sanitizeDayReviewState,
+} from './dayReview';
+import {
+  HabitColumnsState,
+  createEmptyHabitColumns,
+  sanitizeHabitColumns,
+} from './habitColumns';
+import {
+  HourlyHabit,
+  PriorityHabit,
+  clampPomodoroMinutes,
+} from './habitsAndExport';
+import { SundayChecklistItem } from './sundayChecklist';
+
+export interface SheetsSyncConfig {
+  endpointUrl: string;
+  token: string;
+  autoPushEnabled: boolean;
+  lastPushISO: string | null;
+  lastPullISO: string | null;
+}
+
+export interface AnclaSyncSnapshot {
+  version: number;
+  updatedAtISO: string;
+  activeDate: string;
+  theme: ThemeMode;
+  recipientEmail: string;
+  pomodoroMinutes: number;
+  compass: DailyCompass;
+  plan: DailyPlan;
+  ttsConfig: TtsConfig;
+  priorityHabits: PriorityHabit[];
+  hourlyHabits: HourlyHabit[];
+  notes: ThoughtNote[];
+  plannerEntries: PlannerEntries;
+  yearlyGoals: YearlyGoals;
+  metrics: DashboardMetrics;
+  sundayChecklist: SundayChecklistItem[];
+  dayReview: DayReviewState;
+  habitColumns: HabitColumnsState;
+}
+
+export const SHEETS_TOKEN_PLACEHOLDER = 'PON_TU_TOKEN_AQUI';
+export const SHEETS_CHUNK_SIZE = 40000;
+
+export function createDefaultSheetsSyncConfig(): SheetsSyncConfig {
+  return {
+    endpointUrl: '',
+    token: '',
+    autoPushEnabled: true,
+    lastPushISO: null,
+    lastPullISO: null,
+  };
+}
+
+export function isValidAppsScriptUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    const isGoogleScriptHost =
+      host === 'script.google.com' || host === 'script.googleusercontent.com';
+    if (!isGoogleScriptHost) return false;
+    return parsed.pathname.startsWith('/macros/');
+  } catch {
+    return false;
+  }
+}
+
+export function isSheetsSyncConfigured(config: SheetsSyncConfig): boolean {
+  return (
+    isValidAppsScriptUrl(config.endpointUrl) &&
+    config.token.trim().length >= 8 &&
+    config.token.trim() !== SHEETS_TOKEN_PLACEHOLDER
+  );
+}
+
+export function generateSecureToken(byteLength = 24): string {
+  const len = Math.max(16, Math.min(64, Math.round(byteLength)));
+  const bytes = new Uint8Array(len);
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    cryptoObj.getRandomValues(bytes);
+  } else {
+    throw new Error('Tu navegador no permite generar tokens seguros.');
+  }
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return `ancla_${out}`;
+}
+
+export function sanitizeSheetsSyncConfig(raw: unknown): SheetsSyncConfig {
+  const defaults = createDefaultSheetsSyncConfig();
+  if (!raw || typeof raw !== 'object') return defaults;
+  const obj = raw as Partial<SheetsSyncConfig>;
+  return {
+    endpointUrl:
+      typeof obj.endpointUrl === 'string' ? obj.endpointUrl.trim() : '',
+    token: typeof obj.token === 'string' ? obj.token.trim() : '',
+    autoPushEnabled:
+      typeof obj.autoPushEnabled === 'boolean'
+        ? obj.autoPushEnabled
+        : defaults.autoPushEnabled,
+    lastPushISO:
+      typeof obj.lastPushISO === 'string' && obj.lastPushISO.trim()
+        ? obj.lastPushISO
+        : null,
+    lastPullISO:
+      typeof obj.lastPullISO === 'string' && obj.lastPullISO.trim()
+        ? obj.lastPullISO
+        : null,
+  };
+}
+
+export function chunkJsonString(
+  json: string,
+  chunkSize: number = SHEETS_CHUNK_SIZE
+): string[] {
+  const size = Math.max(1, Math.floor(chunkSize));
+  if (!json) return [''];
+  const chunks: string[] = [];
+  for (let i = 0; i < json.length; i += size) {
+    chunks.push(json.slice(i, i + size));
+  }
+  return chunks;
+}
+
+export function unchunkJsonString(chunks: ReadonlyArray<string>): string {
+  return chunks.join('');
+}
+
+export function buildSheetsSyncPayload(
+  action: 'ping' | 'push' | 'pull',
+  token: string,
+  snapshot?: AnclaSyncSnapshot
+): {
+  action: 'ping' | 'push' | 'pull';
+  app: 'ANCLA';
+  token: string;
+  updatedAtISO: string;
+  state?: AnclaSyncSnapshot;
+} {
+  const cleanToken = token.trim();
+  const payload: {
+    action: 'ping' | 'push' | 'pull';
+    app: 'ANCLA';
+    token: string;
+    updatedAtISO: string;
+    state?: AnclaSyncSnapshot;
+  } = {
+    action,
+    app: 'ANCLA',
+    token: cleanToken,
+    updatedAtISO: snapshot?.updatedAtISO ?? new Date().toISOString(),
+  };
+
+  if (action === 'push' && snapshot) {
+    // Strip any accidental credential keys before transmitting snapshot state
+    const cleanSnapshot = { ...(snapshot as unknown as Record<string, unknown>) };
+    delete cleanSnapshot.token;
+    delete cleanSnapshot.endpointUrl;
+    delete cleanSnapshot.sheetsSync;
+    payload.state = cleanSnapshot as unknown as AnclaSyncSnapshot;
+  }
+
+  return payload;
+}
+
+function sanitizeCompass(raw: unknown): DailyCompass {
+  const fallback = createDefaultCompass();
+  if (!raw || typeof raw !== 'object') return fallback;
+  const obj = raw as Partial<DailyCompass>;
+  const sec = Array.isArray(obj.secondaryGoals) ? obj.secondaryGoals : [];
+  return {
+    objective: typeof obj.objective === 'string' ? obj.objective : '',
+    objectiveDone: Boolean(obj.objectiveDone),
+    secondaryGoals: [
+      {
+        id: 'sec-1',
+        text: String(sec[0]?.text ?? ''),
+        done: Boolean(sec[0]?.done),
+      },
+      {
+        id: 'sec-2',
+        text: String(sec[1]?.text ?? ''),
+        done: Boolean(sec[1]?.done),
+      },
+      {
+        id: 'sec-3',
+        text: String(sec[2]?.text ?? ''),
+        done: Boolean(sec[2]?.done),
+      },
+    ],
+  };
+}
+
+function sanitizePlannerEntries(raw: unknown): PlannerEntries {
+  const cleaned: PlannerEntries = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return cleaned;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (
+      (/^\d{2}:\d{2}$/.test(key) || isSpecialPlannerKey(key)) &&
+      value &&
+      typeof value === 'object' &&
+      typeof (value as { text?: unknown }).text === 'string'
+    ) {
+      const parsedMode = parsePlannerEnergyMode(
+        typeof (value as { mode?: unknown }).mode === 'string'
+          ? (value as { mode: string }).mode
+          : undefined
+      );
+      cleaned[key] = {
+        text: (value as { text: string }).text,
+        done: Boolean((value as { done?: unknown }).done),
+        ...(parsedMode ? { mode: parsedMode } : {}),
+      };
+    }
+  }
+  return cleaned;
+}
+
+function sanitizeGoalsMap(
+  raw: unknown
+): Record<string, Record<string, { text: string; done: boolean }>> {
+  const out: Record<string, Record<string, { text: string; done: boolean }>> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [yearKey, periods] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^\d{4}$/.test(yearKey)) continue;
+    if (!periods || typeof periods !== 'object' || Array.isArray(periods)) continue;
+    const cleanPeriods: Record<string, { text: string; done: boolean }> = {};
+    for (const [periodKey, item] of Object.entries(periods as Record<string, unknown>)) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as { text?: unknown; done?: unknown };
+      cleanPeriods[periodKey] = {
+        text: typeof obj.text === 'string' ? obj.text : '',
+        done: Boolean(obj.done),
+      };
+    }
+    out[yearKey] = cleanPeriods;
+  }
+  return out;
+}
+
+export function sanitizeImportedSyncState(
+  raw: unknown,
+  todayKey: string
+): AnclaSyncSnapshot | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+
+  const hasKnownShape =
+    'compass' in obj ||
+    'plannerEntries' in obj ||
+    'priorityHabits' in obj ||
+    'dayReview' in obj ||
+    'habitColumns' in obj;
+  if (!hasKnownShape) return null;
+
+  const defaultTts = createDefaultTtsConfig();
+  const rawTts = (obj.ttsConfig ?? {}) as Partial<TtsConfig>;
+
+  const rawPlan = (obj.plan ?? {}) as Partial<DailyPlan>;
+  const rawMetrics = (obj.metrics ?? {}) as Partial<DashboardMetrics>;
+  const defaultMetrics = createDefaultMetrics();
+
+  const priorityHabits: PriorityHabit[] = Array.isArray(obj.priorityHabits)
+    ? obj.priorityHabits
+        .filter(
+          (h): h is PriorityHabit =>
+            Boolean(h) &&
+            typeof h === 'object' &&
+            typeof (h as PriorityHabit).id === 'string' &&
+            typeof (h as PriorityHabit).text === 'string' &&
+            typeof (h as PriorityHabit).done === 'boolean'
+        )
+        .map((h) => ({ id: h.id, text: h.text, done: h.done }))
+    : [];
+
+  const hourlyHabits: HourlyHabit[] = Array.isArray(obj.hourlyHabits)
+    ? obj.hourlyHabits
+        .filter(
+          (h): h is HourlyHabit =>
+            Boolean(h) &&
+            typeof h === 'object' &&
+            typeof (h as HourlyHabit).id === 'string' &&
+            typeof (h as HourlyHabit).timeHHMM === 'string' &&
+            typeof (h as HourlyHabit).text === 'string' &&
+            typeof (h as HourlyHabit).done === 'boolean'
+        )
+        .map((h) => ({
+          id: h.id,
+          timeHHMM: h.timeHHMM,
+          text: h.text,
+          done: h.done,
+        }))
+    : [];
+
+  const notes: ThoughtNote[] = Array.isArray(obj.notes)
+    ? obj.notes
+        .filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof (item as { id?: unknown }).id === 'string' &&
+            typeof (item as { text?: unknown }).text === 'string'
+        )
+        .map((item) => ({
+          id: item.id as string,
+          text: item.text as string,
+          sentAtISO:
+            typeof item.sentAtISO === 'string'
+              ? item.sentAtISO
+              : new Date().toISOString(),
+          mailtoHref:
+            typeof item.mailtoHref === 'string' ? item.mailtoHref : '',
+          tags: Array.isArray(item.tags)
+            ? item.tags.filter((t): t is string => typeof t === 'string')
+            : undefined,
+          dailyObjective:
+            typeof item.dailyObjective === 'string'
+              ? item.dailyObjective
+              : undefined,
+        }))
+    : [];
+
+  const sundayChecklist: SundayChecklistItem[] = Array.isArray(obj.sundayChecklist)
+    ? obj.sundayChecklist
+        .filter(
+          (item): item is SundayChecklistItem =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof (item as SundayChecklistItem).id === 'string' &&
+            typeof (item as SundayChecklistItem).text === 'string' &&
+            typeof (item as SundayChecklistItem).done === 'boolean'
+        )
+        .map((item) => ({ id: item.id, text: item.text, done: item.done }))
+    : [];
+
+  const rawYearlyGoals = (obj.yearlyGoals ?? createEmptyYearlyGoals()) as Partial<YearlyGoals>;
+
+  return {
+    version: 1,
+    updatedAtISO:
+      typeof obj.updatedAtISO === 'string'
+        ? obj.updatedAtISO
+        : new Date().toISOString(),
+    activeDate:
+      typeof obj.activeDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.activeDate)
+        ? obj.activeDate
+        : todayKey,
+    theme: obj.theme === 'dark' ? 'dark' : 'light',
+    recipientEmail:
+      typeof obj.recipientEmail === 'string' ? obj.recipientEmail : '',
+    pomodoroMinutes: clampPomodoroMinutes(
+      typeof obj.pomodoroMinutes === 'number' ? obj.pomodoroMinutes : 25
+    ),
+    compass: sanitizeCompass(obj.compass),
+    plan: {
+      priority: typeof rawPlan.priority === 'string' ? rawPlan.priority : '',
+      optional1: typeof rawPlan.optional1 === 'string' ? rawPlan.optional1 : '',
+      optional2: typeof rawPlan.optional2 === 'string' ? rawPlan.optional2 : '',
+    },
+    ttsConfig: {
+      enabled:
+        typeof rawTts.enabled === 'boolean'
+          ? rawTts.enabled
+          : defaultTts.enabled,
+      halfwayMessage:
+        typeof rawTts.halfwayMessage === 'string'
+          ? rawTts.halfwayMessage
+          : defaultTts.halfwayMessage,
+      endMessage:
+        typeof rawTts.endMessage === 'string'
+          ? rawTts.endMessage
+          : defaultTts.endMessage,
+    },
+    priorityHabits,
+    hourlyHabits,
+    notes,
+    plannerEntries: sanitizePlannerEntries(obj.plannerEntries),
+    yearlyGoals: {
+      weekly: sanitizeGoalsMap(rawYearlyGoals.weekly),
+      monthly: sanitizeGoalsMap(rawYearlyGoals.monthly),
+    },
+    metrics: {
+      pomodoroCount:
+        typeof rawMetrics.pomodoroCount === 'number' && rawMetrics.pomodoroCount >= 0
+          ? Math.round(rawMetrics.pomodoroCount)
+          : defaultMetrics.pomodoroCount,
+      breathingCycles:
+        typeof rawMetrics.breathingCycles === 'number' &&
+        rawMetrics.breathingCycles >= 0
+          ? Math.round(rawMetrics.breathingCycles)
+          : defaultMetrics.breathingCycles,
+      todayPomodoros:
+        typeof rawMetrics.todayPomodoros === 'number' && rawMetrics.todayPomodoros >= 0
+          ? Math.round(rawMetrics.todayPomodoros)
+          : defaultMetrics.todayPomodoros,
+      todayBreathingCycles:
+        typeof rawMetrics.todayBreathingCycles === 'number' &&
+        rawMetrics.todayBreathingCycles >= 0
+          ? Math.round(rawMetrics.todayBreathingCycles)
+          : defaultMetrics.todayBreathingCycles,
+      dailyHistory: Array.isArray(rawMetrics.dailyHistory)
+        ? rawMetrics.dailyHistory.filter(
+            (d) =>
+              Boolean(d) &&
+              typeof d === 'object' &&
+              typeof (d as { dateKey?: unknown }).dateKey === 'string'
+          )
+        : [],
+    },
+    sundayChecklist,
+    dayReview: obj.dayReview
+      ? sanitizeDayReviewState(obj.dayReview, todayKey)
+      : createDefaultDayReviewState(todayKey),
+    habitColumns: obj.habitColumns
+      ? sanitizeHabitColumns(obj.habitColumns)
+      : createEmptyHabitColumns(),
+  };
+}
+
+export function buildAppsScriptCode(token?: string): string {
+  const effectiveToken = token?.trim() || SHEETS_TOKEN_PLACEHOLDER;
+  const escapedTokenLiteral = JSON.stringify(effectiveToken);
+
+  return `// ANCLA · Conector para Google Sheets (Apps Script)
+// 1. Pega este código en tu Google Sheet -> Extensiones -> Apps Script.
+// 2. Verifica que SECRET_TOKEN coincida con el token de ANCLA.
+// 3. Implementar -> Nueva implementación -> Tipo: Aplicación web
+//    Ejecutar como: Yo | Quién tiene acceso: Cualquier persona
+// 4. Copia el enlace /exec y pégalo en Configuración -> Google Sheets dentro de ANCLA.
+
+const SECRET_TOKEN = ${escapedTokenLiteral};
+const STATE_SHEET = '_ANCLA_ESTADO';
+const CHUNK_SIZE = ${SHEETS_CHUNK_SIZE};
+
+function doPost(e) {
+  try {
+    if (!SECRET_TOKEN || SECRET_TOKEN === '${SHEETS_TOKEN_PLACEHOLDER}') {
+      return jsonResponse_({ ok: false, error: 'Configura SECRET_TOKEN en Apps Script antes de usar.' });
+    }
+
+    const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (!tokensEqual_(String(body.token || ''), SECRET_TOKEN)) {
+      return jsonResponse_({ ok: false, error: 'Token inválido.' });
+    }
+
+    const action = String(body.action || '');
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(10000)) {
+      return jsonResponse_({ ok: false, error: 'Hoja ocupada, intenta de nuevo.' });
+    }
+
+    try {
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      if (action === 'ping') {
+        ensureSheet_(ss, STATE_SHEET);
+        return jsonResponse_({
+          ok: true,
+          message: 'Conexión verificada con ' + ss.getName(),
+          serverTimeISO: new Date().toISOString(),
+        });
+      }
+
+      if (action === 'push') {
+        const state = body.state;
+        if (!state || typeof state !== 'object') {
+          return jsonResponse_({ ok: false, error: 'Estado vacío.' });
+        }
+        const nowISO = String(body.updatedAtISO || new Date().toISOString());
+        saveRawState_(ss, state, nowISO);
+        writeReadableSheets_(ss, state, nowISO);
+        return jsonResponse_({ ok: true, updatedAtISO: nowISO });
+      }
+
+      if (action === 'pull') {
+        const saved = loadRawState_(ss);
+        if (!saved) {
+          return jsonResponse_({ ok: true, empty: true, state: null });
+        }
+        return jsonResponse_({
+          ok: true,
+          updatedAtISO: saved.updatedAtISO,
+          state: saved.state,
+        });
+      }
+
+      return jsonResponse_({ ok: false, error: 'Acción no reconocida.' });
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return jsonResponse_({ ok: false, error: String(err && err.message ? err.message : err) });
+  }
+}
+
+function tokensEqual_(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function jsonResponse_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function safeCell_(val) {
+  if (typeof val === 'number' || typeof val === 'boolean') return val;
+  const s = String(val == null ? '' : val);
+  return /^[=+\\-@\\t\\r]/.test(s) ? "'" + s : s;
+}
+
+function ensureSheet_(ss, name) {
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) sheet = ss.insertSheet(name);
+  return sheet;
+}
+
+function saveRawState_(ss, state, updatedAtISO) {
+  const sheet = ensureSheet_(ss, STATE_SHEET);
+  const raw = JSON.stringify(state);
+  const rows = [['clave', 'valor', 'actualizado_en']];
+  for (let i = 0; i < raw.length; i += CHUNK_SIZE) {
+    rows.push(['chunk_' + rows.length, raw.slice(i, i + CHUNK_SIZE), updatedAtISO]);
+  }
+  sheet.clearContents();
+  sheet.getRange(1, 1, rows.length, 3).setValues(rows);
+}
+
+function loadRawState_(ss) {
+  const sheet = ss.getSheetByName(STATE_SHEET);
+  if (!sheet) return null;
+  const values = sheet.getDataRange().getValues();
+  if (values.length < 2) return null;
+  let joined = '';
+  let updatedAtISO = '';
+  for (let i = 1; i < values.length; i++) {
+    joined += String(values[i][1] || '');
+    if (!updatedAtISO && values[i][2]) updatedAtISO = String(values[i][2]);
+  }
+  if (!joined) return null;
+  return { state: JSON.parse(joined), updatedAtISO: updatedAtISO };
+}
+
+function writeTable_(ss, name, rows) {
+  const sheet = ensureSheet_(ss, name);
+  sheet.clearContents();
+  if (rows.length > 0) {
+    sheet.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
+  }
+}
+
+function writeReadableSheets_(ss, state, updatedAtISO) {
+  const compass = state.compass || {};
+  const sec = Array.isArray(compass.secondaryGoals) ? compass.secondaryGoals : [];
+  const metrics = state.metrics || {};
+
+  // 1. Resumen_Hoy
+  writeTable_(ss, 'Resumen_Hoy', [
+    ['Campo', 'Valor'],
+    ['Fecha activa', safeCell_(state.activeDate || '')],
+    ['Última sincronización', safeCell_(updatedAtISO)],
+    ['Objetivo diario', safeCell_(compass.objective || '')],
+    ['Objetivo completado', compass.objectiveDone ? 'Sí' : 'No'],
+    ['Secundario 1', safeCell_((sec[0] && sec[0].text) || '')],
+    ['Secundario 2', safeCell_((sec[1] && sec[1].text) || '')],
+    ['Secundario 3', safeCell_((sec[2] && sec[2].text) || '')],
+    ['Pomodoros totales', Number(metrics.pomodoroCount || 0)],
+    ['Pomodoros hoy', Number(metrics.todayPomodoros || 0)],
+    ['Respiración total', Number(metrics.breathingCycles || 0)],
+    ['Respiración hoy', Number(metrics.todayBreathingCycles || 0)],
+  ]);
+
+  // 2. Planeador
+  const planner = state.plannerEntries || {};
+  const plannerRows = [['Bloque', 'Tarea', 'Completada', 'Categoría']];
+  Object.keys(planner).sort().forEach(function(key) {
+    const entry = planner[key] || {};
+    if (!entry.text && !entry.mode) return;
+    plannerRows.push([
+      safeCell_(key),
+      safeCell_(entry.text || ''),
+      entry.done ? 'Sí' : 'No',
+      safeCell_(entry.mode || ''),
+    ]);
+  });
+  writeTable_(ss, 'Planeador', plannerRows);
+
+  // 3. Habitos
+  const habitRows = [['Grupo', 'Horario', 'Hábito', 'Hecho']];
+  (state.priorityHabits || []).forEach(function(h) {
+    habitRows.push(['Prioritarios', '', safeCell_(h.text), h.done ? 'Sí' : 'No']);
+  });
+  (state.hourlyHabits || []).forEach(function(h) {
+    habitRows.push(['Por hora', safeCell_(h.timeHHMM), safeCell_(h.text), h.done ? 'Sí' : 'No']);
+  });
+  const cols = state.habitColumns || {};
+  const colLabels = { cuerpo: 'Cuerpo', orden: 'Orden', efectividad: 'Efectividad', snca: 'SNCA', hobbies: 'Hobbies' };
+  Object.keys(colLabels).forEach(function(k) {
+    (cols[k] || []).forEach(function(item) {
+      habitRows.push([colLabels[k], '', safeCell_(item.text), item.done ? 'Sí' : 'No']);
+    });
+  });
+  writeTable_(ss, 'Habitos', habitRows);
+
+  // 4. Revision_Diaria
+  const review = state.dayReview || {};
+  const questions = Array.isArray(review.questions) ? review.questions : [];
+  const historyMap = review.history || {};
+  const header = ['Fecha'].concat(questions.map(function(q) { return safeCell_(q.label); })).concat(['Promedio', 'Actualizado']);
+  const reviewRows = [header];
+  Object.keys(historyMap).sort().reverse().forEach(function(dateKey) {
+    const entry = historyMap[dateKey] || {};
+    const vals = entry.values || {};
+    let sum = 0;
+    let count = 0;
+    const colsVals = questions.map(function(q) {
+      const v = vals[q.id];
+      if (typeof v === 'number') { sum += v; count++; return v; }
+      return '';
+    });
+    const avg = count > 0 ? Math.round((sum / count) * 10) / 10 : '';
+    reviewRows.push([safeCell_(dateKey)].concat(colsVals).concat([avg, safeCell_(entry.updatedAtISO || '')]));
+  });
+  writeTable_(ss, 'Revision_Diaria', reviewRows);
+
+  // 5. Notas
+  const noteRows = [['Fecha', 'Objetivo', 'Etiquetas', 'Texto']];
+  (state.notes || []).forEach(function(n) {
+    noteRows.push([
+      safeCell_(n.sentAtISO || ''),
+      safeCell_(n.dailyObjective || ''),
+      safeCell_(Array.isArray(n.tags) ? n.tags.join(', ') : ''),
+      safeCell_(n.text || ''),
+    ]);
+  });
+  writeTable_(ss, 'Notas', noteRows);
+
+  // 6. Historial
+  const histRows = [['Fecha', 'Objetivo', 'Hecho', 'Fundamentales', 'Por hora', 'Pomodoros', 'Respiración', 'Notas']];
+  (metrics.dailyHistory || []).forEach(function(d) {
+    histRows.push([
+      safeCell_(d.dateKey || ''),
+      safeCell_(d.objective || ''),
+      d.objectiveDone ? 'Sí' : 'No',
+      safeCell_((d.priorityDone || 0) + '/' + (d.priorityTotal || 0)),
+      safeCell_((d.hourlyDone || 0) + '/' + (d.hourlyTotal || 0)),
+      Number(d.pomodoros || 0),
+      Number(d.breathingCycles || 0),
+      Number(d.notesCount || 0),
+    ]);
+  });
+  writeTable_(ss, 'Historial', histRows);
+}
+`;
+}
+
+async function postToAppsScript(
+  endpointUrl: string,
+  payload: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const response = await fetch(endpointUrl.trim(), {
+    method: 'POST',
+    redirect: 'follow',
+    // text/plain avoids CORS OPTIONS preflight which Google Apps Script rejects
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Google Sheets respondió con error (${response.status}).`);
+  }
+
+  const text = await response.text();
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    throw new Error(
+      'La respuesta no es JSON válido. Revisa que el enlace termine en /exec y permita acceso.'
+    );
+  }
+}
+
+export async function pingSheetsEndpoint(config: SheetsSyncConfig): Promise<{
+  ok: boolean;
+  message: string;
+  serverTimeISO?: string;
+}> {
+  if (!isValidAppsScriptUrl(config.endpointUrl)) {
+    return {
+      ok: false,
+      message: 'Usa un enlace válido de Google Apps Script (https://script.google.com/macros/s/.../exec).',
+    };
+  }
+  if (config.token.trim().length < 8) {
+    return {
+      ok: false,
+      message: 'Escribe o genera un token de al menos 8 caracteres.',
+    };
+  }
+
+  try {
+    const payload = buildSheetsSyncPayload('ping', config.token);
+    const data = await postToAppsScript(config.endpointUrl, payload);
+    if (!data.ok) {
+      return {
+        ok: false,
+        message:
+          typeof data.error === 'string'
+            ? data.error
+            : 'No se pudo validar la conexión.',
+      };
+    }
+    return {
+      ok: true,
+      message:
+        typeof data.message === 'string'
+          ? data.message
+          : 'Conexión exitosa con Google Sheets.',
+      serverTimeISO:
+        typeof data.serverTimeISO === 'string' ? data.serverTimeISO : undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo conectar con Google Sheets.',
+    };
+  }
+}
+
+export async function pushSnapshotToSheets(
+  config: SheetsSyncConfig,
+  snapshot: AnclaSyncSnapshot
+): Promise<{
+  ok: boolean;
+  message: string;
+  updatedAtISO?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return { ok: false, message: 'Configura enlace y token antes de sincronizar.' };
+  }
+
+  try {
+    const payload = buildSheetsSyncPayload('push', config.token, snapshot);
+    const data = await postToAppsScript(config.endpointUrl, payload);
+    if (!data.ok) {
+      return {
+        ok: false,
+        message:
+          typeof data.error === 'string'
+            ? data.error
+            : 'Error al guardar en Google Sheets.',
+      };
+    }
+    return {
+      ok: true,
+      message: 'Cambios guardados en Google Sheets.',
+      updatedAtISO:
+        typeof data.updatedAtISO === 'string'
+          ? data.updatedAtISO
+          : snapshot.updatedAtISO,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo enviar cambios a Google Sheets.',
+    };
+  }
+}
+
+export async function pullSnapshotFromSheets(
+  config: SheetsSyncConfig,
+  todayKey: string
+): Promise<{
+  ok: boolean;
+  message: string;
+  snapshot?: AnclaSyncSnapshot;
+  updatedAtISO?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return { ok: false, message: 'Configura enlace y token antes de leer la hoja.' };
+  }
+
+  try {
+    const payload = buildSheetsSyncPayload('pull', config.token);
+    const data = await postToAppsScript(config.endpointUrl, payload);
+    if (!data.ok) {
+      return {
+        ok: false,
+        message:
+          typeof data.error === 'string'
+            ? data.error
+            : 'No se pudo leer desde Google Sheets.',
+      };
+    }
+    if (data.empty || !data.state) {
+      return {
+        ok: false,
+        message: 'La hoja aún no tiene datos guardados de ANCLA.',
+      };
+    }
+    const sanitized = sanitizeImportedSyncState(data.state, todayKey);
+    if (!sanitized) {
+      return {
+        ok: false,
+        message: 'El respaldo guardado en la hoja no tiene un formato válido.',
+      };
+    }
+    return {
+      ok: true,
+      message: 'Datos cargados desde Google Sheets.',
+      snapshot: sanitized,
+      updatedAtISO:
+        typeof data.updatedAtISO === 'string'
+          ? data.updatedAtISO
+          : sanitized.updatedAtISO,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo leer desde Google Sheets.',
+    };
+  }
+}

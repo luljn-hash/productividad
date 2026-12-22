@@ -375,3 +375,102 @@ export function formatDayReviewDateLabel(dateKey: string): string {
   const monthLabel = months[mIdx] ?? mm;
   return `${Number(dd)} ${monthLabel}`;
 }
+
+export function getPreviousDateKey(dateKey: string): string {
+  const parts = dateKey.split('-');
+  if (parts.length !== 3) return dateKey;
+  const year = Number(parts[0]);
+  const month = Number(parts[1]);
+  const day = Number(parts[2]);
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) {
+    return dateKey;
+  }
+  const dt = new Date(year, month - 1, day - 1);
+  const yyyy = String(dt.getFullYear());
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function getDayReviewValuesForDate(
+  state: DayReviewState,
+  targetDateKey: string,
+  todayKey: string
+): { values: Record<string, number>; hasSaved: boolean } {
+  if (targetDateKey === todayKey) {
+    const values: Record<string, number> = {};
+    for (const q of state.questions) {
+      values[q.id] = clampDayReviewValue(
+        state.todayValues[q.id] ?? DAY_REVIEW_DEFAULT_VALUE
+      );
+    }
+    return { values, hasSaved: state.hasTodayChanges };
+  }
+
+  const savedEntry = state.history[targetDateKey];
+  const values: Record<string, number> = {};
+  for (const q of state.questions) {
+    values[q.id] = clampDayReviewValue(
+      savedEntry?.values[q.id] ?? DAY_REVIEW_DEFAULT_VALUE
+    );
+  }
+  return { values, hasSaved: Boolean(savedEntry) };
+}
+
+export function updateDayReviewValueForDate(
+  state: DayReviewState,
+  targetDateKey: string,
+  questionId: string,
+  value: number,
+  todayKey: string,
+  nowISO: string = new Date().toISOString()
+): DayReviewState {
+  if (targetDateKey === todayKey) {
+    return updateDayReviewValue(state, questionId, value, todayKey, nowISO);
+  }
+
+  const activeState =
+    state.activeDateKey !== todayKey
+      ? rolloverDayReviewState(state, todayKey, nowISO)
+      : state;
+
+  const existing = activeState.history[targetDateKey];
+  const nextValues: Record<string, number> = {};
+  const nextLabels: Record<string, string> = {};
+
+  if (existing) {
+    for (const [k, v] of Object.entries(existing.values)) {
+      nextValues[k] = clampDayReviewValue(v);
+      nextLabels[k] = existing.labels[k] ?? k;
+    }
+  }
+
+  for (const q of activeState.questions) {
+    if (nextValues[q.id] === undefined) {
+      nextValues[q.id] = DAY_REVIEW_DEFAULT_VALUE;
+    }
+    if (!nextLabels[q.id]) {
+      nextLabels[q.id] = q.label.trim() || q.id;
+    }
+  }
+
+  nextValues[questionId] = clampDayReviewValue(value);
+  const questionMatch = activeState.questions.find((q) => q.id === questionId);
+  if (questionMatch) {
+    nextLabels[questionId] = questionMatch.label.trim() || questionId;
+  }
+
+  return {
+    ...activeState,
+    history: {
+      ...activeState.history,
+      [targetDateKey]: {
+        dateKey: targetDateKey,
+        values: nextValues,
+        labels: nextLabels,
+        updatedAtISO: nowISO,
+      },
+    },
+  };
+}
+

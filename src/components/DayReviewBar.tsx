@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  CalendarClock,
   Check,
   History,
   Plus,
@@ -14,13 +15,19 @@ import {
   DayReviewState,
   computeAverageScore,
   formatDayReviewDateLabel,
+  getDayReviewValuesForDate,
+  getPreviousDateKey,
   getSortedDayReviewHistory,
 } from '../utils/dayReview';
 
 interface DayReviewBarProps {
   state: DayReviewState;
   todayKey: string;
-  onChangeValue: (questionId: string, value: number) => void;
+  onChangeValueForDate: (
+    targetDateKey: string,
+    questionId: string,
+    value: number
+  ) => void;
   onUpdateLabel: (questionId: string, label: string) => void;
   onAddQuestion: (label: string) => void;
   onRemoveQuestion: (questionId: string) => void;
@@ -30,7 +37,7 @@ interface DayReviewBarProps {
 export function DayReviewBar({
   state,
   todayKey,
-  onChangeValue,
+  onChangeValueForDate,
   onUpdateLabel,
   onAddQuestion,
   onRemoveQuestion,
@@ -38,15 +45,17 @@ export function DayReviewBar({
 }: DayReviewBarProps) {
   const [configOpen, setConfigOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [reviewTarget, setReviewTarget] = useState<'today' | 'yesterday'>('today');
   const [newLabel, setNewLabel] = useState('');
 
+  const yesterdayKey = getPreviousDateKey(todayKey);
+  const isYesterday = reviewTarget === 'yesterday';
+  const activeDateKey = isYesterday ? yesterdayKey : todayKey;
+  const activeSnapshot = getDayReviewValuesForDate(state, activeDateKey, todayKey);
+  const yesterdaySaved = Boolean(state.history[yesterdayKey]);
+
   const historyEntries = getSortedDayReviewHistory(state.history, 14);
-  const todayAverage = computeAverageScore(
-    state.questions.reduce<Record<string, number>>((acc, q) => {
-      acc[q.id] = state.todayValues[q.id] ?? DAY_REVIEW_DEFAULT_VALUE;
-      return acc;
-    }, {})
-  );
+  const activeAverage = computeAverageScore(activeSnapshot.values);
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -59,32 +68,70 @@ export function DayReviewBar({
   return (
     <section
       data-testid="day-review-bar"
-      aria-label="Revisión del día"
-      className="mt-5 rounded-[24px] bg-white border border-[#E7E3DA] p-4 sm:p-5 shadow-[0_6px_24px_rgba(45,49,46,0.04)]"
+      data-review-target={reviewTarget}
+      aria-label={isYesterday ? 'Revisión de ayer' : 'Revisión del día'}
+      className={`mt-5 rounded-[24px] border p-4 sm:p-5 shadow-[0_6px_24px_rgba(45,49,46,0.04)] transition-colors ${
+        isYesterday
+          ? 'bg-[#F5F8F6] border-[#C9D9CE]'
+          : 'bg-white border-[#E7E3DA]'
+      }`}
     >
       <div className="flex flex-wrap items-start sm:items-center justify-between gap-2.5 mb-3.5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-display text-lg sm:text-[19px] font-semibold tracking-tight text-[#2D312E] leading-tight">
-              Revisión del día
+              {isYesterday ? 'Revisión de ayer' : 'Revisión del día'}
             </h2>
-            {state.hasTodayChanges ? (
+            {isYesterday ? (
+              <span className="inline-flex items-center rounded-full bg-white border border-[#C9D9CE] px-2 py-0.5 font-mono text-[10.5px] font-medium text-[#466351] whitespace-nowrap">
+                {formatDayReviewDateLabel(yesterdayKey)}
+              </span>
+            ) : null}
+            {activeSnapshot.hasSaved ? (
               <span
                 data-testid="day-review-saved-badge"
                 className="inline-flex items-center gap-1 rounded-full bg-[#ECF2EE] border border-[#C9D9CE] px-2.5 py-0.5 text-[11px] font-medium text-[#2F4A39] whitespace-nowrap"
               >
                 <Check className="w-3 h-3" strokeWidth={2.5} aria-hidden="true" />
-                <span>Guardado · {todayAverage.toFixed(1)}/{DAY_REVIEW_MAX}</span>
+                <span>
+                  {isYesterday ? 'Guardado en ayer' : 'Guardado'} ·{' '}
+                  {activeAverage.toFixed(1)}/{DAY_REVIEW_MAX}
+                </span>
               </span>
             ) : (
               <span className="text-[11px] text-[#757C77]">
-                Se guarda automáticamente con tu último ajuste de hoy
+                {isYesterday
+                  ? 'Sin registro aún · ajusta cualquier deslizador para guardarlo'
+                  : 'Se guarda automáticamente con tu último ajuste de hoy'}
               </span>
             )}
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            data-testid="day-review-yesterday-btn"
+            aria-pressed={isYesterday}
+            onClick={() =>
+              setReviewTarget((prev) => (prev === 'today' ? 'yesterday' : 'today'))
+            }
+            className={`min-h-[34px] inline-flex items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              isYesterday
+                ? 'bg-[#6B8E78] border-[#6B8E78] text-white hover:bg-[#587864]'
+                : 'bg-[#FAF8F4] border-[#E2DDD2] hover:bg-[#EFECE4] text-[#4B514D]'
+            }`}
+          >
+            <CalendarClock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              {isYesterday
+                ? 'Volver a hoy'
+                : yesterdaySaved
+                  ? 'Ayer ✓'
+                  : 'Revisar ayer'}
+            </span>
+          </button>
+
           {historyEntries.length > 0 ? (
             <button
               type="button"
@@ -128,8 +175,9 @@ export function DayReviewBar({
       {/* Always-visible 5 (or configured) sliders */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
         {state.questions.map((question) => {
-          const val = state.todayValues[question.id] ?? DAY_REVIEW_DEFAULT_VALUE;
-          const inputId = `day-review-slider-${question.id}`;
+          const val =
+            activeSnapshot.values[question.id] ?? DAY_REVIEW_DEFAULT_VALUE;
+          const inputId = `day-review-slider-${reviewTarget}-${question.id}`;
           return (
             <div
               key={question.id}
@@ -159,9 +207,13 @@ export function DayReviewBar({
                   max={DAY_REVIEW_MAX}
                   step={1}
                   value={val}
-                  aria-label={question.label}
+                  aria-label={`${question.label}${isYesterday ? ' (ayer)' : ''}`}
                   onChange={(e) =>
-                    onChangeValue(question.id, Number(e.target.value))
+                    onChangeValueForDate(
+                      activeDateKey,
+                      question.id,
+                      Number(e.target.value)
+                    )
                   }
                   className="ancla-slider w-full cursor-pointer"
                 />
@@ -257,7 +309,8 @@ export function DayReviewBar({
           <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
             {historyEntries.map((entry) => {
               const avg = computeAverageScore(entry.values);
-              const isToday = entry.dateKey === todayKey;
+              const isTodayEntry = entry.dateKey === todayKey;
+              const isYesterdayEntry = entry.dateKey === yesterdayKey;
               return (
                 <div
                   key={entry.dateKey}
@@ -265,7 +318,11 @@ export function DayReviewBar({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[#2D312E]">
-                      {isToday ? 'Hoy' : formatDayReviewDateLabel(entry.dateKey)}
+                      {isTodayEntry
+                        ? 'Hoy'
+                        : isYesterdayEntry
+                          ? 'Ayer'
+                          : formatDayReviewDateLabel(entry.dateKey)}
                       <span className="ml-1.5 font-mono text-[10px] font-normal text-[#757C77]">
                         {entry.dateKey}
                       </span>

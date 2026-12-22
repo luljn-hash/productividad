@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createDefaultCompass, createDefaultTtsConfig } from './anclaLogic';
+import { createDefaultMetrics, createEmptyYearlyGoals } from './dashboardBackup';
+import { createDefaultDayReviewState } from './dayReview';
+import { createEmptyHabitColumns } from './habitColumns';
+import {
+  AnclaSyncSnapshot,
+  SHEETS_TOKEN_PLACEHOLDER,
+  buildAppsScriptCode,
+  buildSheetsSyncPayload,
+  chunkJsonString,
+  generateSecureToken,
+  isSheetsSyncConfigured,
+  isValidAppsScriptUrl,
+  sanitizeImportedSyncState,
+  sanitizeSheetsSyncConfig,
+  unchunkJsonString,
+} from './sheetsSync';
+
+function makeSnapshot(): AnclaSyncSnapshot {
+  return {
+    version: 1,
+    updatedAtISO: '2026-12-22T12:00:00.000Z',
+    activeDate: '2026-12-22',
+    theme: 'light',
+    recipientEmail: 'ejemplo@correo.com',
+    pomodoroMinutes: 25,
+    compass: createDefaultCompass(),
+    plan: { priority: 'Bloque focus', optional1: '', optional2: '' },
+    ttsConfig: createDefaultTtsConfig(),
+    priorityHabits: [{ id: 'p1', text: 'Agua', done: true }],
+    hourlyHabits: [],
+    notes: [],
+    plannerEntries: { '09:00': { text: 'Escribir', done: false, mode: 'focus' } },
+    yearlyGoals: createEmptyYearlyGoals(),
+    metrics: createDefaultMetrics(),
+    sundayChecklist: [],
+    dayReview: createDefaultDayReviewState('2026-12-22'),
+    habitColumns: createEmptyHabitColumns(),
+  };
+}
+
+test('isValidAppsScriptUrl accepts only https Google Apps Script macro endpoints', () => {
+  assert.equal(
+    isValidAppsScriptUrl('https://script.google.com/macros/s/AKfycb123/exec'),
+    true
+  );
+  assert.equal(
+    isValidAppsScriptUrl('https://script.googleusercontent.com/macros/echo?user_content_key=abc'),
+    true
+  );
+  assert.equal(isValidAppsScriptUrl('http://script.google.com/macros/s/abc/exec'), false);
+  assert.equal(isValidAppsScriptUrl('https://evil.example/macros/s/abc/exec'), false);
+  assert.equal(isValidAppsScriptUrl('https://script.google.com/home'), false);
+  assert.equal(isValidAppsScriptUrl('javascript:alert(1)'), false);
+  assert.equal(isValidAppsScriptUrl(''), false);
+});
+
+test('generateSecureToken produces unique high-entropy tokens', () => {
+  const t1 = generateSecureToken(24);
+  const t2 = generateSecureToken(24);
+  assert.ok(t1.startsWith('ancla_'));
+  assert.ok(t1.length >= 50);
+  assert.notEqual(t1, t2);
+});
+
+test('isSheetsSyncConfigured rejects empty, short, or placeholder tokens', () => {
+  const url = 'https://script.google.com/macros/s/abc123/exec';
+  assert.equal(
+    isSheetsSyncConfigured({
+      endpointUrl: url,
+      token: 'short',
+      autoPushEnabled: true,
+      lastPushISO: null,
+      lastPullISO: null,
+    }),
+    false
+  );
+  assert.equal(
+    isSheetsSyncConfigured({
+      endpointUrl: url,
+      token: SHEETS_TOKEN_PLACEHOLDER,
+      autoPushEnabled: true,
+      lastPushISO: null,
+      lastPullISO: null,
+    }),
+    false
+  );
+  assert.equal(
+    isSheetsSyncConfigured({
+      endpointUrl: url,
+      token: 'ancla_validtoken123456',
+      autoPushEnabled: true,
+      lastPushISO: null,
+      lastPullISO: null,
+    }),
+    true
+  );
+});
+
+test('buildSheetsSyncPayload keeps token at top level and never nests secrets in state', () => {
+  const snap = makeSnapshot();
+  const dirtySnap = {
+    ...snap,
+    token: 'leak-attempt',
+    endpointUrl: 'https://leak.example',
+  } as unknown as AnclaSyncSnapshot;
+
+  const payload = buildSheetsSyncPayload('push', 'secret_token_12345', dirtySnap);
+  assert.equal(payload.action, 'push');
+  assert.equal(payload.token, 'secret_token_12345');
+  assert.equal('token' in (payload.state as unknown as Record<string, unknown>), false);
+  assert.equal('endpointUrl' in (payload.state as unknown as Record<string, unknown>), false);
+});
+
+test('chunkJsonString and unchunkJsonString round-trip large payloads accurately', () => {
+  const original = JSON.stringify({ data: 'a'.repeat(120) });
+  const chunks = chunkJsonString(original, 25);
+  assert.ok(chunks.length > 4);
+  assert.equal(unchunkJsonString(chunks), original);
+});
+
+test('buildAppsScriptCode embeds escaped token and required sheet tabs and safeguards', () => {
+  const code = buildAppsScriptCode("ancla_tok'en\"test");
+  assert.ok(code.includes('const SECRET_TOKEN = "ancla_tok\'en\\"test";'));
+  assert.ok(code.includes('function doPost(e)'));
+  assert.ok(code.includes('tokensEqual_'));
+  assert.ok(code.includes('safeCell_'));
+  assert.ok(code.includes('LockService.getScriptLock()'));
+  assert.ok(code.includes("'_ANCLA_ESTADO'"));
+  assert.ok(code.includes("'Revision_Diaria'"));
+  assert.ok(code.includes("'Planeador'"));
+  assert.ok(code.includes("'Habitos'"));
+});
+
+test('sanitizeSheetsSyncConfig and sanitizeImportedSyncState clean invalid entries', () => {
+  const cfg = sanitizeSheetsSyncConfig({
+    endpointUrl: '  https://script.google.com/macros/s/test/exec  ',
+    token: '  ancla_1234567890  ',
+    autoPushEnabled: false,
+  });
+  assert.equal(cfg.endpointUrl, 'https://script.google.com/macros/s/test/exec');
+  assert.equal(cfg.token, 'ancla_1234567890');
+  assert.equal(cfg.autoPushEnabled, false);
+
+  assert.equal(sanitizeImportedSyncState(null, '2026-12-22'), null);
+  assert.equal(sanitizeImportedSyncState({ foo: 'bar' }, '2026-12-22'), null);
+
+  const imported = sanitizeImportedSyncState(
+    {
+      compass: { objective: 'Terminar guía', objectiveDone: true, secondaryGoals: [{ text: 'A', done: false }] },
+      plannerEntries: {
+        '09:00': { text: 'Deep work', done: false, mode: 'focus' },
+        invalid_key: { text: 'Drop me', done: false },
+      },
+      priorityHabits: [{ id: 'p1', text: 'Agua', done: true }, { bad: true }],
+      pomodoroMinutes: 999,
+      theme: 'dark',
+    },
+    '2026-12-22'
+  );
+  assert.ok(imported);
+  assert.equal(imported.compass.objective, 'Terminar guía');
+  assert.equal(imported.compass.secondaryGoals.length, 3);
+  assert.equal(imported.plannerEntries['09:00']?.mode, 'focus');
+  assert.equal(imported.plannerEntries.invalid_key, undefined);
+  assert.equal(imported.priorityHabits.length, 1);
+  assert.equal(imported.theme, 'dark');
+  assert.ok(imported.pomodoroMinutes <= 180);
+});

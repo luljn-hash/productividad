@@ -4,6 +4,8 @@ import {
   addDayReviewQuestion,
   computeAverageScore,
   createDefaultDayReviewState,
+  getDayReviewValuesForDate,
+  getPreviousDateKey,
   getSortedDayReviewHistory,
   removeDayReviewQuestion,
   resetDayReviewQuestions,
@@ -11,6 +13,7 @@ import {
   sanitizeDayReviewState,
   updateDayReviewQuestionLabel,
   updateDayReviewValue,
+  updateDayReviewValueForDate,
 } from './dayReview';
 
 test('default day review contains the 5 requested questions', () => {
@@ -153,3 +156,43 @@ test('average and sorted history helpers order newest first', () => {
     ['2026-12-21', '2026-12-19']
   );
 });
+
+test('getPreviousDateKey handles month and year boundaries in local calendar', () => {
+  assert.equal(getPreviousDateKey('2026-12-22'), '2026-12-21');
+  assert.equal(getPreviousDateKey('2026-03-01'), '2026-02-28');
+  assert.equal(getPreviousDateKey('2026-01-01'), '2025-12-31');
+});
+
+test('updateDayReviewValueForDate updates yesterday without modifying today', () => {
+  let state = createDefaultDayReviewState('2026-12-22');
+  state = updateDayReviewValue(
+    state,
+    'regulacion',
+    8,
+    '2026-12-22',
+    '2026-12-22T09:00:00.000Z'
+  );
+
+  const yesterday = getPreviousDateKey('2026-12-22');
+  assert.equal(getDayReviewValuesForDate(state, yesterday, '2026-12-22').hasSaved, false);
+
+  state = updateDayReviewValueForDate(
+    state,
+    yesterday,
+    'conexion',
+    9,
+    '2026-12-22',
+    '2026-12-22T09:05:00.000Z'
+  );
+
+  assert.equal(state.todayValues.regulacion, 8);
+  assert.equal(state.todayValues.conexion, 5);
+  assert.equal(state.hasTodayChanges, true);
+
+  const yesterdaySnapshot = getDayReviewValuesForDate(state, yesterday, '2026-12-22');
+  assert.equal(yesterdaySnapshot.hasSaved, true);
+  assert.equal(yesterdaySnapshot.values.conexion, 9);
+  assert.equal(yesterdaySnapshot.values.regulacion, 5);
+  assert.equal(state.history[yesterday].labels.conexion, 'Conexión bonita');
+});
+

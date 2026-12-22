@@ -58,6 +58,7 @@ export function DayPlanner({
   const sectionRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const currentRowRef = useRef<HTMLDivElement | null>(null);
+  const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const autoScrolledRef = useRef(false);
 
   useEffect(() => {
@@ -252,9 +253,28 @@ export function DayPlanner({
           </span>
 
           <input
+            ref={(el) => {
+              inputRefs.current[rowKey] = el;
+            }}
             type="text"
             value={entry.text}
             onChange={(e) => onChangeText(rowKey, e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                const currentIdx = orderedKeys.indexOf(rowKey);
+                if (currentIdx >= 0 && currentIdx + 1 < orderedKeys.length) {
+                  const nextKey = orderedKeys[currentIdx + 1];
+                  const nextInput = inputRefs.current[nextKey];
+                  if (nextInput) {
+                    nextInput.focus();
+                    nextInput.scrollIntoView({ block: 'nearest' });
+                  }
+                } else {
+                  e.currentTarget.blur();
+                }
+              }
+            }}
             onDragStart={(e) => e.stopPropagation()}
             aria-label={`Tarea para ${label}`}
             placeholder={placeholder}

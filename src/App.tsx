@@ -12,6 +12,7 @@ import {
   PomodoroSessionKind,
 } from './components/PomodoroCard';
 import { RoutineStepCard } from './components/RoutineStepCard';
+import { SettingsModal } from './components/SettingsModal';
 import { SundayChecklistPanel } from './components/SundayChecklistPanel';
 import { ThoughtBox } from './components/ThoughtBox';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -104,7 +105,7 @@ import {
   rolloverDayReviewState,
   sanitizeDayReviewState,
   updateDayReviewQuestionLabel,
-  updateDayReviewValue,
+  updateDayReviewValueForDate,
 } from './utils/dayReview';
 import {
   HabitColumnsState,
@@ -116,6 +117,15 @@ import {
   toggleHabitInColumn,
   updateHabitTextInColumn,
 } from './utils/habitColumns';
+import {
+  AnclaSyncSnapshot,
+  SheetsSyncConfig,
+  createDefaultSheetsSyncConfig,
+  isSheetsSyncConfigured,
+  pullSnapshotFromSheets,
+  pushSnapshotToSheets,
+  sanitizeSheetsSyncConfig,
+} from './utils/sheetsSync';
 import { cancelSpeech, speakMessageSpanish } from './utils/tts';
 
 const STORAGE_KEYS = {
@@ -138,6 +148,7 @@ const STORAGE_KEYS = {
   sundayChecklist: 'ancla_sunday_checklist_v1',
   dayReview: 'ancla_day_review_v1',
   habitColumns: 'ancla_habit_columns_v1',
+  sheetsSync: 'ancla_sheets_sync_v1',
 } as const;
 
 interface PomodoroSession {
@@ -553,6 +564,16 @@ function readStoredDayReview(todayKey: string): DayReviewState {
   }
 }
 
+function readStoredSheetsSyncConfig(): SheetsSyncConfig {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.sheetsSync);
+    if (!raw) return createDefaultSheetsSyncConfig();
+    return sanitizeSheetsSyncConfig(JSON.parse(raw));
+  } catch {
+    return createDefaultSheetsSyncConfig();
+  }
+}
+
 function readStoredSundayChecklist(): SundayChecklistItem[] {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.sundayChecklist);
@@ -674,6 +695,11 @@ export default function App() {
   const [habitColumns, setHabitColumns] = useState<HabitColumnsState>(() =>
     readStoredHabitColumns()
   );
+  const [sheetsSyncConfig, setSheetsSyncConfig] = useState<SheetsSyncConfig>(() =>
+    readStoredSheetsSyncConfig()
+  );
+  const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
+  const [isSheetsSyncing, setIsSheetsSyncing] = useState<boolean>(false);
   const isTodaySunday = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('day') === 'sunday' || params.get('mode') === 'sunday') return true;
@@ -705,6 +731,9 @@ export default function App() {
   const pomodoroHalfwaySpokenRef = useRef<boolean>(false);
   const pomodoroPrevSecondsRef = useRef<number>(initialPomodoroSeconds);
   const rolloverCheckedRef = useRef<boolean>(false);
+  const syncInitializedRef = useRef<boolean>(false);
+  const skipNextAutoPushRef = useRef<boolean>(false);
+  const lastSyncErrorToastMsRef = useRef<number>(0);
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -1205,6 +1234,203 @@ export default function App() {
     }
   }, [theme]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.sheetsSync,
+        JSON.stringify(sheetsSyncConfig)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sheetsSyncConfig]);
+
+  const buildCurrentSyncSnapshot = useCallback((): AnclaSyncSnapshot => {
+    return {
+      version: 1,
+      updatedAtISO: new Date().toISOString(),
+      activeDate: getLocalDateKey(),
+      theme,
+      recipientEmail,
+      pomodoroMinutes,
+      compass,
+      plan,
+      ttsConfig,
+      priorityHabits,
+      hourlyHabits,
+      notes,
+      plannerEntries,
+      yearlyGoals,
+      metrics,
+      sundayChecklist,
+      dayReview,
+      habitColumns,
+    };
+  }, [
+    theme,
+    recipientEmail,
+    pomodoroMinutes,
+    compass,
+    plan,
+    ttsConfig,
+    priorityHabits,
+    hourlyHabits,
+    notes,
+    plannerEntries,
+    yearlyGoals,
+    metrics,
+    sundayChecklist,
+    dayReview,
+    habitColumns,
+  ]);
+
+  const syncDataFingerprint = useMemo(
+    () =>
+      JSON.stringify({
+        theme,
+        recipientEmail,
+        pomodoroMinutes,
+        compass,
+        plan,
+        ttsConfig,
+        priorityHabits,
+        hourlyHabits,
+        notes,
+        plannerEntries,
+        yearlyGoals,
+        metrics,
+        sundayChecklist,
+        dayReview,
+        habitColumns,
+      }),
+    [
+      theme,
+      recipientEmail,
+      pomodoroMinutes,
+      compass,
+      plan,
+      ttsConfig,
+      priorityHabits,
+      hourlyHabits,
+      notes,
+      plannerEntries,
+      yearlyGoals,
+      metrics,
+      sundayChecklist,
+      dayReview,
+      habitColumns,
+    ]
+  );
+
+  // Automatic push to Google Sheets on every change (debounced). Never pulls automatically.
+  useEffect(() => {
+    if (!syncInitializedRef.current) {
+      syncInitializedRef.current = true;
+      return;
+    }
+    if (skipNextAutoPushRef.current) {
+      skipNextAutoPushRef.current = false;
+      return;
+    }
+    if (
+      !sheetsSyncConfig.autoPushEnabled ||
+      !isSheetsSyncConfigured(sheetsSyncConfig)
+    ) {
+      return;
+    }
+
+    const timerId = window.setTimeout(async () => {
+      setIsSheetsSyncing(true);
+      const res = await pushSnapshotToSheets(
+        sheetsSyncConfig,
+        buildCurrentSyncSnapshot()
+      );
+      setIsSheetsSyncing(false);
+      if (res.ok) {
+        setSheetsSyncConfig((prev) => ({
+          ...prev,
+          lastPushISO: res.updatedAtISO ?? new Date().toISOString(),
+        }));
+      } else {
+        const now = Date.now();
+        if (now - lastSyncErrorToastMsRef.current > 20000) {
+          lastSyncErrorToastMsRef.current = now;
+          showToast(`Google Sheets: ${res.message}`);
+        }
+      }
+    }, 1800);
+
+    return () => window.clearTimeout(timerId);
+  }, [
+    syncDataFingerprint,
+    sheetsSyncConfig.autoPushEnabled,
+    sheetsSyncConfig.endpointUrl,
+    sheetsSyncConfig.token,
+    buildCurrentSyncSnapshot,
+    showToast,
+  ]);
+
+  const handlePushToSheetsNow = useCallback(
+    async (overrideConfig?: SheetsSyncConfig) => {
+      const target = overrideConfig ?? sheetsSyncConfig;
+      setIsSheetsSyncing(true);
+      const res = await pushSnapshotToSheets(target, buildCurrentSyncSnapshot());
+      setIsSheetsSyncing(false);
+      if (res.ok) {
+        setSheetsSyncConfig((prev) => ({
+          ...prev,
+          ...target,
+          lastPushISO: res.updatedAtISO ?? new Date().toISOString(),
+        }));
+      }
+      return { ok: res.ok, message: res.message };
+    },
+    [sheetsSyncConfig, buildCurrentSyncSnapshot]
+  );
+
+  const handlePullFromSheetsNow = useCallback(
+    async (overrideConfig?: SheetsSyncConfig) => {
+      const target = overrideConfig ?? sheetsSyncConfig;
+      const todayKey = getLocalDateKey();
+      setIsSheetsSyncing(true);
+      const res = await pullSnapshotFromSheets(target, todayKey);
+      setIsSheetsSyncing(false);
+      if (!res.ok || !res.snapshot) {
+        return { ok: false, message: res.message };
+      }
+
+      const snap = res.snapshot;
+      skipNextAutoPushRef.current = true;
+      setTheme(snap.theme);
+      setRecipientEmail(snap.recipientEmail);
+      setPomodoroMinutes(snap.pomodoroMinutes);
+      setPomodoroSecondsLeft(snap.pomodoroMinutes * 60);
+      setPomodoroTotalSeconds(snap.pomodoroMinutes * 60);
+      setCompass(snap.compass);
+      setPlan(snap.plan);
+      setTtsConfig(snap.ttsConfig);
+      if (snap.priorityHabits.length > 0) setPriorityHabits(snap.priorityHabits);
+      if (snap.hourlyHabits.length > 0) setHourlyHabits(snap.hourlyHabits);
+      setNotes(snap.notes);
+      setPlannerEntries(snap.plannerEntries);
+      setYearlyGoals(snap.yearlyGoals);
+      setMetrics(snap.metrics);
+      if (snap.sundayChecklist.length > 0) {
+        setSundayChecklist(snap.sundayChecklist);
+      }
+      setDayReview(snap.dayReview);
+      setHabitColumns(snap.habitColumns);
+      setSheetsSyncConfig((prev) => ({
+        ...prev,
+        ...target,
+        lastPullISO: new Date().toISOString(),
+      }));
+      showToast('Datos cargados desde Google Sheets.');
+      return { ok: true, message: 'Datos cargados desde Google Sheets.' };
+    },
+    [sheetsSyncConfig, showToast]
+  );
+
   const handleExportFullBackup = useCallback(() => {
     const todayKey = getLocalDateKey();
     const content = buildFullBackupXlsContent({
@@ -1658,6 +1884,7 @@ export default function App() {
         onToggleTheme={() =>
           setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
         }
+        onOpenSettings={() => setSettingsModalOpen(true)}
       />
 
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-28">
@@ -2230,9 +2457,15 @@ export default function App() {
         <DayReviewBar
           state={dayReview}
           todayKey={getLocalDateKey()}
-          onChangeValue={(questionId, value) =>
+          onChangeValueForDate={(targetDateKey, questionId, value) =>
             setDayReview((prev) =>
-              updateDayReviewValue(prev, questionId, value, getLocalDateKey())
+              updateDayReviewValueForDate(
+                prev,
+                targetDateKey,
+                questionId,
+                value,
+                getLocalDateKey()
+              )
             )
           }
           onUpdateLabel={(questionId, label) =>
@@ -2338,6 +2571,21 @@ export default function App() {
         pipSupported={pipSupported}
         pipWindow={pipWindow}
         onTogglePipWindow={handleTogglePipWindow}
+      />
+
+      <SettingsModal
+        isOpen={settingsModalOpen}
+        config={sheetsSyncConfig}
+        isSyncing={isSheetsSyncing}
+        onClose={() => setSettingsModalOpen(false)}
+        onSaveConfig={(patch) =>
+          setSheetsSyncConfig((prev) => ({ ...prev, ...patch }))
+        }
+        onDisconnect={() => {
+          setSheetsSyncConfig(createDefaultSheetsSyncConfig());
+        }}
+        onPushNow={handlePushToSheetsNow}
+        onPullNow={handlePullFromSheetsNow}
       />
 
       <ToastBanner

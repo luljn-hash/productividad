@@ -4,6 +4,7 @@ import {
   Download,
   Moon,
   PictureInPicture2,
+  Settings,
   Sun,
   Sunset,
 } from 'lucide-react';
@@ -53,6 +54,7 @@ interface TopBarAndCompassProps {
   showEveningReminder: boolean;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  onOpenSettings: () => void;
 }
 
 export function TopBarAndCompass({
@@ -80,6 +82,7 @@ export function TopBarAndCompass({
   showEveningReminder,
   theme,
   onToggleTheme,
+  onOpenSettings,
 }: TopBarAndCompassProps) {
   const showProgressDots = currentStep >= 1 && currentStep <= 5;
 
@@ -159,6 +162,17 @@ export function TopBarAndCompass({
           ) : null}
 
           <PWAInstallButton />
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            data-testid="open-settings-btn"
+            aria-label="Configuración y Google Sheets"
+            title="Configuración y Google Sheets"
+            className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] text-[#4B514D] transition-colors cursor-pointer shrink-0"
+          >
+            <Settings className="w-4 h-4 text-[#587864]" aria-hidden="true" />
+          </button>
 
           <button
             type="button"
