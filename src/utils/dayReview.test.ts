@@ -30,15 +30,15 @@ test('default day review contains the 5 requested questions', () => {
     ]
   );
   assert.equal(state.hasTodayChanges, false);
-  assert.equal(state.todayValues.regulacion, 5);
+  assert.equal(state.todayValues.regulacion, 3);
 });
 
-test('updating a slider clamps value and immediately stores today snapshot', () => {
+test('updating a slider clamps value to 0..5 and immediately stores today snapshot', () => {
   let state = createDefaultDayReviewState('2026-12-21');
   state = updateDayReviewValue(
     state,
     'regulacion',
-    9,
+    4,
     '2026-12-21',
     '2026-12-21T20:00:00.000Z'
   );
@@ -51,13 +51,13 @@ test('updating a slider clamps value and immediately stores today snapshot', () 
   );
 
   assert.equal(state.hasTodayChanges, true);
-  assert.equal(state.todayValues.regulacion, 9);
-  assert.equal(state.todayValues.conexion, 10);
+  assert.equal(state.todayValues.regulacion, 4);
+  assert.equal(state.todayValues.conexion, 5);
 
   const saved = state.history['2026-12-21'];
   assert.ok(saved);
-  assert.equal(saved.values.regulacion, 9);
-  assert.equal(saved.values.conexion, 10);
+  assert.equal(saved.values.regulacion, 4);
+  assert.equal(saved.values.conexion, 5);
   assert.equal(saved.labels.regulacion, 'Regulación / enfoque');
   assert.equal(saved.updatedAtISO, '2026-12-21T21:00:00.000Z');
 });
@@ -67,7 +67,7 @@ test('day rollover commits previous day final values and resets today sliders', 
   state = updateDayReviewValue(
     state,
     'avance',
-    8,
+    4,
     '2026-12-21',
     '2026-12-21T22:00:00.000Z'
   );
@@ -80,17 +80,20 @@ test('day rollover commits previous day final values and resets today sliders', 
 
   assert.equal(rolled.activeDateKey, '2026-12-22');
   assert.equal(rolled.hasTodayChanges, false);
-  assert.equal(rolled.todayValues.avance, 5);
-  assert.equal(rolled.history['2026-12-21'].values.avance, 8);
+  assert.equal(rolled.todayValues.avance, 3);
+  assert.equal(rolled.history['2026-12-21'].values.avance, 4);
 });
 
-test('sanitizeDayReviewState rolls over stale date and ignores invalid history', () => {
+test('sanitizeDayReviewState rolls over stale date, clamps legacy >5 scores, and ignores invalid history', () => {
   const raw = {
     activeDateKey: '2026-12-20',
     hasTodayChanges: true,
     questions: [{ id: 'a', label: 'Energía' }],
     todayValues: { a: 7 },
-    history: { bad: { dateKey: 'bad', values: { a: 2 } } },
+    history: {
+      '2026-12-19': { dateKey: '2026-12-19', values: { a: 9 }, labels: { a: 'Energía' } },
+      bad: { dateKey: 'bad', values: { a: 2 } },
+    },
   };
   const next = sanitizeDayReviewState(
     raw,
@@ -99,8 +102,9 @@ test('sanitizeDayReviewState rolls over stale date and ignores invalid history',
   );
   assert.equal(next.activeDateKey, '2026-12-21');
   assert.equal(next.hasTodayChanges, false);
-  assert.equal(next.todayValues.a, 5);
-  assert.equal(next.history['2026-12-20'].values.a, 7);
+  assert.equal(next.todayValues.a, 3);
+  assert.equal(next.history['2026-12-20'].values.a, 5);
+  assert.equal(next.history['2026-12-19'].values.a, 5);
   assert.equal(next.history['2026-12-20'].labels.a, 'Energía');
   assert.equal(next.history.bad, undefined);
 });
@@ -115,7 +119,7 @@ test('configure actions edit, add, remove, and reset questions safely', () => {
 
   state = addDayReviewQuestion(state, 'Descanso', 'descanso');
   assert.equal(state.questions.length, 6);
-  assert.equal(state.todayValues.descanso, 5);
+  assert.equal(state.todayValues.descanso, 3);
 
   state = removeDayReviewQuestion(state, 'descanso');
   assert.equal(state.questions.length, 5);
@@ -136,17 +140,17 @@ test('configure actions edit, add, remove, and reset questions safely', () => {
 });
 
 test('average and sorted history helpers order newest first', () => {
-  assert.equal(computeAverageScore({ a: 8, b: 6, c: 7 }), 7);
+  assert.equal(computeAverageScore({ a: 5, b: 3, c: 4 }), 4);
   const sorted = getSortedDayReviewHistory({
     '2026-12-19': {
       dateKey: '2026-12-19',
-      values: { a: 4 },
+      values: { a: 2 },
       labels: { a: 'A' },
       updatedAtISO: '2026-12-19T22:00:00.000Z',
     },
     '2026-12-21': {
       dateKey: '2026-12-21',
-      values: { a: 9 },
+      values: { a: 5 },
       labels: { a: 'A' },
       updatedAtISO: '2026-12-21T22:00:00.000Z',
     },
@@ -168,7 +172,7 @@ test('updateDayReviewValueForDate updates yesterday without modifying today', ()
   state = updateDayReviewValue(
     state,
     'regulacion',
-    8,
+    4,
     '2026-12-22',
     '2026-12-22T09:00:00.000Z'
   );
@@ -180,19 +184,19 @@ test('updateDayReviewValueForDate updates yesterday without modifying today', ()
     state,
     yesterday,
     'conexion',
-    9,
+    5,
     '2026-12-22',
     '2026-12-22T09:05:00.000Z'
   );
 
-  assert.equal(state.todayValues.regulacion, 8);
-  assert.equal(state.todayValues.conexion, 5);
+  assert.equal(state.todayValues.regulacion, 4);
+  assert.equal(state.todayValues.conexion, 3);
   assert.equal(state.hasTodayChanges, true);
 
   const yesterdaySnapshot = getDayReviewValuesForDate(state, yesterday, '2026-12-22');
   assert.equal(yesterdaySnapshot.hasSaved, true);
-  assert.equal(yesterdaySnapshot.values.conexion, 9);
-  assert.equal(yesterdaySnapshot.values.regulacion, 5);
+  assert.equal(yesterdaySnapshot.values.conexion, 5);
+  assert.equal(yesterdaySnapshot.values.regulacion, 3);
   assert.equal(state.history[yesterday].labels.conexion, 'Conexión bonita');
 });
 

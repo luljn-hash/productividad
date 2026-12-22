@@ -132,6 +132,9 @@ test('buildAppsScriptCode embeds escaped token and required sheet tabs and safeg
   assert.ok(code.includes("'Revision_Diaria'"));
   assert.ok(code.includes("'Planeador'"));
   assert.ok(code.includes("'Habitos'"));
+  assert.ok(code.includes("'Guion_PT_ES'"));
+  assert.ok(!code.includes(`SECRET_TOKEN === 'ancla_tok`));
+  assert.ok(!code.includes(`SECRET_TOKEN === '${SHEETS_TOKEN_PLACEHOLDER}'`));
 });
 
 test('sanitizeSheetsSyncConfig and sanitizeImportedSyncState clean invalid entries', () => {
@@ -168,4 +171,6 @@ test('sanitizeSheetsSyncConfig and sanitizeImportedSyncState clean invalid entri
   assert.equal(imported.priorityHabits.length, 1);
   assert.equal(imported.theme, 'dark');
   assert.ok(imported.pomodoroMinutes <= 180);
+  assert.equal(imported.dialogueRows?.length, 20);
+  assert.ok(imported.periodPlanner);
 });

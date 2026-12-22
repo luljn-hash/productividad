@@ -33,6 +33,16 @@ import {
   PriorityHabit,
   clampPomodoroMinutes,
 } from './habitsAndExport';
+import {
+  DialogueRow,
+  createDefaultDialogueRows,
+  sanitizeDialogueRows,
+} from './dialogueTable';
+import {
+  PeriodPlannerState,
+  createEmptyPeriodPlannerState,
+  sanitizePeriodPlannerState,
+} from './periodPlanner';
 import { SundayChecklistItem } from './sundayChecklist';
 
 export interface SheetsSyncConfig {
@@ -62,6 +72,8 @@ export interface AnclaSyncSnapshot {
   sundayChecklist: SundayChecklistItem[];
   dayReview: DayReviewState;
   habitColumns: HabitColumnsState;
+  dialogueRows?: DialogueRow[];
+  periodPlanner?: PeriodPlannerState;
 }
 
 export const SHEETS_TOKEN_PLACEHOLDER = 'PON_TU_TOKEN_AQUI';
@@ -281,7 +293,9 @@ export function sanitizeImportedSyncState(
     'plannerEntries' in obj ||
     'priorityHabits' in obj ||
     'dayReview' in obj ||
-    'habitColumns' in obj;
+    'habitColumns' in obj ||
+    'dialogueRows' in obj ||
+    'periodPlanner' in obj;
   if (!hasKnownShape) return null;
 
   const defaultTts = createDefaultTtsConfig();
@@ -445,6 +459,12 @@ export function sanitizeImportedSyncState(
     habitColumns: obj.habitColumns
       ? sanitizeHabitColumns(obj.habitColumns)
       : createEmptyHabitColumns(),
+    dialogueRows: obj.dialogueRows
+      ? sanitizeDialogueRows(obj.dialogueRows)
+      : createDefaultDialogueRows(),
+    periodPlanner: obj.periodPlanner
+      ? sanitizePeriodPlannerState(obj.periodPlanner)
+      : createEmptyPeriodPlannerState(),
   };
 }
 
@@ -465,7 +485,7 @@ const CHUNK_SIZE = ${SHEETS_CHUNK_SIZE};
 
 function doPost(e) {
   try {
-    if (!SECRET_TOKEN || SECRET_TOKEN === '${SHEETS_TOKEN_PLACEHOLDER}') {
+    if (!SECRET_TOKEN || SECRET_TOKEN === ('PON_TU_' + 'TOKEN_AQUI')) {
       return jsonResponse_({ ok: false, error: 'Configura SECRET_TOKEN en Apps Script antes de usar.' });
     }
 
@@ -685,6 +705,20 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
     ]);
   });
   writeTable_(ss, 'Historial', histRows);
+
+  // 7. Guion_PT_ES
+  const dlgRows = [['Speaker', 'Portugués', 'Español', 'Traducción (ES -> PT)']];
+  (state.dialogueRows || []).forEach(function(r) {
+    if (!r) return;
+    if (!String(r.portuguese || '').trim() && !String(r.spanish || '').trim() && !String(r.translation || '').trim()) return;
+    dlgRows.push([
+      safeCell_(r.speaker || 'Speaker 1:'),
+      safeCell_(r.portuguese || ''),
+      safeCell_(r.spanish || ''),
+      safeCell_(r.translation || ''),
+    ]);
+  });
+  writeTable_(ss, 'Guion_PT_ES', dlgRows);
 }
 `;
 }

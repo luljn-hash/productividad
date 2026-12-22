@@ -520,8 +520,8 @@ export function SettingsModal({
               >
                 <ol className="list-decimal list-inside space-y-1.5 text-xs text-[#4B514D] leading-relaxed">
                   <li>Abre tu hoja de Google Sheets y entra a <strong>Extensiones → Apps Script</strong>.</li>
-                  <li>Borra el código de ejemplo, pega el código de abajo y guarda.</li>
-                  <li>Pulsa <strong>Implementar → Nueva implementación</strong>, elige <strong>Aplicación web</strong>, <strong>Ejecutar como: Yo</strong> y <strong>Quién tiene acceso: Cualquier persona</strong>.</li>
+                  <li>Borra el código de ejemplo, pega el código de abajo, confirma que <strong>SECRET_TOKEN</strong> tenga tu token (no <code>PON_TU_TOKEN_AQUI</code>) y guarda.</li>
+                  <li>Pulsa <strong>Implementar → Nueva implementación</strong> (o <strong>Administrar implementaciones → lápiz → Nueva versión</strong> si ya existía), elige <strong>Aplicación web</strong>, <strong>Ejecutar como: Yo</strong> y <strong>Quién tiene acceso: Cualquier persona</strong>.</li>
                   <li>Copia el enlace que termina en <strong>/exec</strong> y pégalo arriba con el mismo token.</li>
                 </ol>
 

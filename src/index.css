@@ -221,6 +221,15 @@ html.dark .text-\[\#4A3222\],
 html.dark .text-\[\#684730\] {
   color: #E8CBB3;
 }
+html.dark .bg-\[\#FAF0EC\] {
+  background-color: #36241F;
+}
+html.dark .border-\[\#E4C2B7\] {
+  border-color: #6B4237;
+}
+html.dark .text-\[\#7A3220\] {
+  color: #F2B8A6;
+}
 html.dark .hover\:text-\[\#2D312E\]:hover {
   color: #FFFFFF;
 }

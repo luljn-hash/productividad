@@ -1,6 +1,6 @@
 export const DAY_REVIEW_MIN = 0;
-export const DAY_REVIEW_MAX = 10;
-export const DAY_REVIEW_DEFAULT_VALUE = 5;
+export const DAY_REVIEW_MAX = 5;
+export const DAY_REVIEW_DEFAULT_VALUE = 3;
 
 export interface DayReviewQuestion {
   id: string;

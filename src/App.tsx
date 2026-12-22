@@ -3,9 +3,11 @@ import { HabitListTab } from './components/ActiveHabitsStrip';
 import { DashboardPanel } from './components/DashboardPanel';
 import { DayPlanner } from './components/DayPlanner';
 import { DayReviewBar } from './components/DayReviewBar';
+import { DialogueTablePanel } from './components/DialogueTablePanel';
 import { FloatingAnchor } from './components/FloatingAnchor';
 import { HabitColumnsBoard } from './components/HabitColumnsBoard';
 import { HabitsModal } from './components/HabitsModal';
+import { PeriodPlannerPanel } from './components/PeriodPlannerPanel';
 import {
   PomodoroCard,
   PomodoroClosingChecklist,
@@ -126,6 +128,27 @@ import {
   pushSnapshotToSheets,
   sanitizeSheetsSyncConfig,
 } from './utils/sheetsSync';
+import {
+  DialogueRow,
+  addDialogueRow,
+  clearDialogueRowsText,
+  createDefaultDialogueRows,
+  moveDialogueRowByOffset,
+  removeDialogueRow,
+  reorderDialogueRows,
+  sanitizeDialogueRows,
+} from './utils/dialogueTable';
+import {
+  PeriodPlannerState,
+  addMonthPriority,
+  addTaskForDate,
+  createEmptyPeriodPlannerState,
+  removeMonthPriority,
+  removeTaskForDate,
+  sanitizePeriodPlannerState,
+  toggleMonthPriority,
+  toggleTaskForDate,
+} from './utils/periodPlanner';
 import { cancelSpeech, speakMessageSpanish } from './utils/tts';
 
 const STORAGE_KEYS = {
@@ -149,6 +172,8 @@ const STORAGE_KEYS = {
   dayReview: 'ancla_day_review_v1',
   habitColumns: 'ancla_habit_columns_v1',
   sheetsSync: 'ancla_sheets_sync_v1',
+  dialogueTable: 'ancla_dialogue_table_v1',
+  periodPlanner: 'ancla_period_planner_v1',
 } as const;
 
 interface PomodoroSession {
@@ -173,7 +198,14 @@ const createEmptyPomodoroSession = (): PomodoroSession => ({
   closingChecklist: createEmptyClosingChecklist(),
 });
 
-type MainViewMode = 'routine' | 'pomodoro' | 'habits' | 'dashboard' | 'sunday';
+type MainViewMode =
+  | 'planner'
+  | 'routine'
+  | 'pomodoro'
+  | 'habits'
+  | 'dashboard'
+  | 'sunday'
+  | 'dialogue';
 
 interface PendingExport {
   dateKey: string;
@@ -574,6 +606,26 @@ function readStoredSheetsSyncConfig(): SheetsSyncConfig {
   }
 }
 
+function readStoredDialogueRows(): DialogueRow[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.dialogueTable);
+    if (!raw) return createDefaultDialogueRows();
+    return sanitizeDialogueRows(JSON.parse(raw));
+  } catch {
+    return createDefaultDialogueRows();
+  }
+}
+
+function readStoredPeriodPlanner(): PeriodPlannerState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.periodPlanner);
+    if (!raw) return createEmptyPeriodPlannerState();
+    return sanitizePeriodPlannerState(JSON.parse(raw));
+  } catch {
+    return createEmptyPeriodPlannerState();
+  }
+}
+
 function readStoredSundayChecklist(): SundayChecklistItem[] {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.sundayChecklist);
@@ -597,8 +649,11 @@ function readStoredSundayChecklist(): SundayChecklistItem[] {
 function getInitialViewMode(): MainViewMode {
   const params = new URLSearchParams(window.location.search);
   const mode = params.get('mode');
+  if (mode === 'planner') return 'planner';
   if (mode === 'pomodoro') return 'pomodoro';
+  if (mode === 'habits') return 'habits';
   if (mode === 'dashboard') return 'dashboard';
+  if (mode === 'dialogue') return 'dialogue';
   if (mode === 'routine') return 'routine';
   if (shouldAutoOpenSundayTab(window.location.search)) return 'sunday';
   return 'routine';
@@ -697,6 +752,12 @@ export default function App() {
   );
   const [sheetsSyncConfig, setSheetsSyncConfig] = useState<SheetsSyncConfig>(() =>
     readStoredSheetsSyncConfig()
+  );
+  const [dialogueRows, setDialogueRows] = useState<DialogueRow[]>(() =>
+    readStoredDialogueRows()
+  );
+  const [periodPlanner, setPeriodPlanner] = useState<PeriodPlannerState>(() =>
+    readStoredPeriodPlanner()
   );
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
   const [isSheetsSyncing, setIsSheetsSyncing] = useState<boolean>(false);
@@ -1245,6 +1306,28 @@ export default function App() {
     }
   }, [sheetsSyncConfig]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.dialogueTable,
+        JSON.stringify(dialogueRows)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [dialogueRows]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.periodPlanner,
+        JSON.stringify(periodPlanner)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [periodPlanner]);
+
   const buildCurrentSyncSnapshot = useCallback((): AnclaSyncSnapshot => {
     return {
       version: 1,
@@ -1265,6 +1348,8 @@ export default function App() {
       sundayChecklist,
       dayReview,
       habitColumns,
+      dialogueRows,
+      periodPlanner,
     };
   }, [
     theme,
@@ -1282,6 +1367,8 @@ export default function App() {
     sundayChecklist,
     dayReview,
     habitColumns,
+    dialogueRows,
+    periodPlanner,
   ]);
 
   const syncDataFingerprint = useMemo(
@@ -1302,6 +1389,8 @@ export default function App() {
         sundayChecklist,
         dayReview,
         habitColumns,
+        dialogueRows,
+        periodPlanner,
       }),
     [
       theme,
@@ -1319,6 +1408,8 @@ export default function App() {
       sundayChecklist,
       dayReview,
       habitColumns,
+      dialogueRows,
+      periodPlanner,
     ]
   );
 
@@ -1420,6 +1511,8 @@ export default function App() {
       }
       setDayReview(snap.dayReview);
       setHabitColumns(snap.habitColumns);
+      if (snap.dialogueRows) setDialogueRows(snap.dialogueRows);
+      if (snap.periodPlanner) setPeriodPlanner(snap.periodPlanner);
       setSheetsSyncConfig((prev) => ({
         ...prev,
         ...target,
@@ -1803,6 +1896,64 @@ export default function App() {
     setPomodoroRunning(true);
   }, []);
 
+  const handleUpdateMonthlyGoal = useCallback(
+    (
+      year: number,
+      monthIndex: number,
+      patch: { text?: string; done?: boolean }
+    ) => {
+      const yearKey = String(year);
+      const periodKey = String(monthIndex);
+      setYearlyGoals((prev) => {
+        const prevYear = prev.monthly[yearKey] ?? {};
+        const current = prevYear[periodKey] ?? { text: '', done: false };
+        return {
+          ...prev,
+          monthly: {
+            ...prev.monthly,
+            [yearKey]: {
+              ...prevYear,
+              [periodKey]: {
+                text: patch.text ?? current.text,
+                done: patch.done ?? current.done,
+              },
+            },
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const handleUpdateWeeklyGoal = useCallback(
+    (
+      year: number,
+      weekNum: number,
+      patch: { text?: string; done?: boolean }
+    ) => {
+      const yearKey = String(year);
+      const periodKey = String(weekNum);
+      setYearlyGoals((prev) => {
+        const prevYear = prev.weekly[yearKey] ?? {};
+        const current = prevYear[periodKey] ?? { text: '', done: false };
+        return {
+          ...prev,
+          weekly: {
+            ...prev.weekly,
+            [yearKey]: {
+              ...prevYear,
+              [periodKey]: {
+                text: patch.text ?? current.text,
+                done: patch.done ?? current.done,
+              },
+            },
+          },
+        };
+      });
+    },
+    []
+  );
+
   const handleSelectPomodoroTab = useCallback(() => {
     setViewMode('pomodoro');
     if (pomodoroSession.objective.trim() === '' && activePlannerBlock) {
@@ -1898,6 +2049,19 @@ export default function App() {
             <button
               type="button"
               role="tab"
+              aria-selected={viewMode === 'planner'}
+              onClick={() => setViewMode('planner')}
+              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'planner'
+                  ? 'bg-white text-[#2D312E] shadow-xs'
+                  : 'text-[#656C67] hover:text-[#2D312E]'
+              }`}
+            >
+              Planeador
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={viewMode === 'routine'}
               onClick={() => setViewMode('routine')}
               className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
@@ -1966,10 +2130,99 @@ export default function App() {
                 />
               ) : null}
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'dialogue'}
+              onClick={() => setViewMode('dialogue')}
+              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'dialogue'
+                  ? 'bg-white text-[#2D312E] shadow-xs'
+                  : 'text-[#656C67] hover:text-[#2D312E]'
+              }`}
+            >
+              Portugués
+            </button>
           </div>
         </div>
 
-        {viewMode === 'habits' ? (
+        {viewMode === 'planner' ? (
+          <PeriodPlannerPanel
+            state={periodPlanner}
+            yearlyGoals={yearlyGoals}
+            todayKey={getLocalDateKey()}
+            onUpdateWeeklyGoal={handleUpdateWeeklyGoal}
+            onUpdateMonthlyGoal={handleUpdateMonthlyGoal}
+            onAddDayTask={(dateKey, text) =>
+              setPeriodPlanner((prev) => addTaskForDate(prev, dateKey, text))
+            }
+            onToggleDayTask={(dateKey, id) =>
+              setPeriodPlanner((prev) => toggleTaskForDate(prev, dateKey, id))
+            }
+            onRemoveDayTask={(dateKey, id) =>
+              setPeriodPlanner((prev) => removeTaskForDate(prev, dateKey, id))
+            }
+            onAddMonthPriority={(monthKey, text) =>
+              setPeriodPlanner((prev) => addMonthPriority(prev, monthKey, text))
+            }
+            onToggleMonthPriority={(monthKey, id) =>
+              setPeriodPlanner((prev) =>
+                toggleMonthPriority(prev, monthKey, id)
+              )
+            }
+            onRemoveMonthPriority={(monthKey, id) =>
+              setPeriodPlanner((prev) =>
+                removeMonthPriority(prev, monthKey, id)
+              )
+            }
+          />
+        ) : viewMode === 'dialogue' ? (
+          <DialogueTablePanel
+            rows={dialogueRows}
+            onChangeSpeaker={(id, speaker) =>
+              setDialogueRows((prev) =>
+                prev.map((row) => (row.id === id ? { ...row, speaker } : row))
+              )
+            }
+            onChangePortuguese={(id, text) =>
+              setDialogueRows((prev) =>
+                prev.map((row) =>
+                  row.id === id ? { ...row, portuguese: text } : row
+                )
+              )
+            }
+            onChangeSpanish={(id, text) =>
+              setDialogueRows((prev) =>
+                prev.map((row) =>
+                  row.id === id ? { ...row, spanish: text } : row
+                )
+              )
+            }
+            onSetTranslation={(id, translation) =>
+              setDialogueRows((prev) =>
+                prev.map((row) =>
+                  row.id === id ? { ...row, translation } : row
+                )
+              )
+            }
+            onReorderRows={(fromId, toId) =>
+              setDialogueRows((prev) => reorderDialogueRows(prev, fromId, toId))
+            }
+            onMoveRow={(id, offset) =>
+              setDialogueRows((prev) =>
+                moveDialogueRowByOffset(prev, id, offset)
+              )
+            }
+            onAddRow={() => setDialogueRows((prev) => addDialogueRow(prev))}
+            onRemoveRow={(id) =>
+              setDialogueRows((prev) => removeDialogueRow(prev, id))
+            }
+            onClearTexts={() =>
+              setDialogueRows((prev) => clearDialogueRowsText(prev))
+            }
+            onShowToast={showToast}
+          />
+        ) : viewMode === 'habits' ? (
           <HabitColumnsBoard
             priorityHabits={priorityHabits}
             columns={habitColumns}
@@ -2073,48 +2326,8 @@ export default function App() {
                 plannerEntries={plannerEntries}
                 notesCount={notes.length}
                 yearlyGoals={yearlyGoals}
-                onUpdateMonthlyGoal={(year, monthIndex, patch) => {
-                  const yearKey = String(year);
-                  const periodKey = String(monthIndex);
-                  setYearlyGoals((prev) => {
-                    const prevYear = prev.monthly[yearKey] ?? {};
-                    const current = prevYear[periodKey] ?? { text: '', done: false };
-                    return {
-                      ...prev,
-                      monthly: {
-                        ...prev.monthly,
-                        [yearKey]: {
-                          ...prevYear,
-                          [periodKey]: {
-                            text: patch.text ?? current.text,
-                            done: patch.done ?? current.done,
-                          },
-                        },
-                      },
-                    };
-                  });
-                }}
-                onUpdateWeeklyGoal={(year, weekNum, patch) => {
-                  const yearKey = String(year);
-                  const periodKey = String(weekNum);
-                  setYearlyGoals((prev) => {
-                    const prevYear = prev.weekly[yearKey] ?? {};
-                    const current = prevYear[periodKey] ?? { text: '', done: false };
-                    return {
-                      ...prev,
-                      weekly: {
-                        ...prev.weekly,
-                        [yearKey]: {
-                          ...prevYear,
-                          [periodKey]: {
-                            text: patch.text ?? current.text,
-                            done: patch.done ?? current.done,
-                          },
-                        },
-                      },
-                    };
-                  });
-                }}
+                onUpdateMonthlyGoal={handleUpdateMonthlyGoal}
+                onUpdateWeeklyGoal={handleUpdateWeeklyGoal}
                 onAdjustPomodoroCount={(delta) =>
                   setMetrics((prev) => ({
                     ...prev,
