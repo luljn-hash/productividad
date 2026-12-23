@@ -952,3 +952,67 @@ export function evaluateIndividualHabitEstablishment(
   });
 }
 
+export interface HabitDailySeriesPoint {
+  dateKey: string;
+  dayLabel: string;
+  done: boolean;
+  tracked: boolean;
+  isToday: boolean;
+}
+
+export function buildHabitDailySeries(
+  habitId: string,
+  history: DailyHistoryEntry[],
+  daysCount: number,
+  todayDateKey: string,
+  doneToday = false
+): HabitDailySeriesPoint[] {
+  const safeCount = Math.max(1, Math.min(60, Math.round(daysCount)));
+  const historyByDate = new Map<string, DailyHistoryEntry>();
+  for (const entry of history) {
+    historyByDate.set(entry.dateKey, entry);
+  }
+
+  const m = todayDateKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const anchor = m
+    ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+    : new Date();
+
+  const points: HabitDailySeriesPoint[] = [];
+  for (let offset = safeCount - 1; offset >= 0; offset -= 1) {
+    const dt = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() - offset);
+    const yyyy = String(dt.getFullYear());
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getDate()).padStart(2, '0');
+    const dateKey = `${yyyy}-${mm}-${dd}`;
+    const isToday = dateKey === todayDateKey;
+    const dayEntry = historyByDate.get(dateKey);
+
+    let tracked = false;
+    let done = false;
+    if (isToday) {
+      if (dayEntry && Array.isArray(dayEntry.completedHabitIds)) {
+        tracked = true;
+        done = doneToday || dayEntry.completedHabitIds.includes(habitId);
+      } else {
+        tracked = doneToday;
+        done = doneToday;
+      }
+    } else if (dayEntry && Array.isArray(dayEntry.completedHabitIds)) {
+      tracked = true;
+      done = dayEntry.completedHabitIds.includes(habitId);
+    }
+
+    points.push({
+      dateKey,
+      dayLabel: `${dt.getDate()}/${dt.getMonth() + 1}`,
+      done,
+      tracked,
+      isToday,
+    });
+  }
+
+  return points;
+}
+
+

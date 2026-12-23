@@ -13,6 +13,7 @@ import {
   PomodoroClosingChecklist,
   PomodoroSessionKind,
 } from './components/PomodoroCard';
+import { PomodoroTopStrip } from './components/PomodoroTopStrip';
 import { RoutineStepCard } from './components/RoutineStepCard';
 import { SettingsModal } from './components/SettingsModal';
 import { SundayChecklistPanel } from './components/SundayChecklistPanel';
@@ -140,14 +141,21 @@ import {
 } from './utils/dialogueTable';
 import {
   PeriodPlannerState,
+  addMatrixGroup,
+  addMatrixRow,
   addMonthPriority,
   addTaskForDate,
   createEmptyPeriodPlannerState,
+  removeMatrixGroup,
+  removeMatrixRow,
   removeMonthPriority,
   removeTaskForDate,
   sanitizePeriodPlannerState,
+  setMatrixCellValue,
+  setPreferredMonthlyView,
   toggleMonthPriority,
   toggleTaskForDate,
+  updateMatrixGroup,
 } from './utils/periodPlanner';
 import { cancelSpeech, speakMessageSpanish } from './utils/tts';
 
@@ -1441,6 +1449,7 @@ export default function App() {
         setSheetsSyncConfig((prev) => ({
           ...prev,
           lastPushISO: res.updatedAtISO ?? new Date().toISOString(),
+          ...(res.spreadsheetUrl ? { sheetUrl: res.spreadsheetUrl } : {}),
         }));
       } else {
         const now = Date.now();
@@ -1472,6 +1481,7 @@ export default function App() {
           ...prev,
           ...target,
           lastPushISO: res.updatedAtISO ?? new Date().toISOString(),
+          ...(res.spreadsheetUrl ? { sheetUrl: res.spreadsheetUrl } : {}),
         }));
       }
       return { ok: res.ok, message: res.message };
@@ -1517,6 +1527,7 @@ export default function App() {
         ...prev,
         ...target,
         lastPullISO: new Date().toISOString(),
+        ...(res.spreadsheetUrl ? { sheetUrl: res.spreadsheetUrl } : {}),
       }));
       showToast('Datos cargados desde Google Sheets.');
       return { ok: true, message: 'Datos cargados desde Google Sheets.' };
@@ -2036,9 +2047,23 @@ export default function App() {
           setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
         }
         onOpenSettings={() => setSettingsModalOpen(true)}
+        sheetUrl={sheetsSyncConfig.sheetUrl}
       />
 
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-28">
+        <PomodoroTopStrip
+          durationMinutes={pomodoroMinutes}
+          secondsLeft={pomodoroSecondsLeft}
+          totalSeconds={pomodoroTotalSeconds}
+          isRunning={pomodoroRunning}
+          objective={pomodoroSession.objective}
+          isPomodoroTabActive={viewMode === 'pomodoro'}
+          onToggleRun={() => setPomodoroRunning((prev) => !prev)}
+          onReset={handleResetPomodoro}
+          onChangeDurationMinutes={handleChangePomodoroMinutes}
+          onOpenPomodoroTab={() => setViewMode('pomodoro')}
+        />
+
         {/* Clean segmented toggle: keeps ONLY one focal view visible at a time */}
         <div className="mb-4">
           <div
@@ -2175,6 +2200,55 @@ export default function App() {
                 removeMonthPriority(prev, monthKey, id)
               )
             }
+            onSetMonthlyViewMode={(mode) =>
+              setPeriodPlanner((prev) => setPreferredMonthlyView(prev, mode))
+            }
+            onSetMatrixCell={(groupId, rowId, cellKey, value) =>
+              setPeriodPlanner((prev) =>
+                setMatrixCellValue(prev, groupId, rowId, cellKey, value)
+              )
+            }
+            onAddMatrixGroup={(emoji, label, color) =>
+              setPeriodPlanner((prev) =>
+                addMatrixGroup(prev, emoji, label, color)
+              )
+            }
+            onUpdateMatrixGroup={(groupId, patch) =>
+              setPeriodPlanner((prev) => updateMatrixGroup(prev, groupId, patch))
+            }
+            onRemoveMatrixGroup={(groupId) =>
+              setPeriodPlanner((prev) => removeMatrixGroup(prev, groupId))
+            }
+            onAddMatrixRow={(groupId) =>
+              setPeriodPlanner((prev) => addMatrixRow(prev, groupId))
+            }
+            onRemoveMatrixRow={(groupId, rowId) =>
+              setPeriodPlanner((prev) => removeMatrixRow(prev, groupId, rowId))
+            }
+            onSetAsMainGoal={(text) => {
+              setCompass((prev) => ({
+                ...prev,
+                objective: text,
+                objectiveDone: false,
+              }));
+              showToast('Objetivo principal actualizado desde el Planeador.');
+            }}
+            onSetAsSecondaryGoal={(text, targetIndex) => {
+              setCompass((prev) => {
+                const next = [
+                  ...prev.secondaryGoals,
+                ] as DailyCompass['secondaryGoals'];
+                next[targetIndex] = {
+                  ...next[targetIndex],
+                  text,
+                  done: false,
+                };
+                return { ...prev, secondaryGoals: next };
+              });
+              showToast(
+                `Objetivo secundario ${targetIndex + 1} actualizado.`
+              );
+            }}
           />
         ) : viewMode === 'dialogue' ? (
           <DialogueTablePanel
@@ -2326,6 +2400,7 @@ export default function App() {
                 plannerEntries={plannerEntries}
                 notesCount={notes.length}
                 yearlyGoals={yearlyGoals}
+                habitColumns={habitColumns}
                 onUpdateMonthlyGoal={handleUpdateMonthlyGoal}
                 onUpdateWeeklyGoal={handleUpdateWeeklyGoal}
                 onAdjustPomodoroCount={(delta) =>
@@ -2525,6 +2600,30 @@ export default function App() {
               entries={plannerEntries}
               currentMinutesOfDay={effectiveMinutesOfDay}
               forceOpenModesToken={openModesToken}
+              mainObjectiveText={compass.objective}
+              secondaryGoals={compass.secondaryGoals}
+              onSetAsMainGoal={(_slotKey, text) => {
+                setCompass((prev) => ({
+                  ...prev,
+                  objective: text,
+                  objectiveDone: false,
+                }));
+                showToast('Marcada como objetivo principal de hoy.');
+              }}
+              onSetAsSecondaryGoal={(_slotKey, text, targetIndex) => {
+                setCompass((prev) => {
+                  const next = [
+                    ...prev.secondaryGoals,
+                  ] as DailyCompass['secondaryGoals'];
+                  next[targetIndex] = {
+                    ...next[targetIndex],
+                    text,
+                    done: false,
+                  };
+                  return { ...prev, secondaryGoals: next };
+                });
+                showToast(`Enviada a objetivo secundario ${targetIndex + 1}.`);
+              }}
               onSendToPomodoro={(_slotKey, text, mode) => {
                 setPomodoroSession((prev) => ({ ...prev, objective: text }));
                 setViewMode('pomodoro');

@@ -2,6 +2,7 @@ import {
   Check,
   Clock,
   Download,
+  ExternalLink,
   Moon,
   PictureInPicture2,
   Settings,
@@ -16,6 +17,7 @@ import {
 } from '../utils/anclaLogic';
 import { EVENING_REMINDER_MESSAGE } from '../utils/dayPlanner';
 import { HourlyHabit, PriorityHabit } from '../utils/habitsAndExport';
+import { isValidGoogleSheetUrl } from '../utils/sheetsSync';
 import { ActiveHabitsStrip, HabitListTab } from './ActiveHabitsStrip';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -55,6 +57,7 @@ interface TopBarAndCompassProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onOpenSettings: () => void;
+  sheetUrl?: string;
 }
 
 export function TopBarAndCompass({
@@ -83,6 +86,7 @@ export function TopBarAndCompass({
   theme,
   onToggleTheme,
   onOpenSettings,
+  sheetUrl,
 }: TopBarAndCompassProps) {
   const showProgressDots = currentStep >= 1 && currentStep <= 5;
 
@@ -162,6 +166,21 @@ export function TopBarAndCompass({
           ) : null}
 
           <PWAInstallButton />
+
+          {sheetUrl && isValidGoogleSheetUrl(sheetUrl) ? (
+            <a
+              href={sheetUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="open-sheets-topbar-link"
+              aria-label="Abrir tu hoja de Google Sheets"
+              title="Abrir tu hoja de Google Sheets"
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-3 py-1.5 text-xs font-medium text-[#2F4A39] transition-colors whitespace-nowrap"
+            >
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Sheets</span>
+            </a>
+          ) : null}
 
           <button
             type="button"

@@ -1,18 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  addMatrixGroup,
+  addMatrixRow,
   addMonthPriority,
   addTaskForDate,
   createEmptyPeriodPlannerState,
   formatWeekRangeTitle,
+  getDaysInMonthDescriptors,
   getMonthCalendarCells,
   getMondayOfWeek,
   getWeekDays,
+  removeMatrixGroup,
+  removeMatrixRow,
   removeMonthPriority,
   removeTaskForDate,
   sanitizePeriodPlannerState,
+  setMatrixCellValue,
+  setPreferredMonthlyView,
   toggleMonthPriority,
   toggleTaskForDate,
+  updateMatrixGroup,
 } from './periodPlanner';
 
 test('getMondayOfWeek and getWeekDays return Monday-Sunday in local calendar', () => {
@@ -81,4 +89,55 @@ test('sanitizePeriodPlannerState discards invalid keys and malformed entries', (
   assert.equal(clean.byDate['bad-date'], undefined);
   assert.equal(clean.monthPriorities['2026-12'].length, 1);
   assert.equal(clean.monthPriorities['2026'], undefined);
+  assert.ok(clean.matrix && clean.matrix.groups.length >= 1);
+  assert.equal(clean.preferredMonthlyView, 'calendar');
+});
+
+test('monthly matrix descriptors and group/row/cell CRUD work cleanly', () => {
+  const days = getDaysInMonthDescriptors(2026, 11);
+  assert.equal(days.length, 31);
+  assert.equal(days[0].dateKey, '2026-12-01');
+  assert.equal(days[30].dateKey, '2026-12-31');
+
+  let state = createEmptyPeriodPlannerState();
+  state = setPreferredMonthlyView(state, 'matrix');
+  assert.equal(state.preferredMonthlyView, 'matrix');
+
+  state = addMatrixGroup(state, '🇧🇷', 'UBERBAU', 'lavender', 'grp-u');
+  const grp = state.matrix!.groups.find((g) => g.id === 'grp-u');
+  assert.ok(grp);
+  const firstRowId = grp!.rows[0].id;
+
+  state = setMatrixCellValue(state, 'grp-u', firstRowId, 'asap', 'SUBIR DIAGRAMAS');
+  state = setMatrixCellValue(state, 'grp-u', firstRowId, '2026-12-23', 'Revisar');
+  state = setMatrixCellValue(state, 'grp-u', firstRowId, 'bad-key', 'Ignored');
+  assert.equal(
+    state.matrix!.groups.find((g) => g.id === 'grp-u')!.rows[0].cells.asap,
+    'SUBIR DIAGRAMAS'
+  );
+  assert.equal(
+    state.matrix!.groups.find((g) => g.id === 'grp-u')!.rows[0].cells['bad-key'],
+    undefined
+  );
+
+  state = updateMatrixGroup(state, 'grp-u', { label: 'UBERBAU BR' });
+  assert.equal(
+    state.matrix!.groups.find((g) => g.id === 'grp-u')!.label,
+    'UBERBAU BR'
+  );
+
+  state = addMatrixRow(state, 'grp-u', 'row-u2');
+  assert.equal(state.matrix!.groups.find((g) => g.id === 'grp-u')!.rows.length, 2);
+  state = removeMatrixRow(state, 'grp-u', 'row-u2');
+  assert.equal(state.matrix!.groups.find((g) => g.id === 'grp-u')!.rows.length, 1);
+
+  const sanitized = sanitizePeriodPlannerState(state);
+  assert.equal(sanitized.preferredMonthlyView, 'matrix');
+  assert.equal(
+    sanitized.matrix!.groups.find((g) => g.id === 'grp-u')!.rows[0].cells['2026-12-23'],
+    'Revisar'
+  );
+
+  state = removeMatrixGroup(state, 'grp-u');
+  assert.equal(state.matrix!.groups.find((g) => g.id === 'grp-u'), undefined);
 });

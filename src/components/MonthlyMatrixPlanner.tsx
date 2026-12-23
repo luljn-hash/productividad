@@ -1,0 +1,465 @@
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { CalendarDays, Plus, Trash2 } from 'lucide-react';
+import {
+  MATRIX_ACCENT_ORDER,
+  MatrixAccentColor,
+  MonthlyMatrixState,
+  getDaysInMonthDescriptors,
+} from '../utils/periodPlanner';
+
+interface MonthlyMatrixPlannerProps {
+  matrix: MonthlyMatrixState;
+  monthYear: number;
+  monthIndex0: number;
+  todayKey: string;
+  onSetCell: (groupId: string, rowId: string, cellKey: string, value: string) => void;
+  onAddGroup: (emoji: string, label: string, color: MatrixAccentColor) => void;
+  onUpdateGroup: (
+    groupId: string,
+    patch: { emoji?: string; label?: string; color?: MatrixAccentColor }
+  ) => void;
+  onRemoveGroup: (groupId: string) => void;
+  onAddRow: (groupId: string) => void;
+  onRemoveRow: (groupId: string, rowId: string) => void;
+}
+
+const ACCENT_STYLES: Record<
+  MatrixAccentColor,
+  { bar: string; dot: string; label: string }
+> = {
+  sage: {
+    bar: 'bg-[#6B8E78]',
+    dot: '#6B8E78',
+    label: 'Salvia',
+  },
+  sky: {
+    bar: 'bg-[#6BA3C7]',
+    dot: '#6BA3C7',
+    label: 'Cielo',
+  },
+  lavender: {
+    bar: 'bg-[#9882C4]',
+    dot: '#9882C4',
+    label: 'Lavanda',
+  },
+  amber: {
+    bar: 'bg-[#C99F45]',
+    dot: '#C99F45',
+    label: 'Ámbar',
+  },
+  terracotta: {
+    bar: 'bg-[#C47C63]',
+    dot: '#C47C63',
+    label: 'Terracota',
+  },
+  stone: {
+    bar: 'bg-[#8E8A80]',
+    dot: '#8E8A80',
+    label: 'Piedra',
+  },
+};
+
+const QUICK_EMOJIS = ['🍅', '🔑', '🏠', '🌎', '📸', '💪', '📚', '🎨', '✨', '💼'];
+
+export function MonthlyMatrixPlanner({
+  matrix,
+  monthYear,
+  monthIndex0,
+  todayKey,
+  onSetCell,
+  onAddGroup,
+  onUpdateGroup,
+  onRemoveGroup,
+  onAddRow,
+  onRemoveRow,
+}: MonthlyMatrixPlannerProps) {
+  const days = useMemo(
+    () => getDaysInMonthDescriptors(monthYear, monthIndex0),
+    [monthYear, monthIndex0]
+  );
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const todayHeaderRef = useRef<HTMLTableCellElement | null>(null);
+  const hasAutoScrolledRef = useRef<string>('');
+
+  const [editingCell, setEditingCell] = useState<{
+    groupId: string;
+    rowId: string;
+    cellKey: string;
+  } | null>(null);
+  const [cellDraft, setCellDraft] = useState('');
+
+  const [addingGroup, setAddingGroup] = useState(false);
+  const [newGroupEmoji, setNewGroupEmoji] = useState('✨');
+  const [newGroupLabel, setNewGroupLabel] = useState('');
+  const [newGroupColor, setNewGroupColor] = useState<MatrixAccentColor>('sage');
+
+  const scrollToTodayColumn = (smooth = true) => {
+    const container = scrollContainerRef.current;
+    const th = todayHeaderRef.current;
+    if (!container || !th) return;
+    const headerCells = Array.from(
+      container.querySelectorAll<HTMLTableCellElement>('thead th')
+    );
+    let stickyOffset = 0;
+    for (const cell of headerCells) {
+      if (cell === th) break;
+      if (window.getComputedStyle(cell).position === 'sticky') {
+        stickyOffset += cell.getBoundingClientRect().width;
+      }
+    }
+    const fallbackOffset = window.innerWidth >= 640 ? 396 : 148;
+    const targetLeft = Math.max(0, th.offsetLeft - Math.round(stickyOffset || fallbackOffset));
+    container.scrollTo({ left: targetLeft, behavior: smooth ? 'smooth' : 'auto' });
+  };
+
+  useEffect(() => {
+    const monthSig = `${monthYear}-${monthIndex0}`;
+    if (hasAutoScrolledRef.current === monthSig) return;
+    hasAutoScrolledRef.current = monthSig;
+    const hasToday = days.some((d) => d.dateKey === todayKey);
+    if (hasToday) {
+      window.requestAnimationFrame(() => scrollToTodayColumn(false));
+    }
+  }, [monthYear, monthIndex0, days, todayKey]);
+
+  const startEditingCell = (
+    groupId: string,
+    rowId: string,
+    cellKey: string,
+    currentVal: string
+  ) => {
+    setEditingCell({ groupId, rowId, cellKey });
+    setCellDraft(currentVal);
+  };
+
+  const commitCellEdit = () => {
+    if (!editingCell) return;
+    onSetCell(
+      editingCell.groupId,
+      editingCell.rowId,
+      editingCell.cellKey,
+      cellDraft
+    );
+    setEditingCell(null);
+  };
+
+  const handleCreateGroup = (e: FormEvent) => {
+    e.preventDefault();
+    const label = newGroupLabel.trim();
+    if (!label) return;
+    onAddGroup(newGroupEmoji, label, newGroupColor);
+    setNewGroupLabel('');
+    setAddingGroup(false);
+  };
+
+  const hasTodayInMonth = days.some((d) => d.dateKey === todayKey);
+
+  return (
+    <div data-testid="monthly-matrix-view" className="min-w-0 max-w-full space-y-3">
+      {/* Compact toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-[#656C67]">
+          Toca cualquier celda para escribir. Desliza a la derecha para recorrer todo el mes.
+        </p>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {hasTodayInMonth ? (
+            <button
+              type="button"
+              data-testid="matrix-jump-today-btn"
+              onClick={() => scrollToTodayColumn(true)}
+              className="min-h-[34px] inline-flex items-center gap-1.5 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-3 text-xs font-medium text-[#2F4A39] cursor-pointer whitespace-nowrap"
+            >
+              <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Ir a hoy</span>
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            data-testid="matrix-add-group-toggle"
+            onClick={() => setAddingGroup((prev) => !prev)}
+            className="min-h-[34px] inline-flex items-center gap-1.5 rounded-full bg-[#6B8E78] hover:bg-[#587864] text-white px-3 text-xs font-medium cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Nuevo grupo</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Inline group creator */}
+      {addingGroup ? (
+        <form
+          onSubmit={handleCreateGroup}
+          data-testid="matrix-add-group-form"
+          className="rounded-2xl bg-[#FAF8F4] border border-[#E2DDD2] p-3 flex flex-wrap items-center gap-2.5"
+        >
+          <select
+            aria-label="Emoji del grupo"
+            value={newGroupEmoji}
+            onChange={(e) => setNewGroupEmoji(e.target.value)}
+            className="min-h-[36px] rounded-xl border border-[#DFD8C8] bg-white px-2 text-base cursor-pointer"
+          >
+            {QUICK_EMOJIS.map((em) => (
+              <option key={em} value={em}>
+                {em}
+              </option>
+            ))}
+          </select>
+
+          <input
+            type="text"
+            data-testid="matrix-new-group-input"
+            value={newGroupLabel}
+            onChange={(e) => setNewGroupLabel(e.target.value)}
+            placeholder="Nombre (ej. UBERBAU, Salud, MeFo)..."
+            className="flex-1 min-w-[160px] min-h-[36px] rounded-xl border border-[#DFD8C8] bg-white px-3 text-xs text-[#2D312E] placeholder:text-[#A39E93] focus:outline-none focus:border-[#6B8E78]"
+          />
+
+          <div
+            className="inline-flex items-center gap-1.5 px-1"
+            role="group"
+            aria-label="Color de barra separadora"
+          >
+            {MATRIX_ACCENT_ORDER.map((c) => (
+              <button
+                key={c}
+                type="button"
+                title={ACCENT_STYLES[c].label}
+                aria-label={`Color ${ACCENT_STYLES[c].label}`}
+                aria-pressed={newGroupColor === c}
+                onClick={() => setNewGroupColor(c)}
+                className={`w-5 h-5 rounded-full cursor-pointer transition-transform ${
+                  newGroupColor === c
+                    ? 'scale-115 ring-2 ring-offset-1 ring-[#2D312E]/50'
+                    : 'opacity-75 hover:opacity-100'
+                }`}
+                style={{ backgroundColor: ACCENT_STYLES[c].dot }}
+              />
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="submit"
+              disabled={!newGroupLabel.trim()}
+              className="min-h-[36px] rounded-full bg-[#6B8E78] hover:bg-[#587864] disabled:opacity-40 text-white text-xs font-medium px-3.5 cursor-pointer whitespace-nowrap"
+            >
+              Crear
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddingGroup(false)}
+              className="min-h-[36px] rounded-full border border-[#DFD8C8] bg-white text-[#4B514D] text-xs px-3 cursor-pointer whitespace-nowrap"
+            >
+              Cancelar
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {/* Horizontal 1-month scrollable matrix */}
+      <div
+        ref={scrollContainerRef}
+        className="relative w-full max-w-full overflow-x-auto rounded-2xl border border-[#E5E1D8] bg-white"
+      >
+        <table
+          data-testid="monthly-matrix-table"
+          className="border-separate border-spacing-0 text-left w-max min-w-full"
+        >
+          <thead>
+            <tr className="bg-[#FAF8F4] text-[11px] font-semibold text-[#4B514D]">
+              <th className="sticky left-0 z-30 bg-[#FAF8F4] border-b border-r border-[#E5E1D8] px-3 py-2.5 w-[148px] max-w-[148px] min-w-[148px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px]">
+                Proyecto / Área
+              </th>
+              <th className="sm:sticky sm:left-[172px] sm:z-20 bg-[#FBF3D6] border-b border-r border-[#E5E1D8] px-2.5 py-2.5 w-[112px] max-w-[112px] min-w-[112px] text-center text-[#5C450A]">
+                ASAP
+              </th>
+              <th className="sm:sticky sm:left-[284px] sm:z-20 bg-[#ECF2EE] border-b border-r border-[#DFD8C8] px-2.5 py-2.5 w-[112px] max-w-[112px] min-w-[112px] text-center text-[#2F4A39]">
+                Relax
+              </th>
+              {days.map((day) => {
+                const isToday = day.dateKey === todayKey;
+                return (
+                  <th
+                    key={day.dateKey}
+                    ref={isToday ? todayHeaderRef : undefined}
+                    data-matrix-day-col={day.dateKey}
+                    className={`border-b border-r border-[#EDE9DF] px-1.5 py-2 w-[92px] max-w-[92px] min-w-[92px] text-center font-mono tabular-nums ${
+                      isToday
+                        ? 'bg-[#6B8E78] text-white'
+                        : day.isWeekend
+                          ? 'bg-[#F2EFE7] text-[#656C67]'
+                          : 'bg-[#FAF8F4] text-[#2D312E]'
+                    }`}
+                  >
+                    <span className="block text-[9.5px] font-sans font-medium uppercase opacity-80 leading-none">
+                      {day.weekdayInitial}
+                    </span>
+                    <span className="block text-xs font-semibold leading-tight mt-0.5">
+                      {day.dayNumber}
+                    </span>
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+
+          <tbody>
+            {matrix.groups.flatMap((group) => {
+              const accent = ACCENT_STYLES[group.color] ?? ACCENT_STYLES.sage;
+              const colCount = 3 + days.length;
+
+              const rowEls = group.rows.map((row, rowIdx) => {
+                const isFirstRow = rowIdx === 0;
+                const renderCell = (cellKey: string, extraClass = '') => {
+                  const value = row.cells[cellKey] ?? '';
+                  const isEditing =
+                    editingCell?.groupId === group.id &&
+                    editingCell.rowId === row.id &&
+                    editingCell.cellKey === cellKey;
+                  const isToday = cellKey === todayKey;
+
+                  return (
+                    <td
+                      key={cellKey}
+                      data-matrix-cell={`${group.id}:${row.id}:${cellKey}`}
+                      onClick={() => {
+                        if (!isEditing) {
+                          startEditingCell(group.id, row.id, cellKey, value);
+                        }
+                      }}
+                      className={`align-top border-r border-b border-[#EDE9DF] p-0 cursor-text transition-colors ${
+                        isToday ? 'bg-[#F5F8F6]' : ''
+                      } ${extraClass}`}
+                    >
+                      {isEditing ? (
+                        <textarea
+                          autoFocus
+                          rows={2}
+                          value={cellDraft}
+                          onChange={(e) => setCellDraft(e.target.value)}
+                          onBlur={commitCellEdit}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              setEditingCell(null);
+                            } else if (e.key === 'Enter' && !e.shiftKey) {
+                              e.preventDefault();
+                              commitCellEdit();
+                            }
+                          }}
+                          className="w-full h-full min-h-[46px] resize-none bg-white px-2 py-1.5 text-[11.5px] leading-snug text-[#2D312E] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#6B8E78]"
+                        />
+                      ) : (
+                        <div className="min-h-[46px] px-2 py-1.5 text-[11.5px] leading-snug text-[#2D312E] whitespace-pre-wrap break-words hover:bg-[#FAF8F4]/90">
+                          {value ? (
+                            value
+                          ) : (
+                            <span className="sr-only">Vacío</span>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                  );
+                };
+
+                return (
+                  <tr key={row.id} data-matrix-row={`${group.id}:${row.id}`}>
+                    {/* Sticky left group label / row actions */}
+                    <td className="sticky left-0 z-10 bg-white border-r border-b border-[#E5E1D8] px-2.5 py-1.5 align-top w-[148px] max-w-[148px] min-w-[148px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px]">
+                      {isFirstRow ? (
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-sm shrink-0" aria-hidden="true">
+                              {group.emoji}
+                            </span>
+                            <input
+                              type="text"
+                              aria-label={`Nombre del grupo ${group.label}`}
+                              value={group.label}
+                              onChange={(e) =>
+                                onUpdateGroup(group.id, { label: e.target.value })
+                              }
+                              className="flex-1 min-w-0 bg-transparent text-xs font-semibold text-[#2D312E] focus:outline-none focus:underline underline-offset-2"
+                            />
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onAddRow(group.id)}
+                              title={`Añadir fila en ${group.label}`}
+                              className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#466351] hover:text-[#2D312E] cursor-pointer"
+                            >
+                              <Plus className="w-2.5 h-2.5" aria-hidden="true" />
+                              <span>Fila</span>
+                            </button>
+                            {matrix.groups.length > 1 ? (
+                              <button
+                                type="button"
+                                onClick={() => onRemoveGroup(group.id)}
+                                title={`Eliminar grupo ${group.label}`}
+                                aria-label={`Eliminar grupo ${group.label}`}
+                                className="inline-flex items-center text-[10px] text-[#8A8F8B] hover:text-[#9A422B] cursor-pointer ml-auto"
+                              >
+                                <Trash2 className="w-3 h-3" aria-hidden="true" />
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-end min-h-[34px]">
+                          <button
+                            type="button"
+                            onClick={() => onRemoveRow(group.id, row.id)}
+                            title="Quitar fila"
+                            aria-label={`Quitar fila ${rowIdx + 1} de ${group.label}`}
+                            className="p-1 rounded-full text-[#A39E93] hover:text-[#9A422B] cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
+                    </td>
+
+                    {/* ASAP column */}
+                    {renderCell(
+                      'asap',
+                      'sm:sticky sm:left-[172px] sm:z-10 bg-white w-[112px] max-w-[112px] min-w-[112px]'
+                    )}
+
+                    {/* Relax column */}
+                    {renderCell(
+                      'relax',
+                      'sm:sticky sm:left-[284px] sm:z-10 bg-white border-r-[#DFD8C8] w-[112px] max-w-[112px] min-w-[112px]'
+                    )}
+
+                    {/* Full month day columns */}
+                    {days.map((day) =>
+                      renderCell(
+                        day.dateKey,
+                        `w-[92px] min-w-[92px] ${
+                          day.isWeekend && day.dateKey !== todayKey
+                            ? 'bg-[#FAF8F4]/70'
+                            : ''
+                        }`
+                      )
+                    )}
+                  </tr>
+                );
+              });
+
+              const dividerEl = (
+                <tr key={`${group.id}-divider`} aria-hidden="true">
+                  <td colSpan={colCount} className={`h-2 p-0 ${accent.bar} opacity-75`} />
+                </tr>
+              );
+
+              return [...rowEls, dividerEl];
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

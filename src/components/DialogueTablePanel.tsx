@@ -70,10 +70,12 @@ export function DialogueTablePanel({
     };
   }, []);
 
-  const translateRowText = async (rowId: string, text: string) => {
+  const translateRowText = async (rowId: string, text: string, attempt = 0) => {
     const trimmed = text.trim();
-    const seq = (requestSeqRef.current[rowId] ?? 0) + 1;
-    requestSeqRef.current[rowId] = seq;
+    const seq = attempt === 0 ? (requestSeqRef.current[rowId] ?? 0) + 1 : requestSeqRef.current[rowId] ?? 1;
+    if (attempt === 0) {
+      requestSeqRef.current[rowId] = seq;
+    }
 
     if (abortControllersRef.current[rowId]) {
       abortControllersRef.current[rowId].abort();
@@ -108,7 +110,9 @@ export function DialogueTablePanel({
     const timeoutId = window.setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, 35000);
+    }, 45000);
+
+    let shouldRetry = false;
 
     try {
       const res = await fetch('/api/translate', {
@@ -117,21 +121,50 @@ export function DialogueTablePanel({
         body: JSON.stringify({ text: trimmed }),
         signal: controller.signal,
       });
-      const data = (await res.json()) as { translation?: string; error?: string };
+
+      const rawBody = await res.text();
+      let data: { translation?: string; error?: string } = {};
+      if (rawBody) {
+        try {
+          data = JSON.parse(rawBody) as { translation?: string; error?: string };
+        } catch {
+          data = {};
+        }
+      }
 
       if (requestSeqRef.current[rowId] !== seq) return;
 
       if (!res.ok) {
+        if (attempt === 0 && (res.status === 502 || res.status === 503 || res.status === 504)) {
+          shouldRetry = true;
+        } else {
+          setErrorById((prev) => ({
+            ...prev,
+            [rowId]:
+              data.error ||
+              (res.status >= 500
+                ? 'El servicio de traducción está ocupado. Intenta de nuevo.'
+                : 'No se pudo traducir esta fila.'),
+          }));
+        }
+        return;
+      }
+
+      if (typeof data.translation !== 'string' || !data.translation.trim()) {
         setErrorById((prev) => ({
           ...prev,
-          [rowId]: data.error || 'No se pudo traducir esta fila.',
+          [rowId]: 'La respuesta de traducción llegó vacía. Intenta de nuevo.',
         }));
         return;
       }
 
-      onSetTranslation(rowId, data.translation ?? '');
+      onSetTranslation(rowId, data.translation);
     } catch {
       if (requestSeqRef.current[rowId] !== seq) return;
+      if (attempt === 0 && !timedOut) {
+        shouldRetry = true;
+        return;
+      }
       setErrorById((prev) => ({
         ...prev,
         [rowId]: timedOut
@@ -143,7 +176,13 @@ export function DialogueTablePanel({
       if (abortControllersRef.current[rowId] === controller) {
         delete abortControllersRef.current[rowId];
       }
-      if (requestSeqRef.current[rowId] === seq) {
+      if (shouldRetry && requestSeqRef.current[rowId] === seq) {
+        timersRef.current[rowId] = window.setTimeout(() => {
+          if (requestSeqRef.current[rowId] === seq) {
+            void translateRowText(rowId, text, 1);
+          }
+        }, 800);
+      } else if (requestSeqRef.current[rowId] === seq) {
         setTranslatingIds((prev) => {
           const next = { ...prev };
           delete next[rowId];

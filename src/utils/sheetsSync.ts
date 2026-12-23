@@ -48,6 +48,7 @@ import { SundayChecklistItem } from './sundayChecklist';
 export interface SheetsSyncConfig {
   endpointUrl: string;
   token: string;
+  sheetUrl?: string;
   autoPushEnabled: boolean;
   lastPushISO: string | null;
   lastPullISO: string | null;
@@ -83,6 +84,7 @@ export function createDefaultSheetsSyncConfig(): SheetsSyncConfig {
   return {
     endpointUrl: '',
     token: '',
+    sheetUrl: '',
     autoPushEnabled: true,
     lastPushISO: null,
     lastPullISO: null,
@@ -100,6 +102,21 @@ export function isValidAppsScriptUrl(rawUrl: string): boolean {
       host === 'script.google.com' || host === 'script.googleusercontent.com';
     if (!isGoogleScriptHost) return false;
     return parsed.pathname.startsWith('/macros/');
+  } catch {
+    return false;
+  }
+}
+
+export function isValidGoogleSheetUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    return (
+      parsed.hostname.toLowerCase() === 'docs.google.com' &&
+      parsed.pathname.startsWith('/spreadsheets/')
+    );
   } catch {
     return false;
   }
@@ -137,6 +154,10 @@ export function sanitizeSheetsSyncConfig(raw: unknown): SheetsSyncConfig {
     endpointUrl:
       typeof obj.endpointUrl === 'string' ? obj.endpointUrl.trim() : '',
     token: typeof obj.token === 'string' ? obj.token.trim() : '',
+    sheetUrl:
+      typeof obj.sheetUrl === 'string' && isValidGoogleSheetUrl(obj.sheetUrl)
+        ? obj.sheetUrl.trim()
+        : '',
     autoPushEnabled:
       typeof obj.autoPushEnabled === 'boolean'
         ? obj.autoPushEnabled
@@ -502,11 +523,13 @@ function doPost(e) {
 
     try {
       const ss = SpreadsheetApp.getActiveSpreadsheet();
+      const spreadsheetUrl = ss.getUrl();
       if (action === 'ping') {
         ensureSheet_(ss, STATE_SHEET);
         return jsonResponse_({
           ok: true,
           message: 'Conexión verificada con ' + ss.getName(),
+          spreadsheetUrl: spreadsheetUrl,
           serverTimeISO: new Date().toISOString(),
         });
       }
@@ -519,17 +542,27 @@ function doPost(e) {
         const nowISO = String(body.updatedAtISO || new Date().toISOString());
         saveRawState_(ss, state, nowISO);
         writeReadableSheets_(ss, state, nowISO);
-        return jsonResponse_({ ok: true, updatedAtISO: nowISO });
+        return jsonResponse_({
+          ok: true,
+          updatedAtISO: nowISO,
+          spreadsheetUrl: spreadsheetUrl,
+        });
       }
 
       if (action === 'pull') {
         const saved = loadRawState_(ss);
         if (!saved) {
-          return jsonResponse_({ ok: true, empty: true, state: null });
+          return jsonResponse_({
+            ok: true,
+            empty: true,
+            state: null,
+            spreadsheetUrl: spreadsheetUrl,
+          });
         }
         return jsonResponse_({
           ok: true,
           updatedAtISO: saved.updatedAtISO,
+          spreadsheetUrl: spreadsheetUrl,
           state: saved.state,
         });
       }
@@ -753,6 +786,7 @@ export async function pingSheetsEndpoint(config: SheetsSyncConfig): Promise<{
   ok: boolean;
   message: string;
   serverTimeISO?: string;
+  spreadsheetUrl?: string;
 }> {
   if (!isValidAppsScriptUrl(config.endpointUrl)) {
     return {
@@ -779,6 +813,10 @@ export async function pingSheetsEndpoint(config: SheetsSyncConfig): Promise<{
             : 'No se pudo validar la conexión.',
       };
     }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
     return {
       ok: true,
       message:
@@ -787,6 +825,7 @@ export async function pingSheetsEndpoint(config: SheetsSyncConfig): Promise<{
           : 'Conexión exitosa con Google Sheets.',
       serverTimeISO:
         typeof data.serverTimeISO === 'string' ? data.serverTimeISO : undefined,
+      spreadsheetUrl,
     };
   } catch (err) {
     return {
@@ -806,6 +845,7 @@ export async function pushSnapshotToSheets(
   ok: boolean;
   message: string;
   updatedAtISO?: string;
+  spreadsheetUrl?: string;
 }> {
   if (!isSheetsSyncConfigured(config)) {
     return { ok: false, message: 'Configura enlace y token antes de sincronizar.' };
@@ -823,6 +863,10 @@ export async function pushSnapshotToSheets(
             : 'Error al guardar en Google Sheets.',
       };
     }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
     return {
       ok: true,
       message: 'Cambios guardados en Google Sheets.',
@@ -830,6 +874,7 @@ export async function pushSnapshotToSheets(
         typeof data.updatedAtISO === 'string'
           ? data.updatedAtISO
           : snapshot.updatedAtISO,
+      spreadsheetUrl,
     };
   } catch (err) {
     return {
@@ -850,6 +895,7 @@ export async function pullSnapshotFromSheets(
   message: string;
   snapshot?: AnclaSyncSnapshot;
   updatedAtISO?: string;
+  spreadsheetUrl?: string;
 }> {
   if (!isSheetsSyncConfigured(config)) {
     return { ok: false, message: 'Configura enlace y token antes de leer la hoja.' };
@@ -867,10 +913,15 @@ export async function pullSnapshotFromSheets(
             : 'No se pudo leer desde Google Sheets.',
       };
     }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
     if (data.empty || !data.state) {
       return {
         ok: false,
         message: 'La hoja aún no tiene datos guardados de ANCLA.',
+        spreadsheetUrl,
       };
     }
     const sanitized = sanitizeImportedSyncState(data.state, todayKey);
@@ -878,6 +929,7 @@ export async function pullSnapshotFromSheets(
       return {
         ok: false,
         message: 'El respaldo guardado en la hoja no tiene un formato válido.',
+        spreadsheetUrl,
       };
     }
     return {
@@ -888,6 +940,7 @@ export async function pullSnapshotFromSheets(
         typeof data.updatedAtISO === 'string'
           ? data.updatedAtISO
           : sanitized.updatedAtISO,
+      spreadsheetUrl,
     };
   } catch (err) {
     return {

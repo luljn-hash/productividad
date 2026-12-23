@@ -227,7 +227,8 @@ html.dark .bg-\[\#FAF0EC\] {
 html.dark .border-\[\#E4C2B7\] {
   border-color: #6B4237;
 }
-html.dark .text-\[\#7A3220\] {
+html.dark .text-\[\#7A3220\],
+html.dark .text-\[\#9A422B\] {
   color: #F2B8A6;
 }
 html.dark .hover\:text-\[\#2D312E\]:hover {

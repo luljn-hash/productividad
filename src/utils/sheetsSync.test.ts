@@ -13,6 +13,7 @@ import {
   generateSecureToken,
   isSheetsSyncConfigured,
   isValidAppsScriptUrl,
+  isValidGoogleSheetUrl,
   sanitizeImportedSyncState,
   sanitizeSheetsSyncConfig,
   unchunkJsonString,
@@ -135,6 +136,30 @@ test('buildAppsScriptCode embeds escaped token and required sheet tabs and safeg
   assert.ok(code.includes("'Guion_PT_ES'"));
   assert.ok(!code.includes(`SECRET_TOKEN === 'ancla_tok`));
   assert.ok(!code.includes(`SECRET_TOKEN === '${SHEETS_TOKEN_PLACEHOLDER}'`));
+  assert.ok(code.includes('spreadsheetUrl: spreadsheetUrl'));
+});
+
+test('isValidGoogleSheetUrl accepts only https docs.google.com/spreadsheets URLs', () => {
+  assert.equal(
+    isValidGoogleSheetUrl('https://docs.google.com/spreadsheets/d/abc123/edit'),
+    true
+  );
+  assert.equal(isValidGoogleSheetUrl('http://docs.google.com/spreadsheets/d/abc/edit'), false);
+  assert.equal(isValidGoogleSheetUrl('https://evil.example/spreadsheets/d/abc'), false);
+  assert.equal(isValidGoogleSheetUrl('javascript:alert(1)'), false);
+  assert.equal(isValidGoogleSheetUrl(''), false);
+
+  const sanitized = sanitizeSheetsSyncConfig({
+    endpointUrl: 'https://script.google.com/macros/s/test/exec',
+    token: 'ancla_1234567890',
+    sheetUrl: 'https://docs.google.com/spreadsheets/d/xyz/edit',
+  });
+  assert.equal(sanitized.sheetUrl, 'https://docs.google.com/spreadsheets/d/xyz/edit');
+
+  const stripped = sanitizeSheetsSyncConfig({
+    sheetUrl: 'https://evil.example/spreadsheets/d/xyz',
+  });
+  assert.equal(stripped.sheetUrl, '');
 });
 
 test('sanitizeSheetsSyncConfig and sanitizeImportedSyncState clean invalid entries', () => {

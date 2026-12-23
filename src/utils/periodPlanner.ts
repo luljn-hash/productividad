@@ -4,11 +4,52 @@ export interface PlannerTaskItem {
   done: boolean;
 }
 
+export type MatrixAccentColor =
+  | 'sage'
+  | 'sky'
+  | 'lavender'
+  | 'amber'
+  | 'terracotta'
+  | 'stone';
+
+export const MATRIX_ACCENT_ORDER: ReadonlyArray<MatrixAccentColor> = [
+  'sage',
+  'sky',
+  'lavender',
+  'amber',
+  'terracotta',
+  'stone',
+];
+
+export interface MonthlyMatrixRow {
+  id: string;
+  /** Cell text keyed by 'asap', 'relax', or local date 'YYYY-MM-DD' */
+  cells: Record<string, string>;
+}
+
+export interface MonthlyMatrixGroup {
+  id: string;
+  emoji: string;
+  label: string;
+  color: MatrixAccentColor;
+  rows: MonthlyMatrixRow[];
+}
+
+export interface MonthlyMatrixState {
+  groups: MonthlyMatrixGroup[];
+}
+
+export type MonthlyViewMode = 'calendar' | 'matrix';
+
 export interface PeriodPlannerState {
   /** Tasks keyed by local date YYYY-MM-DD — shared between Weekly and Monthly views */
   byDate: Record<string, PlannerTaskItem[]>;
   /** Extra priorities keyed by YYYY-MM */
   monthPriorities: Record<string, PlannerTaskItem[]>;
+  /** Horizontal spreadsheet-style monthly matrix grouped by category/project */
+  matrix?: MonthlyMatrixState;
+  /** Last chosen sub-view inside the Monthly planner */
+  preferredMonthlyView?: MonthlyViewMode;
 }
 
 export const WEEKDAY_LABELS_SHORT_ES = [
@@ -46,8 +87,61 @@ export const MONTH_LABELS_ES = [
   'Diciembre',
 ] as const;
 
+export function createDefaultMonthlyMatrix(): MonthlyMatrixState {
+  return {
+    groups: [
+      {
+        id: 'grp-focus',
+        emoji: '🍅',
+        label: 'Enfoque',
+        color: 'sage',
+        rows: [{ id: 'row-focus-1', cells: {} }],
+      },
+      {
+        id: 'grp-key',
+        emoji: '🔑',
+        label: 'Clave',
+        color: 'amber',
+        rows: [{ id: 'row-key-1', cells: {} }],
+      },
+      {
+        id: 'grp-home',
+        emoji: '🏠',
+        label: 'Casa',
+        color: 'sky',
+        rows: [
+          { id: 'row-home-1', cells: {} },
+          { id: 'row-home-2', cells: {} },
+        ],
+      },
+      {
+        id: 'grp-projects',
+        emoji: '🌎',
+        label: 'Proyectos',
+        color: 'lavender',
+        rows: [
+          { id: 'row-proj-1', cells: {} },
+          { id: 'row-proj-2', cells: {} },
+        ],
+      },
+      {
+        id: 'grp-personal',
+        emoji: '📸',
+        label: 'Personal',
+        color: 'terracotta',
+        rows: [{ id: 'row-pers-1', cells: {} }],
+      },
+    ],
+  };
+}
+
 export function createEmptyPeriodPlannerState(): PeriodPlannerState {
-  return { byDate: {}, monthPriorities: {} };
+  return {
+    byDate: {},
+    monthPriorities: {},
+    matrix: createDefaultMonthlyMatrix(),
+    preferredMonthlyView: 'calendar',
+  };
 }
 
 export function formatLocalDateKey(date: Date): string {
@@ -166,6 +260,61 @@ function sanitizeTaskList(raw: unknown): PlannerTaskItem[] {
     .map((item) => ({ id: item.id, text: item.text, done: item.done }));
 }
 
+const VALID_MATRIX_COLORS = new Set<string>(MATRIX_ACCENT_ORDER);
+
+function isValidMatrixCellKey(key: string): boolean {
+  return key === 'asap' || key === 'relax' || /^\d{4}-\d{2}-\d{2}$/.test(key);
+}
+
+export function sanitizeMonthlyMatrix(raw: unknown): MonthlyMatrixState {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return createDefaultMonthlyMatrix();
+  }
+  const obj = raw as { groups?: unknown };
+  if (!Array.isArray(obj.groups) || obj.groups.length === 0) {
+    return createDefaultMonthlyMatrix();
+  }
+
+  const groups: MonthlyMatrixGroup[] = [];
+  for (const rawGroup of obj.groups) {
+    if (!rawGroup || typeof rawGroup !== 'object' || Array.isArray(rawGroup)) continue;
+    const g = rawGroup as Partial<MonthlyMatrixGroup>;
+    if (typeof g.id !== 'string' || !g.id.trim()) continue;
+    const color: MatrixAccentColor =
+      typeof g.color === 'string' && VALID_MATRIX_COLORS.has(g.color)
+        ? (g.color as MatrixAccentColor)
+        : 'sage';
+    const rawRows = Array.isArray(g.rows) ? g.rows : [];
+    const rows: MonthlyMatrixRow[] = [];
+    for (const rawRow of rawRows) {
+      if (!rawRow || typeof rawRow !== 'object' || Array.isArray(rawRow)) continue;
+      const r = rawRow as Partial<MonthlyMatrixRow>;
+      if (typeof r.id !== 'string' || !r.id.trim()) continue;
+      const cells: Record<string, string> = {};
+      if (r.cells && typeof r.cells === 'object' && !Array.isArray(r.cells)) {
+        for (const [ck, cv] of Object.entries(r.cells)) {
+          if (isValidMatrixCellKey(ck) && typeof cv === 'string' && cv.trim()) {
+            cells[ck] = cv;
+          }
+        }
+      }
+      rows.push({ id: r.id, cells });
+    }
+    if (rows.length === 0) {
+      rows.push({ id: `${g.id}-r1`, cells: {} });
+    }
+    groups.push({
+      id: g.id,
+      emoji: typeof g.emoji === 'string' ? g.emoji.slice(0, 4) : '•',
+      label: typeof g.label === 'string' ? g.label.trim() || 'Grupo' : 'Grupo',
+      color,
+      rows,
+    });
+  }
+
+  return groups.length > 0 ? { groups } : createDefaultMonthlyMatrix();
+}
+
 export function sanitizePeriodPlannerState(raw: unknown): PeriodPlannerState {
   const empty = createEmptyPeriodPlannerState();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return empty;
@@ -191,7 +340,43 @@ export function sanitizePeriodPlannerState(raw: unknown): PeriodPlannerState {
     }
   }
 
+  empty.matrix = obj.matrix
+    ? sanitizeMonthlyMatrix(obj.matrix)
+    : createDefaultMonthlyMatrix();
+  empty.preferredMonthlyView =
+    obj.preferredMonthlyView === 'matrix' ? 'matrix' : 'calendar';
+
   return empty;
+}
+
+export interface MonthDayDescriptor {
+  dateKey: string;
+  dayNumber: number;
+  weekdayInitial: string;
+  weekdayShort: string;
+  isWeekend: boolean;
+}
+
+export function getDaysInMonthDescriptors(
+  year: number,
+  monthIndex0: number
+): MonthDayDescriptor[] {
+  const lastDay = new Date(year, monthIndex0 + 1, 0).getDate();
+  const out: MonthDayDescriptor[] = [];
+  for (let d = 1; d <= lastDay; d += 1) {
+    const dt = new Date(year, monthIndex0, d);
+    const jsDay = dt.getDay(); // 0=Sun..6=Sat
+    const monIdx = jsDay === 0 ? 6 : jsDay - 1;
+    const weekdayShort = WEEKDAY_LABELS_SHORT_ES[monIdx];
+    out.push({
+      dateKey: formatLocalDateKey(dt),
+      dayNumber: d,
+      weekdayInitial: weekdayShort.slice(0, 1),
+      weekdayShort,
+      isWeekend: jsDay === 0 || jsDay === 6,
+    });
+  }
+  return out;
 }
 
 function makeTaskId(prefix: string): string {
@@ -309,3 +494,150 @@ export function removeMonthPriority(
   }
   return { ...state, monthPriorities: nextMap };
 }
+
+function getEffectiveMatrix(state: PeriodPlannerState): MonthlyMatrixState {
+  return state.matrix && state.matrix.groups.length > 0
+    ? state.matrix
+    : createDefaultMonthlyMatrix();
+}
+
+export function setMatrixCellValue(
+  state: PeriodPlannerState,
+  groupId: string,
+  rowId: string,
+  cellKey: string,
+  value: string
+): PeriodPlannerState {
+  if (!isValidMatrixCellKey(cellKey)) return state;
+  const matrix = getEffectiveMatrix(state);
+  const trimmed = value.trim();
+  const groups = matrix.groups.map((group) => {
+    if (group.id !== groupId) return group;
+    return {
+      ...group,
+      rows: group.rows.map((row) => {
+        if (row.id !== rowId) return row;
+        const nextCells = { ...row.cells };
+        if (trimmed) {
+          nextCells[cellKey] = value;
+        } else {
+          delete nextCells[cellKey];
+        }
+        return { ...row, cells: nextCells };
+      }),
+    };
+  });
+  return { ...state, matrix: { groups } };
+}
+
+export function addMatrixGroup(
+  state: PeriodPlannerState,
+  emoji: string,
+  label: string,
+  color: MatrixAccentColor = 'sage',
+  id?: string
+): PeriodPlannerState {
+  const cleanLabel = label.trim();
+  if (!cleanLabel) return state;
+  const matrix = getEffectiveMatrix(state);
+  const groupId = id?.trim() || makeTaskId('grp');
+  const nextGroup: MonthlyMatrixGroup = {
+    id: groupId,
+    emoji: emoji.trim().slice(0, 4) || '•',
+    label: cleanLabel,
+    color,
+    rows: [{ id: makeTaskId('mrow'), cells: {} }],
+  };
+  return { ...state, matrix: { groups: [...matrix.groups, nextGroup] } };
+}
+
+export function updateMatrixGroup(
+  state: PeriodPlannerState,
+  groupId: string,
+  patch: Partial<Pick<MonthlyMatrixGroup, 'emoji' | 'label' | 'color'>>
+): PeriodPlannerState {
+  const matrix = getEffectiveMatrix(state);
+  return {
+    ...state,
+    matrix: {
+      groups: matrix.groups.map((group) =>
+        group.id === groupId
+          ? {
+              ...group,
+              ...(typeof patch.emoji === 'string'
+                ? { emoji: patch.emoji.trim().slice(0, 4) || '•' }
+                : {}),
+              ...(typeof patch.label === 'string'
+                ? { label: patch.label.trim() || group.label }
+                : {}),
+              ...(patch.color ? { color: patch.color } : {}),
+            }
+          : group
+      ),
+    },
+  };
+}
+
+export function removeMatrixGroup(
+  state: PeriodPlannerState,
+  groupId: string
+): PeriodPlannerState {
+  const matrix = getEffectiveMatrix(state);
+  if (matrix.groups.length <= 1) return state;
+  return {
+    ...state,
+    matrix: { groups: matrix.groups.filter((group) => group.id !== groupId) },
+  };
+}
+
+export function addMatrixRow(
+  state: PeriodPlannerState,
+  groupId: string,
+  rowId?: string
+): PeriodPlannerState {
+  const matrix = getEffectiveMatrix(state);
+  return {
+    ...state,
+    matrix: {
+      groups: matrix.groups.map((group) =>
+        group.id === groupId
+          ? {
+              ...group,
+              rows: [
+                ...group.rows,
+                { id: rowId?.trim() || makeTaskId('mrow'), cells: {} },
+              ],
+            }
+          : group
+      ),
+    },
+  };
+}
+
+export function removeMatrixRow(
+  state: PeriodPlannerState,
+  groupId: string,
+  rowId: string
+): PeriodPlannerState {
+  const matrix = getEffectiveMatrix(state);
+  return {
+    ...state,
+    matrix: {
+      groups: matrix.groups.map((group) => {
+        if (group.id !== groupId || group.rows.length <= 1) return group;
+        return {
+          ...group,
+          rows: group.rows.filter((row) => row.id !== rowId),
+        };
+      }),
+    },
+  };
+}
+
+export function setPreferredMonthlyView(
+  state: PeriodPlannerState,
+  view: MonthlyViewMode
+): PeriodPlannerState {
+  return { ...state, preferredMonthlyView: view };
+}
+

@@ -6,6 +6,7 @@ import {
   GripVertical,
   MoreHorizontal,
   SlidersHorizontal,
+  Target,
   Timer,
 } from 'lucide-react';
 import { formatTime12Hour } from '../utils/anclaLogic';
@@ -35,6 +36,10 @@ interface DayPlannerProps {
   onSendToPomodoro: (slotKey: string, text: string, mode?: PlannerEnergyMode) => void;
   onPushForward30Min: (slots: string[], currentSlotKey: string) => void;
   onReorderRows: (orderedKeys: string[], fromKey: string, toKey: string) => void;
+  mainObjectiveText?: string;
+  secondaryGoals?: ReadonlyArray<{ id: string; text: string; done: boolean }>;
+  onSetAsMainGoal?: (slotKey: string, text: string) => void;
+  onSetAsSecondaryGoal?: (slotKey: string, text: string, targetIndex: 0 | 1 | 2) => void;
 }
 
 export function DayPlanner({
@@ -48,6 +53,10 @@ export function DayPlanner({
   onSendToPomodoro,
   onPushForward30Min,
   onReorderRows,
+  mainObjectiveText = '',
+  secondaryGoals = [],
+  onSetAsMainGoal,
+  onSetAsSecondaryGoal,
 }: DayPlannerProps) {
   const [showFullDay, setShowFullDay] = useState(false);
   const [showAllModesMenu, setShowAllModesMenu] = useState(false);
@@ -163,6 +172,18 @@ export function DayPlanner({
     const isRowMenuVisible = showAllModesMenu || openRowMenuKey === rowKey;
     const isFullSwitchExpanded = editingModeKey === rowKey || showAllModesMenu;
     const showQuickDots = !entry.mode && !isFullSwitchExpanded;
+    const trimmedText = entry.text.trim();
+    const isMainGoalMatch =
+      hasText &&
+      mainObjectiveText.trim().length > 0 &&
+      mainObjectiveText.trim().toLowerCase() === trimmedText.toLowerCase();
+    const matchedSecondaryIdx = hasText
+      ? secondaryGoals.findIndex(
+          (g) =>
+            g.text.trim().length > 0 &&
+            g.text.trim().toLowerCase() === trimmedText.toLowerCase()
+        )
+      : -1;
 
     const label =
       isSpecial === 'today'
@@ -285,6 +306,25 @@ export function DayPlanner({
             }`}
           />
 
+          {isMainGoalMatch ? (
+            <span
+              data-testid={`planner-main-badge-${rowKey}`}
+              title="Objetivo principal de hoy"
+              className="inline-flex items-center gap-0.5 rounded-full bg-[#6B8E78] text-white px-1.5 py-0.5 text-[9.5px] font-semibold shrink-0 whitespace-nowrap"
+            >
+              <Target className="w-2.5 h-2.5" aria-hidden="true" />
+              <span>Meta</span>
+            </span>
+          ) : matchedSecondaryIdx >= 0 ? (
+            <span
+              data-testid={`planner-sec-badge-${rowKey}`}
+              title={`Objetivo secundario ${matchedSecondaryIdx + 1}`}
+              className="inline-flex items-center rounded-full bg-[#ECF2EE] border border-[#C9D9CE] text-[#2F4A39] px-1.5 py-0.5 text-[9.5px] font-semibold shrink-0 whitespace-nowrap"
+            >
+              S{matchedSecondaryIdx + 1}
+            </span>
+          ) : null}
+
           {/* Direct 5-dot quick category picker on unassigned rows (1 click -> collapses to labeled pill) */}
           {showQuickDots ? (
             <div
@@ -397,16 +437,67 @@ export function DayPlanner({
           </div>
         ) : null}
 
-        {/* Row action bar: Pomodoro & Duplicar ↓ */}
+        {/* Row action bar: Metas, Pomodoro & Duplicar ↓ */}
         {isRowMenuVisible ? (
           <div
             data-slot-menu={rowKey}
             className="mt-1.5 ml-[42px] mr-1 flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t border-black/5"
           >
+            {hasText && onSetAsMainGoal ? (
+              <button
+                type="button"
+                data-testid={`planner-set-main-${rowKey}`}
+                onClick={() => {
+                  onSetAsMainGoal(rowKey, trimmedText);
+                  setOpenRowMenuKey(null);
+                }}
+                title="Establecer como objetivo principal de hoy"
+                className={`min-h-[26px] inline-flex items-center gap-1 rounded-full border px-2 text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  isMainGoalMatch
+                    ? 'border-[#6B8E78] bg-[#6B8E78] text-white'
+                    : 'border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] text-[#2F4A39]'
+                }`}
+              >
+                <Target className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>Principal</span>
+              </button>
+            ) : null}
+
+            {hasText && onSetAsSecondaryGoal ? (
+              <div
+                role="group"
+                aria-label="Asignar como meta secundaria"
+                className="inline-flex items-center gap-0.5 rounded-full border border-[#DFD8C8] bg-white/80 p-0.5 shrink-0"
+              >
+                {([0, 1, 2] as const).map((idx) => {
+                  const isActive = matchedSecondaryIdx === idx;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      data-testid={`planner-set-sec-${idx + 1}-${rowKey}`}
+                      onClick={() => {
+                        onSetAsSecondaryGoal(rowKey, trimmedText, idx);
+                        setOpenRowMenuKey(null);
+                      }}
+                      title={`Enviar a objetivo secundario ${idx + 1}`}
+                      className={`min-h-[22px] rounded-full px-1.5 text-[9.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        isActive
+                          ? 'bg-[#2D312E] text-[#F7F5F0]'
+                          : 'text-[#4B514D] hover:bg-[#EFECE4]'
+                      }`}
+                    >
+                      Sec {idx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
             {hasText ? (
               <button
                 type="button"
-                onClick={() => onSendToPomodoro(rowKey, entry.text.trim(), entry.mode)}
+                onClick={() => onSendToPomodoro(rowKey, trimmedText, entry.mode)}
                 title="Llevar esta tarea al objetivo del Pomodoro"
                 className="min-h-[26px] inline-flex items-center gap-1 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-2 text-[10px] font-medium text-[#2F4A39] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >

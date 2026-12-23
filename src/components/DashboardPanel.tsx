@@ -19,6 +19,7 @@ import {
   HabitEstablishmentStatus,
   MONTH_NAMES_ES,
   YearlyGoals,
+  buildHabitDailySeries,
   countYearlyGoalsProgress,
   evaluateHabitEstablishment,
   evaluateIndividualHabitEstablishment,
@@ -35,6 +36,11 @@ import {
   formatDurationEs,
   getModeMinutesFromSummary,
 } from '../utils/dayPlanner';
+import {
+  HABIT_COLUMN_META,
+  HABIT_COLUMN_ORDER,
+  HabitColumnsState,
+} from '../utils/habitColumns';
 import { HourlyHabit, PriorityHabit, getLocalDateKey } from '../utils/habitsAndExport';
 
 interface DashboardPanelProps {
@@ -59,9 +65,12 @@ interface DashboardPanelProps {
   onExportFullBackup: () => void;
   onImportFullBackup: (xmlContent: string) => void;
   onShowToast: (message: string) => void;
+  habitColumns?: HabitColumnsState;
 }
 
 type GoalsView = 'monthly' | 'weekly';
+type ChartRangeDays = 7 | 14 | 30;
+type ChartGroupFilter = 'all' | 'priority' | 'hourly' | 'columns';
 
 export function DashboardPanel({
   metrics,
@@ -77,6 +86,7 @@ export function DashboardPanel({
   onExportFullBackup,
   onImportFullBackup,
   onShowToast,
+  habitColumns,
 }: DashboardPanelProps) {
   const now = useMemo(() => new Date(), []);
   const currentYear = now.getFullYear();
@@ -89,6 +99,8 @@ export function DashboardPanel({
     getQuarterForWeek(currentWeek)
   );
   const [showPerHabitBreakdown, setShowPerHabitBreakdown] = useState(false);
+  const [chartRange, setChartRange] = useState<ChartRangeDays>(14);
+  const [chartFilter, setChartFilter] = useState<ChartGroupFilter>('all');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const todayKey = useMemo(() => getLocalDateKey(now), [now]);
@@ -163,6 +175,81 @@ export function DashboardPanel({
     }
     return best;
   }, [individualPriority, individualHourly]);
+
+  const habitChartEntries = useMemo(() => {
+    const items: Array<{
+      id: string;
+      text: string;
+      group: 'priority' | 'hourly' | 'columns';
+      groupLabel: string;
+      doneToday: boolean;
+      currentStreak: number;
+      series: ReturnType<typeof buildHabitDailySeries>;
+      doneCount: number;
+      trackedCount: number;
+      ratePct: number;
+    }> = [];
+
+    const pushHabit = (
+      id: string,
+      text: string,
+      group: 'priority' | 'hourly' | 'columns',
+      groupLabel: string,
+      doneToday: boolean,
+      currentStreak: number
+    ) => {
+      const series = buildHabitDailySeries(
+        id,
+        metrics.dailyHistory,
+        chartRange,
+        todayKey,
+        doneToday
+      );
+      const trackedCount = series.filter((p) => p.tracked).length;
+      const doneCount = series.filter((p) => p.done).length;
+      const ratePct =
+        trackedCount > 0 ? Math.round((doneCount / trackedCount) * 100) : 0;
+      items.push({
+        id,
+        text,
+        group,
+        groupLabel,
+        doneToday,
+        currentStreak,
+        series,
+        doneCount,
+        trackedCount,
+        ratePct,
+      });
+    };
+
+    for (const h of individualPriority) {
+      pushHabit(h.id, h.text, 'priority', 'Fundamental', h.doneToday, h.currentStreak);
+    }
+    for (const h of individualHourly) {
+      pushHabit(h.id, h.text, 'hourly', 'Por hora', h.doneToday, h.currentStreak);
+    }
+    if (habitColumns) {
+      for (const colKey of HABIT_COLUMN_ORDER) {
+        const colMeta = HABIT_COLUMN_META[colKey];
+        const list = habitColumns[colKey] ?? [];
+        for (const item of list) {
+          pushHabit(item.id, item.text, 'columns', colMeta.label, item.done, item.done ? 1 : 0);
+        }
+      }
+    }
+
+    if (chartFilter === 'all') return items;
+    return items.filter((item) => item.group === chartFilter);
+  }, [
+    individualPriority,
+    individualHourly,
+    habitColumns,
+    metrics.dailyHistory,
+    chartRange,
+    todayKey,
+    chartFilter,
+  ]);
 
   const statusTone = (status: HabitEstablishmentStatus) => {
     if (status === 'established') {
@@ -888,6 +975,157 @@ export function DashboardPanel({
           </div>
         </div>
       ) : null}
+
+      {/* Per-Habit Visual Charts */}
+      <div
+        data-testid="dashboard-habit-charts"
+        className="space-y-3.5 pt-3 border-t border-[#F0ECE3]"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div className="space-y-0.5">
+            <h2 className="text-xs font-semibold text-[#2D312E]">
+              Gráficas por hábito
+            </h2>
+            <p className="text-[11px] text-[#656C67]">
+              Cada barra representa un día: verde salvia = completado, arena = día sin marcar, suave = aún sin registro.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div
+              role="group"
+              aria-label="Rango de días"
+              className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[#ECE8DF] border border-[#E2DDD2]"
+            >
+              {([7, 14, 30] as const).map((days) => (
+                <button
+                  key={days}
+                  type="button"
+                  data-testid={`habit-chart-range-${days}`}
+                  aria-pressed={chartRange === days}
+                  onClick={() => setChartRange(days)}
+                  className={`min-h-[28px] rounded-full px-2.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    chartRange === days
+                      ? 'bg-white text-[#2D312E] shadow-xs'
+                      : 'text-[#656C67] hover:text-[#2D312E]'
+                  }`}
+                >
+                  {days}d
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar hábitos por grupo">
+          {(
+            [
+              { id: 'all', label: 'Todos' },
+              { id: 'priority', label: 'Fundamentales' },
+              { id: 'hourly', label: 'Por hora' },
+              ...(habitColumns ? [{ id: 'columns', label: 'Columnas' }] : []),
+            ] as Array<{ id: ChartGroupFilter; label: string }>
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              aria-pressed={chartFilter === tab.id}
+              onClick={() => setChartFilter(tab.id)}
+              className={`min-h-[28px] rounded-full border px-2.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                chartFilter === tab.id
+                  ? 'bg-[#ECF2EE] border-[#6B8E78] text-[#2F4A39]'
+                  : 'bg-[#FAF8F4] border-[#E2DDD2] text-[#656C67] hover:text-[#2D312E]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {habitChartEntries.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {habitChartEntries.map((entry) => (
+              <div
+                key={`${entry.group}-${entry.id}`}
+                data-habit-chart-card={entry.id}
+                className="rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] p-3.5 space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <span className="inline-block text-[10px] font-medium text-[#587864]">
+                      {entry.groupLabel}
+                    </span>
+                    <p className="text-xs font-medium text-[#2D312E] leading-snug break-words">
+                      {entry.text}
+                    </p>
+                  </div>
+
+                  <div className="text-right shrink-0 space-y-0.5">
+                    <p className="font-mono text-sm font-semibold tabular-nums text-[#2D312E] leading-none">
+                      {entry.ratePct}%
+                    </p>
+                    <p className="font-mono text-[10px] tabular-nums text-[#757C77]">
+                      {entry.doneCount}/{entry.trackedCount}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Daily bar sparkline */}
+                <div
+                  className="flex items-end gap-[3px] h-10 px-1.5 py-1 rounded-xl bg-white border border-[#EDE9DF]"
+                  role="img"
+                  aria-label={`${entry.text}: ${entry.doneCount} de ${entry.trackedCount} días completados (${entry.ratePct}%)`}
+                >
+                  {entry.series.map((pt) => {
+                    const barHeightClass = pt.done
+                      ? 'h-full bg-[#6B8E78]'
+                      : pt.tracked
+                        ? 'h-[35%] bg-[#D6D0C4]'
+                        : 'h-[16%] bg-[#EDE9DF]';
+                    const stateText = pt.done
+                      ? 'Completado'
+                      : pt.tracked
+                        ? 'Sin completar'
+                        : 'Sin registro';
+                    return (
+                      <div
+                        key={pt.dateKey}
+                        title={`${pt.dayLabel}${pt.isToday ? ' (hoy)' : ''} · ${stateText}`}
+                        className="flex-1 h-full flex items-end min-w-[2px]"
+                      >
+                        <span
+                          className={`block w-full rounded-[3px] transition-all ${barHeightClass} ${
+                            pt.isToday ? 'ring-1 ring-[#2D312E]/35' : ''
+                          }`}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between text-[10px] text-[#757C77]">
+                  <span className="font-mono tabular-nums">
+                    {entry.series[0]?.dayLabel}
+                  </span>
+                  {entry.currentStreak > 0 ? (
+                    <span className="inline-flex items-center gap-1 font-medium text-[#466351]">
+                      <Flame className="w-2.5 h-2.5" aria-hidden="true" />
+                      <span>Racha {entry.currentStreak}d</span>
+                    </span>
+                  ) : (
+                    <span>{entry.doneToday ? 'Hecho hoy' : 'Pendiente hoy'}</span>
+                  )}
+                  <span className="font-mono tabular-nums">Hoy</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-[#757C77] rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] px-3.5 py-3">
+            Aún no hay hábitos en este grupo para graficar.
+          </p>
+        )}
+      </div>
     </section>
   );
 }

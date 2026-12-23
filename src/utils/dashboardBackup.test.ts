@@ -4,6 +4,7 @@ import {
   AnclaBackupPayload,
   DailyHistoryEntry,
   buildFullBackupXlsContent,
+  buildHabitDailySeries,
   computeHabitStreaks,
   countYearlyGoalsProgress,
   evaluateHabitEstablishment,
@@ -346,5 +347,43 @@ test('computeHabitStreaks computes longest and current consecutive day streaks a
     currentStreak: 0,
     longestStreak: 0,
   });
+});
+
+test('buildHabitDailySeries builds chronological points with tracked, done, and live today flags', () => {
+  const mk = (dateKey: string, ids: string[]): DailyHistoryEntry => ({
+    dateKey,
+    objective: '',
+    objectiveDone: false,
+    priorityDone: ids.length,
+    priorityTotal: 1,
+    hourlyDone: 0,
+    hourlyTotal: 0,
+    pomodoros: 0,
+    breathingCycles: 0,
+    notesCount: 0,
+    completedHabitIds: ids,
+  });
+
+  const history = [
+    mk('2026-12-20', ['h1']),
+    mk('2026-12-21', []),
+    mk('2026-12-22', ['h1']),
+  ];
+
+  const series = buildHabitDailySeries('h1', history, 7, '2026-12-23', true);
+  assert.equal(series.length, 7);
+  assert.equal(series[0].dateKey, '2026-12-17');
+  assert.equal(series[0].tracked, false);
+  assert.equal(series[0].done, false);
+  assert.equal(series[3].dateKey, '2026-12-20');
+  assert.equal(series[3].tracked, true);
+  assert.equal(series[3].done, true);
+  assert.equal(series[4].dateKey, '2026-12-21');
+  assert.equal(series[4].tracked, true);
+  assert.equal(series[4].done, false);
+  assert.equal(series[6].dateKey, '2026-12-23');
+  assert.equal(series[6].isToday, true);
+  assert.equal(series[6].done, true);
+  assert.equal(series[6].tracked, true);
 });
 

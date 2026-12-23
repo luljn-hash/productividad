@@ -6,6 +6,7 @@ import {
   CloudDownload,
   CloudUpload,
   Copy,
+  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
@@ -20,6 +21,7 @@ import {
   generateSecureToken,
   isSheetsSyncConfigured,
   isValidAppsScriptUrl,
+  isValidGoogleSheetUrl,
   pingSheetsEndpoint,
 } from '../utils/sheetsSync';
 
@@ -64,6 +66,7 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [endpointUrl, setEndpointUrl] = useState(config.endpointUrl);
   const [token, setToken] = useState(config.token);
+  const [sheetUrl, setSheetUrl] = useState(config.sheetUrl ?? '');
   const [autoPushEnabled, setAutoPushEnabled] = useState(config.autoPushEnabled);
   const [showToken, setShowToken] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -79,10 +82,11 @@ export function SettingsModal({
     if (!isOpen) return;
     setEndpointUrl(config.endpointUrl);
     setToken(config.token);
+    setSheetUrl(config.sheetUrl ?? '');
     setAutoPushEnabled(config.autoPushEnabled);
     setConfirmPullOpen(false);
     setFeedback(null);
-  }, [isOpen, config.endpointUrl, config.token, config.autoPushEnabled]);
+  }, [isOpen, config.endpointUrl, config.token, config.sheetUrl, config.autoPushEnabled]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -103,7 +107,10 @@ export function SettingsModal({
 
   const trimmedUrl = endpointUrl.trim();
   const trimmedToken = token.trim();
+  const trimmedSheetUrl = sheetUrl.trim();
   const urlInvalid = trimmedUrl.length > 0 && !isValidAppsScriptUrl(trimmedUrl);
+  const sheetUrlInvalid =
+    trimmedSheetUrl.length > 0 && !isValidGoogleSheetUrl(trimmedSheetUrl);
   const tokenTooShort =
     trimmedToken.length > 0 &&
     (trimmedToken.length < 8 || trimmedToken === SHEETS_TOKEN_PLACEHOLDER);
@@ -111,6 +118,7 @@ export function SettingsModal({
   const draftConfig: SheetsSyncConfig = {
     endpointUrl: trimmedUrl,
     token: trimmedToken,
+    sheetUrl: isValidGoogleSheetUrl(trimmedSheetUrl) ? trimmedSheetUrl : '',
     autoPushEnabled,
     lastPushISO: config.lastPushISO,
     lastPullISO: config.lastPullISO,
@@ -144,9 +152,17 @@ export function SettingsModal({
       });
       return;
     }
+    if (sheetUrlInvalid) {
+      setFeedback({
+        tone: 'error',
+        text: 'El enlace de la hoja debe empezar con https://docs.google.com/spreadsheets/.',
+      });
+      return;
+    }
     onSaveConfig({
       endpointUrl: trimmedUrl,
       token: trimmedToken,
+      sheetUrl: trimmedSheetUrl,
       autoPushEnabled,
     });
     setFeedback({
@@ -181,6 +197,10 @@ export function SettingsModal({
     setFeedback(null);
     const res = await pingSheetsEndpoint(draftConfig);
     setBusyAction(null);
+    if (res.ok && res.spreadsheetUrl) {
+      setSheetUrl(res.spreadsheetUrl);
+      onSaveConfig({ sheetUrl: res.spreadsheetUrl });
+    }
     setFeedback({ tone: res.ok ? 'ok' : 'error', text: res.message });
   };
 
@@ -190,6 +210,7 @@ export function SettingsModal({
     onSaveConfig({
       endpointUrl: trimmedUrl,
       token: trimmedToken,
+      sheetUrl: draftConfig.sheetUrl,
       autoPushEnabled,
     });
     const res = await onPushNow(draftConfig);
@@ -204,6 +225,7 @@ export function SettingsModal({
     onSaveConfig({
       endpointUrl: trimmedUrl,
       token: trimmedToken,
+      sheetUrl: draftConfig.sheetUrl,
       autoPushEnabled,
     });
     const res = await onPullNow(draftConfig);
@@ -351,6 +373,54 @@ export function SettingsModal({
               </p>
             </div>
 
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="sheets-direct-url"
+                  className="block text-xs font-semibold text-[#2D312E]"
+                >
+                  Enlace directo a tu Google Sheet (opcional)
+                </label>
+                {isValidGoogleSheetUrl(trimmedSheetUrl) ? (
+                  <a
+                    href={trimmedSheetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="sheets-modal-open-link"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#466351] hover:text-[#2D312E]"
+                  >
+                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    <span>Abrir hoja</span>
+                  </a>
+                ) : null}
+              </div>
+              <input
+                id="sheets-direct-url"
+                data-testid="sheets-direct-url-input"
+                type="url"
+                value={sheetUrl}
+                onChange={(e) => {
+                  setSheetUrl(e.target.value);
+                  setFeedback(null);
+                }}
+                placeholder="https://docs.google.com/spreadsheets/d/..."
+                className={`w-full min-h-[42px] rounded-2xl border bg-[#FAF8F4] px-3.5 py-2 text-xs sm:text-sm text-[#2D312E] placeholder:text-[#A39E93] focus:outline-none ${
+                  sheetUrlInvalid
+                    ? 'border-[#C97B63] focus:border-[#B4533C]'
+                    : 'border-[#E5E1D8] focus:border-[#6B8E78]'
+                }`}
+              />
+              {sheetUrlInvalid ? (
+                <p className="text-[11px] text-[#9A422B]">
+                  Usa un enlace válido de Google Sheets (docs.google.com/spreadsheets/...).
+                </p>
+              ) : (
+                <p className="text-[11px] text-[#757C77] leading-snug">
+                  Se llena automáticamente al probar o sincronizar con el script actualizado, o puedes pegarlo manualmente para tener el botón de acceso rápido arriba.
+                </p>
+              )}
+            </div>
+
             <label className="flex items-start gap-2.5 rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] px-3.5 py-2.5 cursor-pointer">
               <input
                 type="checkbox"
@@ -482,6 +552,7 @@ export function SettingsModal({
                     onDisconnect();
                     setEndpointUrl('');
                     setToken('');
+                    setSheetUrl('');
                     setFeedback({
                       tone: 'ok',
                       text: 'Hoja desconectada y token borrado de este dispositivo.',
