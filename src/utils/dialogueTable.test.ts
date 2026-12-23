@@ -122,3 +122,129 @@ test('clearDialogueRowsText and buildDialogueTableTsv preserve rows and flatten 
   assert.equal(cleared[0].portuguese, '');
   assert.equal(cleared[0].translation, '');
 });
+
+test('classifyTranslateResponse handles success, retries, HTML redirects, and specific HTTP errors', async () => {
+  const { classifyTranslateResponse } = await import('./dialogueTable');
+
+  assert.deepEqual(
+    classifyTranslateResponse({
+      ok: true,
+      status: 200,
+      redirected: false,
+      contentType: 'application/json; charset=utf-8',
+      rawBody: JSON.stringify({ translation: 'E aí, bora pra mais um bar?' }),
+      attempt: 0,
+    }),
+    { action: 'success', translation: 'E aí, bora pra mais um bar?' }
+  );
+
+  // Retryable transient statuses on first attempt
+  assert.deepEqual(
+    classifyTranslateResponse({
+      ok: false,
+      status: 503,
+      redirected: false,
+      contentType: 'application/json',
+      rawBody: '',
+      attempt: 0,
+    }),
+    { action: 'retry', delayMs: 800 }
+  );
+  assert.deepEqual(
+    classifyTranslateResponse({
+      ok: false,
+      status: 429,
+      redirected: false,
+      contentType: 'application/json',
+      rawBody: '',
+      attempt: 0,
+    }),
+    { action: 'retry', delayMs: 1400 }
+  );
+
+  // HTML page / proxy redirect on /api/translate
+  const htmlErr = classifyTranslateResponse({
+    ok: false,
+    status: 403,
+    redirected: true,
+    contentType: 'text/html',
+    rawBody: '<!doctype html><html><body>Login</body></html>',
+    attempt: 0,
+  });
+  assert.equal(htmlErr.action, 'error');
+  if (htmlErr.action === 'error') {
+    assert.match(htmlErr.message, /HTTP 403/);
+  }
+
+  // Non-JSON 404/405 gives actionable message with status
+  const missingRoute = classifyTranslateResponse({
+    ok: false,
+    status: 405,
+    redirected: false,
+    contentType: 'text/plain',
+    rawBody: 'Method Not Allowed',
+    attempt: 0,
+  });
+  assert.equal(missingRoute.action, 'error');
+  if (missingRoute.action === 'error') {
+    assert.match(missingRoute.message, /HTTP 405/);
+  }
+
+  // Non-JSON 401/403 gives session message with status
+  const authErr = classifyTranslateResponse({
+    ok: false,
+    status: 401,
+    redirected: false,
+    contentType: 'text/plain',
+    rawBody: '',
+    attempt: 0,
+  });
+  assert.equal(authErr.action, 'error');
+  if (authErr.action === 'error') {
+    assert.match(authErr.message, /HTTP 401/);
+  }
+
+  // Generic 4xx without server error still exposes HTTP status
+  const generic4xx = classifyTranslateResponse({
+    ok: false,
+    status: 400,
+    redirected: false,
+    contentType: 'text/plain',
+    rawBody: 'bad request',
+    attempt: 1,
+  });
+  assert.deepEqual(generic4xx, {
+    action: 'error',
+    message: 'No se pudo traducir esta fila (HTTP 400).',
+  });
+
+  // Server JSON error message is preserved directly
+  assert.deepEqual(
+    classifyTranslateResponse({
+      ok: false,
+      status: 502,
+      redirected: false,
+      contentType: 'application/json',
+      rawBody: JSON.stringify({ error: 'Mensaje del servidor' }),
+      attempt: 1,
+    }),
+    { action: 'error', message: 'Mensaje del servidor' }
+  );
+
+  // Empty 200 JSON body
+  assert.deepEqual(
+    classifyTranslateResponse({
+      ok: true,
+      status: 200,
+      redirected: false,
+      contentType: 'application/json',
+      rawBody: JSON.stringify({ translation: '   ' }),
+      attempt: 0,
+    }),
+    {
+      action: 'error',
+      message: 'La respuesta de traducción llegó vacía. Intenta de nuevo.',
+    }
+  );
+});
+

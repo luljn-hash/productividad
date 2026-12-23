@@ -154,3 +154,109 @@ export function buildDialogueTableTsv(rows: ReadonlyArray<DialogueRow>): string 
     );
   return [header, ...lines].join('\n');
 }
+
+export type TranslateResponseOutcome =
+  | { action: 'success'; translation: string }
+  | { action: 'retry'; delayMs: number }
+  | { action: 'error'; message: string };
+
+export interface TranslateResponseMeta {
+  ok: boolean;
+  status: number;
+  redirected: boolean;
+  contentType: string;
+  rawBody: string;
+  attempt: number;
+}
+
+export function classifyTranslateResponse(
+  meta: TranslateResponseMeta
+): TranslateResponseOutcome {
+  const { ok, status, redirected, contentType, rawBody, attempt } = meta;
+  const trimmedBody = rawBody.trim();
+  const isHtml =
+    /text\/html/i.test(contentType) ||
+    /^<!doctype html|^<html[\s>]/i.test(trimmedBody);
+
+  let data: { translation?: unknown; error?: unknown } = {};
+  if (trimmedBody && !isHtml) {
+    try {
+      const parsed = JSON.parse(trimmedBody);
+      if (parsed && typeof parsed === 'object') {
+        data = parsed as { translation?: unknown; error?: unknown };
+      }
+    } catch {
+      data = {};
+    }
+  }
+
+  const serverError =
+    typeof data.error === 'string' && data.error.trim()
+      ? data.error.trim()
+      : '';
+
+  if (redirected || (isHtml && !serverError)) {
+    return {
+      action: 'error',
+      message: `La ruta de traducción devolvió una página inesperada (HTTP ${status}). Recarga la página e intenta de nuevo.`,
+    };
+  }
+
+  if (!ok) {
+    const retryable =
+      status === 408 ||
+      status === 429 ||
+      status === 502 ||
+      status === 503 ||
+      status === 504;
+    if (attempt === 0 && retryable) {
+      return {
+        action: 'retry',
+        delayMs: status === 429 ? 1400 : 800,
+      };
+    }
+
+    if (serverError) {
+      return { action: 'error', message: serverError };
+    }
+    if (status === 401 || status === 403) {
+      return {
+        action: 'error',
+        message: `La sesión expiró o no se autorizó la traducción (HTTP ${status}). Recarga la página e intenta de nuevo.`,
+      };
+    }
+    if (status === 404 || status === 405) {
+      return {
+        action: 'error',
+        message: `El servicio de traducción no está disponible en esta URL (HTTP ${status}).`,
+      };
+    }
+    if (status === 429) {
+      return {
+        action: 'error',
+        message:
+          'Se alcanzó el límite de traducción por ahora. Espera un momento e intenta de nuevo.',
+      };
+    }
+    if (status >= 500) {
+      return {
+        action: 'error',
+        message: `El servicio de traducción está ocupado (HTTP ${status}). Intenta de nuevo.`,
+      };
+    }
+    return {
+      action: 'error',
+      message: `No se pudo traducir esta fila (HTTP ${status}).`,
+    };
+  }
+
+  if (typeof data.translation === 'string' && data.translation.trim()) {
+    return { action: 'success', translation: data.translation };
+  }
+
+  return {
+    action: 'error',
+    message: 'La respuesta de traducción llegó vacía. Intenta de nuevo.',
+  };
+}
+

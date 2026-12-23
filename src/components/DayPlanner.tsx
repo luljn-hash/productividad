@@ -1,13 +1,15 @@
-import { DragEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { DragEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   Check,
   CopyPlus,
   GripVertical,
   MoreHorizontal,
+  Plus,
   SlidersHorizontal,
   Target,
   Timer,
+  X,
 } from 'lucide-react';
 import { formatTime12Hour } from '../utils/anclaLogic';
 import {
@@ -24,6 +26,11 @@ import {
   getCurrentHalfHourKey,
   getModeMinutesFromSummary,
 } from '../utils/dayPlanner';
+import {
+  FocusTaskTemplate,
+  getFocusTasksForMode,
+  sortFocusTasksForSlot,
+} from '../utils/focusTasks';
 
 interface DayPlannerProps {
   entries: PlannerEntries;
@@ -40,6 +47,9 @@ interface DayPlannerProps {
   secondaryGoals?: ReadonlyArray<{ id: string; text: string; done: boolean }>;
   onSetAsMainGoal?: (slotKey: string, text: string) => void;
   onSetAsSecondaryGoal?: (slotKey: string, text: string, targetIndex: 0 | 1 | 2) => void;
+  focusTasks?: FocusTaskTemplate[];
+  onAddFocusTask?: (text: string, mode: PlannerEnergyMode) => void;
+  onRemoveFocusTask?: (id: string) => void;
 }
 
 export function DayPlanner({
@@ -57,17 +67,25 @@ export function DayPlanner({
   secondaryGoals = [],
   onSetAsMainGoal,
   onSetAsSecondaryGoal,
+  focusTasks = [],
+  onAddFocusTask,
+  onRemoveFocusTask,
 }: DayPlannerProps) {
   const [showFullDay, setShowFullDay] = useState(false);
   const [showAllModesMenu, setShowAllModesMenu] = useState(false);
   const [openRowMenuKey, setOpenRowMenuKey] = useState<string | null>(null);
   const [editingModeKey, setEditingModeKey] = useState<string | null>(null);
+  const [activeFocusDrawerMode, setActiveFocusDrawerMode] =
+    useState<PlannerEnergyMode | null>(null);
+  const [focusDrawerShowAll, setFocusDrawerShowAll] = useState(false);
+  const [focusTaskDraft, setFocusTaskDraft] = useState('');
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const currentRowRef = useRef<HTMLDivElement | null>(null);
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const focusTaskInputRef = useRef<HTMLInputElement | null>(null);
   const autoScrolledRef = useRef(false);
 
   useEffect(() => {
@@ -103,18 +121,62 @@ export function DayPlanner({
     container.scrollTop = Math.max(0, offset);
   }, [currentSlotKey, slots]);
 
-  // Close individual row menu or expanded mode switch on Escape
+  // Close individual row menu, focus drawer, or expanded mode switch on Escape
   useEffect(() => {
-    if (!openRowMenuKey && !editingModeKey) return;
+    if (!openRowMenuKey && !editingModeKey && !activeFocusDrawerMode) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setOpenRowMenuKey(null);
         setEditingModeKey(null);
+        setActiveFocusDrawerMode(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [openRowMenuKey, editingModeKey]);
+  }, [openRowMenuKey, editingModeKey, activeFocusDrawerMode]);
+
+  const drawerTasks = useMemo(() => {
+    if (!activeFocusDrawerMode) return [];
+    return getFocusTasksForMode(
+      focusTasks,
+      focusDrawerShowAll ? 'all' : activeFocusDrawerMode
+    );
+  }, [activeFocusDrawerMode, focusDrawerShowAll, focusTasks]);
+
+  const handleOpenFocusDrawer = (mode: PlannerEnergyMode) => {
+    setActiveFocusDrawerMode((prev) => {
+      if (prev === mode) return null;
+      setFocusDrawerShowAll(false);
+      window.requestAnimationFrame(() => focusTaskInputRef.current?.focus());
+      return mode;
+    });
+  };
+
+  const handleSubmitFocusTask = (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeFocusDrawerMode || !onAddFocusTask) return;
+    const trimmed = focusTaskDraft.trim();
+    if (!trimmed) return;
+    onAddFocusTask(trimmed, activeFocusDrawerMode);
+    setFocusTaskDraft('');
+    focusTaskInputRef.current?.focus();
+  };
+
+  const handleAssignTaskToNextEmptySlot = (task: FocusTaskTemplate) => {
+    const startIdx = Math.max(0, slots.indexOf(currentSlotKey));
+    let targetSlot = slots.slice(startIdx).find(
+      (k) => !(entries[k]?.text?.trim())
+    );
+    if (!targetSlot) {
+      targetSlot = slots.find((k) => !(entries[k]?.text?.trim())) ?? currentSlotKey;
+    }
+    onChangeText(targetSlot, task.text);
+    onChangeMode(targetSlot, task.mode);
+    window.requestAnimationFrame(() => {
+      inputRefs.current[targetSlot]?.focus();
+      inputRefs.current[targetSlot]?.scrollIntoView({ block: 'nearest' });
+    });
+  };
 
   const handleDragStart = (e: DragEvent<HTMLElement>, key: string) => {
     setDraggingKey(key);
@@ -437,12 +499,69 @@ export function DayPlanner({
           </div>
         ) : null}
 
-        {/* Row action bar: Metas, Pomodoro & Duplicar ↓ */}
+        {/* Row action bar: Lista de enfoque, Metas, Pomodoro & Duplicar ↓ */}
         {isRowMenuVisible ? (
           <div
             data-slot-menu={rowKey}
-            className="mt-1.5 ml-[42px] mr-1 flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t border-black/5"
+            className="mt-1.5 ml-[42px] mr-1 space-y-1.5 pt-1.5 border-t border-black/5"
           >
+            {/* Quick picker from Focus Task List on every row menu */}
+            {openRowMenuKey === rowKey ? (
+              <div
+                data-testid={`slot-focus-picker-${rowKey}`}
+                className="flex flex-wrap items-center gap-1"
+              >
+                <span className="text-[9.5px] font-medium text-[#656C67] mr-0.5 shrink-0">
+                  Considerar:
+                </span>
+                {focusTasks.length > 0 ? (
+                  sortFocusTasksForSlot(focusTasks, entry.mode).map((task) => {
+                    const tMeta = PLANNER_MODE_META[task.mode];
+                    return (
+                      <button
+                        key={task.id}
+                        type="button"
+                        data-testid={`slot-pick-focus-${rowKey}-${task.id}`}
+                        onClick={() => {
+                          onChangeText(rowKey, task.text);
+                          onChangeMode(rowKey, task.mode);
+                          setOpenRowMenuKey(null);
+                        }}
+                        title={`Usar "${task.text}" (${tMeta.label})`}
+                        className="min-h-[24px] max-w-[200px] inline-flex items-center gap-1 rounded-full border border-[#DFD8C8] bg-white hover:bg-[#ECF2EE] hover:border-[#C9D9CE] px-2 text-[10px] font-medium text-[#2D312E] transition-colors cursor-pointer"
+                      >
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: tMeta.dotColor }}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{task.text}</span>
+                      </button>
+                    );
+                  })
+                ) : onAddFocusTask ? (
+                  <button
+                    type="button"
+                    data-testid={`slot-open-focus-setup-${rowKey}`}
+                    onClick={() => {
+                      const targetMode = entry.mode ?? 'focus';
+                      setOpenRowMenuKey(null);
+                      setActiveFocusDrawerMode(targetMode);
+                      setFocusDrawerShowAll(false);
+                      window.requestAnimationFrame(() =>
+                        focusTaskInputRef.current?.focus()
+                      );
+                    }}
+                    className="min-h-[24px] inline-flex items-center gap-1 rounded-full border border-dashed border-[#C9D9CE] bg-[#FAF8F4] hover:bg-[#ECF2EE] px-2 text-[10px] font-medium text-[#466351] cursor-pointer"
+                  >
+                    <Plus className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                    <span>Programar lista en botones de arriba</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
             {hasText && onSetAsMainGoal ? (
               <button
                 type="button"
@@ -518,6 +637,7 @@ export function DayPlanner({
                 <span>Duplicar ↓</span>
               </button>
             ) : null}
+            </div>
           </div>
         ) : null}
       </div>
@@ -588,36 +708,160 @@ export function DayPlanner({
         </div>
       </div>
 
-      {/* Live Focus / Fácil / RE time summary */}
-      <div
-        data-testid="planner-energy-summary"
-        className="flex flex-wrap items-center gap-1.5 text-[10px]"
-      >
-        {PLANNER_MODE_ORDER.map((modeKey) => {
-          const meta = PLANNER_MODE_META[modeKey];
-          const mins = getModeMinutesFromSummary(energySummary, modeKey);
-          return (
-            <span
-              key={modeKey}
-              title={meta.label}
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium whitespace-nowrap ${
-                mins > 0
-                  ? `${meta.rowClass} border-transparent ${meta.badgeTextClass}`
-                  : 'bg-[#FAF8F4] border-[#EDE9DF] text-[#757C77]'
-              }`}
-            >
-              <span
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: meta.dotColor }}
-                aria-hidden="true"
+      {/* Interactive Focus / Fácil / RE / Personas / Hábitos buttons — click to manage Focus Task List */}
+      <div className="space-y-2">
+        <div
+          data-testid="planner-energy-summary"
+          className="flex flex-wrap items-center gap-1.5 text-[10px]"
+        >
+          {PLANNER_MODE_ORDER.map((modeKey) => {
+            const meta = PLANNER_MODE_META[modeKey];
+            const mins = getModeMinutesFromSummary(energySummary, modeKey);
+            const savedCount = getFocusTasksForMode(focusTasks, modeKey).length;
+            const isDrawerOpen = activeFocusDrawerMode === modeKey;
+            return (
+              <button
+                key={modeKey}
+                type="button"
+                data-testid={`focus-list-btn-${modeKey}`}
+                aria-pressed={isDrawerOpen}
+                aria-expanded={isDrawerOpen}
+                onClick={() => handleOpenFocusDrawer(modeKey)}
+                title={`Programar lista de tareas de ${meta.label}`}
+                className={`min-h-[26px] inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  isDrawerOpen
+                    ? meta.activePillClass
+                    : mins > 0
+                      ? `${meta.rowClass} border-transparent ${meta.badgeTextClass} hover:opacity-90`
+                      : 'bg-[#FAF8F4] border-[#EDE9DF] text-[#656C67] hover:bg-[#EFECE4]'
+                }`}
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: meta.dotColor }}
+                  aria-hidden="true"
+                />
+                <span>{meta.shortLabel}</span>
+                <span className="font-mono tabular-nums opacity-80">
+                  {formatDurationEs(mins)}
+                </span>
+                {savedCount > 0 ? (
+                  <span
+                    className="ml-0.5 inline-flex items-center justify-center rounded-full bg-white/75 border border-black/10 px-1 text-[9px] font-mono tabular-nums leading-[14px]"
+                    title={`${savedCount} en lista`}
+                  >
+                    {savedCount}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Collapsible Focus Task List Editor */}
+        {activeFocusDrawerMode && onAddFocusTask ? (
+          <div
+            data-testid="focus-task-drawer"
+            className="rounded-2xl bg-[#FAF8F4] border border-[#E2DDD2] p-3 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{
+                    backgroundColor: PLANNER_MODE_META[activeFocusDrawerMode].dotColor,
+                  }}
+                  aria-hidden="true"
+                />
+                <span className="text-xs font-semibold text-[#2D312E] truncate">
+                  Lista para considerar · {PLANNER_MODE_META[activeFocusDrawerMode].label}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setFocusDrawerShowAll((prev) => !prev)}
+                  className="min-h-[24px] rounded-full border border-[#DFD8C8] bg-white px-2 text-[10px] font-medium text-[#4B514D] hover:bg-[#EFECE4] cursor-pointer whitespace-nowrap"
+                >
+                  {focusDrawerShowAll ? 'Solo este modo' : `Ver todas (${focusTasks.length})`}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Cerrar lista de enfoque"
+                  onClick={() => setActiveFocusDrawerMode(null)}
+                  className="min-h-[24px] min-w-[24px] inline-flex items-center justify-center rounded-full text-[#656C67] hover:bg-[#ECE8DF] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <form onSubmit={handleSubmitFocusTask} className="flex items-center gap-1.5">
+              <input
+                ref={focusTaskInputRef}
+                type="text"
+                data-testid="focus-task-input"
+                value={focusTaskDraft}
+                onChange={(e) => setFocusTaskDraft(e.target.value)}
+                placeholder={`Agregar tarea para ${PLANNER_MODE_META[activeFocusDrawerMode].shortLabel}...`}
+                className="flex-1 min-w-0 min-h-[34px] rounded-xl border border-[#DFD8C8] bg-white px-3 text-xs text-[#2D312E] placeholder:text-[#A39E93] focus:outline-none focus:border-[#6B8E78]"
               />
-              <span>{meta.shortLabel}</span>
-              <span className="font-mono tabular-nums opacity-85">
-                {formatDurationEs(mins)}
-              </span>
-            </span>
-          );
-        })}
+              <button
+                type="submit"
+                data-testid="focus-task-add-btn"
+                disabled={!focusTaskDraft.trim()}
+                className="min-h-[34px] inline-flex items-center gap-1 rounded-full bg-[#6B8E78] hover:bg-[#587864] disabled:opacity-40 text-white text-xs font-medium px-3 cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Añadir</span>
+              </button>
+            </form>
+
+            {drawerTasks.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {drawerTasks.map((task) => {
+                  const tMeta = PLANNER_MODE_META[task.mode];
+                  return (
+                    <div
+                      key={task.id}
+                      data-testid={`focus-task-chip-${task.id}`}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#DFD8C8] bg-white pl-2 pr-1 py-0.5 text-[11px] text-[#2D312E]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleAssignTaskToNextEmptySlot(task)}
+                        title="Tocar para colocar en el siguiente espacio libre de hoy"
+                        className="inline-flex items-center gap-1 cursor-pointer hover:text-[#2F4A39]"
+                      >
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: tMeta.dotColor }}
+                          aria-hidden="true"
+                        />
+                        <span>{task.text}</span>
+                      </button>
+                      {onRemoveFocusTask ? (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveFocusTask(task.id)}
+                          aria-label={`Quitar "${task.text}" de la lista`}
+                          className="p-0.5 rounded-full text-[#8A8F8B] hover:text-[#9A422B] cursor-pointer"
+                        >
+                          <X className="w-3 h-3" aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-[11px] text-[#757C77]">
+                Agrega tus tareas clave aquí; luego podrás elegirlas rápido desde los tres puntitos de cualquier bloque del día.
+              </p>
+            )}
+          </div>
+        ) : null}
       </div>
 
       {/* Special pinned first row: Para hoy (auto-filled from yesterday's Mañana) */}

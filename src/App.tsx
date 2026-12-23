@@ -158,6 +158,12 @@ import {
   toggleTaskForDate,
   updateMatrixGroup,
 } from './utils/periodPlanner';
+import {
+  FocusTaskTemplate,
+  addFocusTaskTemplate,
+  removeFocusTaskTemplate,
+  sanitizeFocusTaskTemplates,
+} from './utils/focusTasks';
 import { cancelSpeech, speakMessageSpanish } from './utils/tts';
 
 const STORAGE_KEYS = {
@@ -183,6 +189,7 @@ const STORAGE_KEYS = {
   sheetsSync: 'ancla_sheets_sync_v1',
   dialogueTable: 'ancla_dialogue_table_v1',
   periodPlanner: 'ancla_period_planner_v1',
+  focusTasks: 'ancla_focus_tasks_v1',
 } as const;
 
 interface PomodoroSession {
@@ -496,6 +503,16 @@ function readStoredPlannerEntries(): PlannerEntries {
   return {};
 }
 
+function readStoredFocusTasks(): FocusTaskTemplate[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.focusTasks);
+    if (!raw) return [];
+    return sanitizeFocusTaskTemplates(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
 function readStoredPomodoroSession(): PomodoroSession {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.pomodoroSession);
@@ -739,6 +756,9 @@ export default function App() {
   );
   const [plannerEntries, setPlannerEntries] = useState<PlannerEntries>(() =>
     readStoredPlannerEntries()
+  );
+  const [focusTasks, setFocusTasks] = useState<FocusTaskTemplate[]>(() =>
+    readStoredFocusTasks()
   );
   const [pomodoroSession, setPomodoroSession] = useState<PomodoroSession>(() =>
     readStoredPomodoroSession()
@@ -1231,6 +1251,17 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [plannerEntries]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.focusTasks,
+        JSON.stringify(focusTasks)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [focusTasks]);
 
   useEffect(() => {
     try {
@@ -2614,6 +2645,13 @@ export default function App() {
               forceOpenModesToken={openModesToken}
               mainObjectiveText={compass.objective}
               secondaryGoals={compass.secondaryGoals}
+              focusTasks={focusTasks}
+              onAddFocusTask={(text, mode) =>
+                setFocusTasks((prev) => addFocusTaskTemplate(prev, text, mode))
+              }
+              onRemoveFocusTask={(id) =>
+                setFocusTasks((prev) => removeFocusTaskTemplate(prev, id))
+              }
               onSetAsMainGoal={(_slotKey, text) => {
                 setCompass((prev) => ({
                   ...prev,

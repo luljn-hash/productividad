@@ -15,6 +15,7 @@ import {
   DialogueRow,
   DialogueSpeaker,
   buildDialogueTableTsv,
+  classifyTranslateResponse,
 } from '../utils/dialogueTable';
 
 interface DialogueTablePanelProps {
@@ -112,57 +113,48 @@ export function DialogueTablePanel({
       controller.abort();
     }, 45000);
 
-    let shouldRetry = false;
+    let retryDelayMs: number | null = null;
 
     try {
       const res = await fetch('/api/translate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
         body: JSON.stringify({ text: trimmed }),
         signal: controller.signal,
       });
 
       const rawBody = await res.text();
-      let data: { translation?: string; error?: string } = {};
-      if (rawBody) {
-        try {
-          data = JSON.parse(rawBody) as { translation?: string; error?: string };
-        } catch {
-          data = {};
-        }
-      }
-
       if (requestSeqRef.current[rowId] !== seq) return;
 
-      if (!res.ok) {
-        if (attempt === 0 && (res.status === 502 || res.status === 503 || res.status === 504)) {
-          shouldRetry = true;
-        } else {
-          setErrorById((prev) => ({
-            ...prev,
-            [rowId]:
-              data.error ||
-              (res.status >= 500
-                ? 'El servicio de traducción está ocupado. Intenta de nuevo.'
-                : 'No se pudo traducir esta fila.'),
-          }));
-        }
+      const outcome = classifyTranslateResponse({
+        ok: res.ok,
+        status: res.status,
+        redirected: res.redirected,
+        contentType: res.headers.get('content-type') ?? '',
+        rawBody,
+        attempt,
+      });
+
+      if (outcome.action === 'retry') {
+        retryDelayMs = outcome.delayMs;
         return;
       }
 
-      if (typeof data.translation !== 'string' || !data.translation.trim()) {
+      if (outcome.action === 'error') {
         setErrorById((prev) => ({
           ...prev,
-          [rowId]: 'La respuesta de traducción llegó vacía. Intenta de nuevo.',
+          [rowId]: outcome.message,
         }));
         return;
       }
 
-      onSetTranslation(rowId, data.translation);
+      onSetTranslation(rowId, outcome.translation);
     } catch {
       if (requestSeqRef.current[rowId] !== seq) return;
       if (attempt === 0 && !timedOut) {
-        shouldRetry = true;
+        retryDelayMs = 800;
         return;
       }
       setErrorById((prev) => ({
@@ -176,12 +168,12 @@ export function DialogueTablePanel({
       if (abortControllersRef.current[rowId] === controller) {
         delete abortControllersRef.current[rowId];
       }
-      if (shouldRetry && requestSeqRef.current[rowId] === seq) {
+      if (retryDelayMs !== null && requestSeqRef.current[rowId] === seq) {
         timersRef.current[rowId] = window.setTimeout(() => {
           if (requestSeqRef.current[rowId] === seq) {
             void translateRowText(rowId, text, 1);
           }
-        }, 800);
+        }, retryDelayMs);
       } else if (requestSeqRef.current[rowId] === seq) {
         setTranslatingIds((prev) => {
           const next = { ...prev };

@@ -18,6 +18,25 @@ const ai = new GoogleGenAI({
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '128kb' }));
+  app.use(
+    (
+      err: { type?: string; status?: number } | undefined,
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (err && (err.type === 'entity.parse.failed' || err.type === 'entity.too.large')) {
+        res.status(err.type === 'entity.too.large' ? 413 : 400).json({
+          error:
+            err.type === 'entity.too.large'
+              ? 'El texto enviado es demasiado grande para traducir.'
+              : 'No se pudo leer el texto enviado para traducir.',
+        });
+        return;
+      }
+      next(err);
+    }
+  );
 
   app.post('/api/translate', async (req, res) => {
     const rawText = req.body?.text;
@@ -60,7 +79,7 @@ async function startServer() {
         ai.interactions.create({
           model: 'gemini-helium',
           system_instruction:
-            'Eres un traductor experto de español a portugués brasileño natural y conversacional. Devuelve únicamente la traducción directa al portugués, conservando el tono y puntuación. No agregues comillas, etiquetas de Speaker, explicaciones ni notas.',
+            'Eres un traductor experto de español a portugués brasileño natural y conversacional, incluyendo modismos y lenguaje coloquial. Devuelve únicamente la traducción directa al portugués, conservando el tono y la puntuación. No agregues comillas, etiquetas de Speaker, explicaciones ni notas.',
           input: text,
           generation_config: {
             thinking_level: 'minimal',
@@ -70,7 +89,20 @@ async function startServer() {
         timeoutPromise,
       ]);
 
-      const translation = interaction.output_text?.trim() ?? '';
+      let translation = interaction.output_text?.trim() ?? '';
+      if (!translation && Array.isArray(interaction.steps)) {
+        const stepTexts: string[] = [];
+        for (const step of interaction.steps) {
+          if (step.type === 'model_output' && Array.isArray(step.content)) {
+            for (const block of step.content) {
+              if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+                stepTexts.push(block.text.trim());
+              }
+            }
+          }
+        }
+        translation = stepTexts.join(' ').trim();
+      }
       if (!translation) {
         res.status(502).json({
           error: 'No se recibió una traducción válida. Intenta de nuevo.',
@@ -81,16 +113,20 @@ async function startServer() {
       res.json({ translation });
     } catch (err) {
       const message = err instanceof Error ? err.message : '';
+      const status =
+        typeof (err as { status?: unknown })?.status === 'number'
+          ? (err as { status: number }).status
+          : 502;
+      console.error('Translate API error:', {
+        status,
+        reason: message === 'UPSTREAM_TIMEOUT' ? 'timeout' : err instanceof Error ? err.name : 'unknown',
+      });
       if (message === 'UPSTREAM_TIMEOUT') {
         res.status(504).json({
           error: 'La traducción tardó demasiado. Intenta de nuevo.',
         });
         return;
       }
-      const status =
-        typeof (err as { status?: unknown })?.status === 'number'
-          ? (err as { status: number }).status
-          : 502;
       if (status === 429) {
         res.status(429).json({
           error: 'Se alcanzó el límite de traducción por ahora. Espera un momento e intenta de nuevo.',
@@ -110,6 +146,10 @@ async function startServer() {
     } finally {
       if (timer) clearTimeout(timer);
     }
+  });
+
+  app.all(/^\/api\//, (_req, res) => {
+    res.status(404).json({ error: 'Ruta de API no encontrada.' });
   });
 
   if (process.env.NODE_ENV === 'production') {
