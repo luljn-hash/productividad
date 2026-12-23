@@ -146,6 +146,7 @@ import {
   addMonthPriority,
   addTaskForDate,
   createEmptyPeriodPlannerState,
+  moveMatrixRow,
   removeMatrixGroup,
   removeMatrixRow,
   removeMonthPriority,
@@ -2225,6 +2226,17 @@ export default function App() {
             onRemoveMatrixRow={(groupId, rowId) =>
               setPeriodPlanner((prev) => removeMatrixRow(prev, groupId, rowId))
             }
+            onMoveMatrixRow={(sourceGroupId, sourceRowId, targetGroupId, targetRowId) =>
+              setPeriodPlanner((prev) =>
+                moveMatrixRow(
+                  prev,
+                  sourceGroupId,
+                  sourceRowId,
+                  targetGroupId,
+                  targetRowId
+                )
+              )
+            }
             onSetAsMainGoal={(text) => {
               setCompass((prev) => ({
                 ...prev,
@@ -2879,6 +2891,31 @@ export default function App() {
           setHourlyHabits((prev) =>
             prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
           )
+        }
+        plannerEntries={plannerEntries}
+        currentMinutesOfDay={effectiveMinutesOfDay}
+        onPlannerChangeText={(timeHHMM, text) =>
+          setPlannerEntries((prev) => ({
+            ...prev,
+            [timeHHMM]: {
+              text,
+              done: prev[timeHHMM]?.done ?? false,
+              ...(prev[timeHHMM]?.mode ? { mode: prev[timeHHMM].mode } : {}),
+            },
+          }))
+        }
+        onPlannerToggleDone={(timeHHMM) =>
+          setPlannerEntries((prev) => {
+            const existing = prev[timeHHMM];
+            if (!existing || !existing.text.trim()) return prev;
+            return {
+              ...prev,
+              [timeHHMM]: {
+                ...existing,
+                done: !existing.done,
+              },
+            };
+          })
         }
         pipSupported={pipSupported}
         pipWindow={pipWindow}

@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  DEFAULT_FLOATING_PREFS,
+  clampFloatingOpacity,
   clampFloatingPosition,
   getActiveFloatingTimer,
   getDefaultFloatingPosition,
+  getFloatingSurfaceBackground,
   isDocumentPipSupported,
+  sanitizeFloatingPrefs,
 } from './floatingWidget';
 
 test('clampFloatingPosition keeps floating control inside viewport margins', () => {
@@ -77,3 +81,27 @@ test('isDocumentPipSupported checks for documentPictureInPicture.requestWindow',
     true
   );
 });
+
+test('floating window prefs default to dark translucent and clamp opacity safely', () => {
+  assert.equal(DEFAULT_FLOATING_PREFS.theme, 'dark');
+  assert.ok(DEFAULT_FLOATING_PREFS.opacity >= 0.7 && DEFAULT_FLOATING_PREFS.opacity < 1);
+
+  assert.equal(clampFloatingOpacity(0.1), 0.35);
+  assert.equal(clampFloatingOpacity(1.5), 1);
+  assert.equal(clampFloatingOpacity('bad'), DEFAULT_FLOATING_PREFS.opacity);
+  assert.equal(clampFloatingOpacity(0.726), 0.73);
+
+  assert.deepEqual(sanitizeFloatingPrefs(null), DEFAULT_FLOATING_PREFS);
+  assert.deepEqual(sanitizeFloatingPrefs({ theme: 'light', opacity: 0.65 }), {
+    theme: 'light',
+    opacity: 0.65,
+  });
+  assert.deepEqual(sanitizeFloatingPrefs({ theme: 'invalid', opacity: 0.1 }), {
+    theme: 'dark',
+    opacity: 0.35,
+  });
+
+  assert.equal(getFloatingSurfaceBackground('dark', 0.8), 'rgba(22, 26, 24, 0.8)');
+  assert.equal(getFloatingSurfaceBackground('light', 0.9), 'rgba(255, 255, 255, 0.9)');
+});
+

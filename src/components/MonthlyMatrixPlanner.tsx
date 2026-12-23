@@ -1,10 +1,11 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, Plus, Trash2 } from 'lucide-react';
+import { CalendarDays, GripVertical, Plus, Trash2 } from 'lucide-react';
 import {
   MATRIX_ACCENT_ORDER,
   MatrixAccentColor,
   MonthlyMatrixState,
   getDaysInMonthDescriptors,
+  isMatrixRowEmpty,
 } from '../utils/periodPlanner';
 
 interface MonthlyMatrixPlannerProps {
@@ -21,6 +22,12 @@ interface MonthlyMatrixPlannerProps {
   onRemoveGroup: (groupId: string) => void;
   onAddRow: (groupId: string) => void;
   onRemoveRow: (groupId: string, rowId: string) => void;
+  onMoveRow?: (
+    sourceGroupId: string,
+    sourceRowId: string,
+    targetGroupId: string,
+    targetRowId: string
+  ) => void;
 }
 
 const ACCENT_STYLES: Record<
@@ -72,6 +79,7 @@ export function MonthlyMatrixPlanner({
   onRemoveGroup,
   onAddRow,
   onRemoveRow,
+  onMoveRow,
 }: MonthlyMatrixPlannerProps) {
   const days = useMemo(
     () => getDaysInMonthDescriptors(monthYear, monthIndex0),
@@ -81,6 +89,7 @@ export function MonthlyMatrixPlanner({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const todayHeaderRef = useRef<HTMLTableCellElement | null>(null);
   const hasAutoScrolledRef = useRef<string>('');
+  const dragSourceRef = useRef<{ groupId: string; rowId: string } | null>(null);
 
   const [editingCell, setEditingCell] = useState<{
     groupId: string;
@@ -88,6 +97,15 @@ export function MonthlyMatrixPlanner({
     cellKey: string;
   } | null>(null);
   const [cellDraft, setCellDraft] = useState('');
+
+  const [dragSource, setDragSource] = useState<{
+    groupId: string;
+    rowId: string;
+  } | null>(null);
+  const [dragOverTarget, setDragOverTarget] = useState<{
+    groupId: string;
+    rowId: string;
+  } | null>(null);
 
   const [addingGroup, setAddingGroup] = useState(false);
   const [newGroupEmoji, setNewGroupEmoji] = useState('✨');
@@ -160,7 +178,7 @@ export function MonthlyMatrixPlanner({
       {/* Compact toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-[#656C67]">
-          Toca cualquier celda para escribir. Desliza a la derecha para recorrer todo el mes.
+          Toca cualquier celda para escribir. Siempre queda una fila vacía entre actividades; arrastra desde los puntos para mover filas.
         </p>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -313,6 +331,15 @@ export function MonthlyMatrixPlanner({
 
               const rowEls = group.rows.map((row, rowIdx) => {
                 const isFirstRow = rowIdx === 0;
+                const isEmptyRow = isMatrixRowEmpty(row);
+                const isDragging =
+                  dragSource?.groupId === group.id && dragSource.rowId === row.id;
+                const isDragOver =
+                  dragOverTarget?.groupId === group.id &&
+                  dragOverTarget.rowId === row.id &&
+                  !(dragSource?.groupId === group.id && dragSource.rowId === row.id);
+                const rowMinHeight = isEmptyRow ? 'min-h-[34px]' : 'min-h-[44px]';
+
                 const renderCell = (cellKey: string, extraClass = '') => {
                   const value = row.cells[cellKey] ?? '';
                   const isEditing =
@@ -331,16 +358,21 @@ export function MonthlyMatrixPlanner({
                         }
                       }}
                       className={`align-top border-r border-b border-[#EDE9DF] p-0 cursor-text transition-colors ${
-                        isToday ? 'bg-[#F5F8F6]' : ''
+                        isToday
+                          ? isEmptyRow
+                            ? 'bg-[#F5F8F6]/70'
+                            : 'bg-[#F5F8F6]'
+                          : ''
                       } ${extraClass}`}
                     >
                       {isEditing ? (
                         <textarea
                           autoFocus
-                          rows={2}
+                          rows={isEmptyRow ? 1 : 2}
                           value={cellDraft}
                           onChange={(e) => setCellDraft(e.target.value)}
                           onBlur={commitCellEdit}
+                          onDragStart={(e) => e.stopPropagation()}
                           onKeyDown={(e) => {
                             if (e.key === 'Escape') {
                               setEditingCell(null);
@@ -349,14 +381,16 @@ export function MonthlyMatrixPlanner({
                               commitCellEdit();
                             }
                           }}
-                          className="w-full h-full min-h-[46px] resize-none bg-white px-2 py-1.5 text-[11.5px] leading-snug text-[#2D312E] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#6B8E78]"
+                          className={`w-full h-full ${rowMinHeight} resize-none bg-white px-2 py-1.5 text-[11.5px] leading-snug text-[#2D312E] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#6B8E78]`}
                         />
                       ) : (
-                        <div className="min-h-[46px] px-2 py-1.5 text-[11.5px] leading-snug text-[#2D312E] whitespace-pre-wrap break-words hover:bg-[#FAF8F4]/90">
+                        <div
+                          className={`${rowMinHeight} px-2 py-1.5 text-[11.5px] leading-snug text-[#2D312E] whitespace-pre-wrap break-words hover:bg-[#FAF8F4]/90`}
+                        >
                           {value ? (
                             value
                           ) : (
-                            <span className="sr-only">Vacío</span>
+                            <span className="sr-only">Fila vacía</span>
                           )}
                         </div>
                       )}
@@ -364,13 +398,101 @@ export function MonthlyMatrixPlanner({
                   );
                 };
 
+                const handleFocusAddRow = () => {
+                  const lastEmpty = [...group.rows]
+                    .reverse()
+                    .find((r) => isMatrixRowEmpty(r));
+                  if (lastEmpty) {
+                    startEditingCell(group.id, lastEmpty.id, 'asap', '');
+                  } else {
+                    onAddRow(group.id);
+                  }
+                };
+
                 return (
-                  <tr key={row.id} data-matrix-row={`${group.id}:${row.id}`}>
-                    {/* Sticky left group label / row actions */}
-                    <td className="sticky left-0 z-10 bg-white border-r border-b border-[#E5E1D8] px-2.5 py-1.5 align-top w-[148px] max-w-[148px] min-w-[148px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px]">
+                  <tr
+                    key={row.id}
+                    data-matrix-row={`${group.id}:${row.id}`}
+                    data-matrix-empty={isEmptyRow ? 'true' : 'false'}
+                    draggable={!isEmptyRow && Boolean(onMoveRow) && !editingCell}
+                    onDragStart={(e) => {
+                      if (isEmptyRow || !onMoveRow) {
+                        e.preventDefault();
+                        return;
+                      }
+                      const payload = { groupId: group.id, rowId: row.id };
+                      dragSourceRef.current = payload;
+                      setDragSource(payload);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', `${group.id}::${row.id}`);
+                    }}
+                    onDragOver={(e) => {
+                      if (!dragSourceRef.current || !onMoveRow) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (
+                        dragOverTarget?.groupId !== group.id ||
+                        dragOverTarget.rowId !== row.id
+                      ) {
+                        setDragOverTarget({ groupId: group.id, rowId: row.id });
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (!onMoveRow) return;
+                      let activeSource = dragSourceRef.current;
+                      if (!activeSource) {
+                        const raw = e.dataTransfer.getData('text/plain');
+                        const sep = raw.indexOf('::');
+                        if (sep > 0) {
+                          activeSource = {
+                            groupId: raw.slice(0, sep),
+                            rowId: raw.slice(sep + 2),
+                          };
+                        }
+                      }
+                      if (!activeSource) return;
+                      e.preventDefault();
+                      onMoveRow(
+                        activeSource.groupId,
+                        activeSource.rowId,
+                        group.id,
+                        row.id
+                      );
+                      dragSourceRef.current = null;
+                      setDragSource(null);
+                      setDragOverTarget(null);
+                    }}
+                    onDragEnd={() => {
+                      dragSourceRef.current = null;
+                      setDragSource(null);
+                      setDragOverTarget(null);
+                    }}
+                    className={`${isDragging ? 'opacity-45' : ''} ${
+                      isDragOver ? 'outline-2 outline-dashed -outline-offset-2 outline-[#6B8E78]' : ''
+                    } ${isEmptyRow ? 'bg-[#FAF8F4]/35' : ''}`}
+                  >
+                    {/* Sticky left group label / drag handle / row actions */}
+                    <td
+                      className={`sticky left-0 z-10 border-r border-b border-[#E5E1D8] px-2 py-1.5 align-top w-[148px] max-w-[148px] min-w-[148px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px] ${
+                        isDragOver
+                          ? 'bg-[#ECF2EE]'
+                          : isEmptyRow
+                            ? 'bg-[#FAF8F4]'
+                            : 'bg-white'
+                      }`}
+                    >
                       {isFirstRow ? (
                         <div className="space-y-1">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1">
+                            {!isEmptyRow && onMoveRow ? (
+                              <span
+                                title="Arrastra para mover fila"
+                                data-testid={`matrix-drag-${group.id}-${row.id}`}
+                                className="inline-flex items-center justify-center w-3.5 h-5 text-[#A39E93] hover:text-[#587864] cursor-grab active:cursor-grabbing shrink-0"
+                              >
+                                <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
+                              </span>
+                            ) : null}
                             <span className="text-sm shrink-0" aria-hidden="true">
                               {group.emoji}
                             </span>
@@ -378,6 +500,7 @@ export function MonthlyMatrixPlanner({
                               type="text"
                               aria-label={`Nombre del grupo ${group.label}`}
                               value={group.label}
+                              onDragStart={(e) => e.stopPropagation()}
                               onChange={(e) =>
                                 onUpdateGroup(group.id, { label: e.target.value })
                               }
@@ -387,12 +510,12 @@ export function MonthlyMatrixPlanner({
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => onAddRow(group.id)}
-                              title={`Añadir fila en ${group.label}`}
+                              onClick={handleFocusAddRow}
+                              title={`Escribir nueva fila en ${group.label}`}
                               className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#466351] hover:text-[#2D312E] cursor-pointer"
                             >
                               <Plus className="w-2.5 h-2.5" aria-hidden="true" />
-                              <span>Fila</span>
+                              <span>Nueva</span>
                             </button>
                             {matrix.groups.length > 1 ? (
                               <button
@@ -408,16 +531,31 @@ export function MonthlyMatrixPlanner({
                           </div>
                         </div>
                       ) : (
-                        <div className="flex items-center justify-end min-h-[34px]">
-                          <button
-                            type="button"
-                            onClick={() => onRemoveRow(group.id, row.id)}
-                            title="Quitar fila"
-                            aria-label={`Quitar fila ${rowIdx + 1} de ${group.label}`}
-                            className="p-1 rounded-full text-[#A39E93] hover:text-[#9A422B] cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" aria-hidden="true" />
-                          </button>
+                        <div className={`flex items-center justify-between gap-1 ${isEmptyRow ? 'min-h-[22px]' : 'min-h-[30px]'}`}>
+                          {!isEmptyRow && onMoveRow ? (
+                            <span
+                              title="Arrastra para mover fila"
+                              data-testid={`matrix-drag-${group.id}-${row.id}`}
+                              className="inline-flex items-center gap-1 text-[10px] text-[#8A8F8B] hover:text-[#587864] cursor-grab active:cursor-grabbing"
+                            >
+                              <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
+                            </span>
+                          ) : (
+                            <span className="text-[9.5px] text-[#A39E93] pl-0.5 select-none">
+                              espacio
+                            </span>
+                          )}
+                          {!isEmptyRow ? (
+                            <button
+                              type="button"
+                              onClick={() => onRemoveRow(group.id, row.id)}
+                              title="Quitar fila"
+                              aria-label={`Quitar fila ${rowIdx + 1} de ${group.label}`}
+                              className="p-1 rounded-full text-[#A39E93] hover:text-[#9A422B] cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                          ) : null}
                         </div>
                       )}
                     </td>
@@ -425,20 +563,24 @@ export function MonthlyMatrixPlanner({
                     {/* ASAP column */}
                     {renderCell(
                       'asap',
-                      'sm:sticky sm:left-[172px] sm:z-10 bg-white w-[112px] max-w-[112px] min-w-[112px]'
+                      `sm:sticky sm:left-[172px] sm:z-10 ${
+                        isEmptyRow ? 'bg-[#FAF8F4]' : 'bg-white'
+                      } w-[112px] max-w-[112px] min-w-[112px]`
                     )}
 
                     {/* Relax column */}
                     {renderCell(
                       'relax',
-                      'sm:sticky sm:left-[284px] sm:z-10 bg-white border-r-[#DFD8C8] w-[112px] max-w-[112px] min-w-[112px]'
+                      `sm:sticky sm:left-[284px] sm:z-10 ${
+                        isEmptyRow ? 'bg-[#FAF8F4]' : 'bg-white'
+                      } border-r-[#DFD8C8] w-[112px] max-w-[112px] min-w-[112px]`
                     )}
 
                     {/* Full month day columns */}
                     {days.map((day) =>
                       renderCell(
                         day.dateKey,
-                        `w-[92px] min-w-[92px] ${
+                        `w-[92px] max-w-[92px] min-w-[92px] ${
                           day.isWeekend && day.dateKey !== todayKey
                             ? 'bg-[#FAF8F4]/70'
                             : ''

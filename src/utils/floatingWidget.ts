@@ -130,3 +130,62 @@ export function getActiveFloatingTimer(params: {
     canToggleTimer: routineHasTimer,
   };
 }
+
+export type FloatingTheme = 'dark' | 'light';
+
+export interface FloatingWindowPrefs {
+  theme: FloatingTheme;
+  /** Surface opacity between 0.35 and 1.0 */
+  opacity: number;
+}
+
+export const FLOATING_MIN_OPACITY = 0.35;
+export const FLOATING_MAX_OPACITY = 1;
+
+export const DEFAULT_FLOATING_PREFS: FloatingWindowPrefs = {
+  theme: 'dark',
+  opacity: 0.86,
+};
+
+export function clampFloatingOpacity(raw: unknown): number {
+  const num = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(num)) return DEFAULT_FLOATING_PREFS.opacity;
+  const clamped = Math.min(
+    FLOATING_MAX_OPACITY,
+    Math.max(FLOATING_MIN_OPACITY, num)
+  );
+  return Math.round(clamped * 100) / 100;
+}
+
+export function sanitizeFloatingPrefs(raw: unknown): FloatingWindowPrefs {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_FLOATING_PREFS };
+  }
+  const obj = raw as Partial<FloatingWindowPrefs>;
+  return {
+    theme: obj.theme === 'light' ? 'light' : 'dark',
+    opacity: clampFloatingOpacity(obj.opacity),
+  };
+}
+
+export function getFloatingSurfaceBackground(
+  theme: FloatingTheme,
+  opacity: number
+): string {
+  const alpha = clampFloatingOpacity(opacity);
+  return theme === 'dark'
+    ? `rgba(22, 26, 24, ${alpha})`
+    : `rgba(255, 255, 255, ${alpha})`;
+}
+
+export function getFloatingHeaderBackground(
+  theme: FloatingTheme,
+  opacity: number
+): string {
+  const alpha = clampFloatingOpacity(opacity);
+  const headerAlpha = Math.min(1, Math.round((alpha + 0.06) * 100) / 100);
+  return theme === 'dark'
+    ? `rgba(17, 21, 19, ${headerAlpha})`
+    : `rgba(250, 248, 244, ${headerAlpha})`;
+}
+

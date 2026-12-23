@@ -11,6 +11,9 @@ import {
   getMonthCalendarCells,
   getMondayOfWeek,
   getWeekDays,
+  isMatrixRowEmpty,
+  moveMatrixRow,
+  normalizeMatrixGroupRows,
   removeMatrixGroup,
   removeMatrixRow,
   removeMonthPriority,
@@ -90,7 +93,7 @@ test('sanitizePeriodPlannerState discards invalid keys and malformed entries', (
   assert.equal(clean.monthPriorities['2026-12'].length, 1);
   assert.equal(clean.monthPriorities['2026'], undefined);
   assert.ok(clean.matrix && clean.matrix.groups.length >= 1);
-  assert.equal(clean.preferredMonthlyView, 'calendar');
+  assert.equal(clean.preferredMonthlyView, 'matrix');
 });
 
 test('monthly matrix descriptors and group/row/cell CRUD work cleanly', () => {
@@ -126,18 +129,89 @@ test('monthly matrix descriptors and group/row/cell CRUD work cleanly', () => {
     'UBERBAU BR'
   );
 
+  // Auto-spacer invariant: filling the sole row spawns an empty row right below
+  assert.equal(state.matrix!.groups.find((g) => g.id === 'grp-u')!.rows.length, 2);
+  assert.equal(
+    isMatrixRowEmpty(state.matrix!.groups.find((g) => g.id === 'grp-u')!.rows[1]),
+    true
+  );
+
+  // Adding an extra empty row collapses duplicates to a single empty row
   state = addMatrixRow(state, 'grp-u', 'row-u2');
   assert.equal(state.matrix!.groups.find((g) => g.id === 'grp-u')!.rows.length, 2);
-  state = removeMatrixRow(state, 'grp-u', 'row-u2');
+
+  // Filling the trailing empty row spawns a new empty row below (active, empty, active, empty)
+  const spacerId = state.matrix!.groups.find((g) => g.id === 'grp-u')!.rows[1].id;
+  state = setMatrixCellValue(state, 'grp-u', spacerId, 'asap', 'SEGUNDA TAREA');
+  const rowsAfterSecond = state.matrix!.groups.find((g) => g.id === 'grp-u')!.rows;
+  assert.equal(rowsAfterSecond.length, 4);
+  assert.equal(rowsAfterSecond[0].cells.asap, 'SUBIR DIAGRAMAS');
+  assert.equal(isMatrixRowEmpty(rowsAfterSecond[1]), true);
+  assert.equal(rowsAfterSecond[2].cells.asap, 'SEGUNDA TAREA');
+  assert.equal(isMatrixRowEmpty(rowsAfterSecond[3]), true);
+
+  // Reorder active row 2 above active row 0 within same group
+  state = moveMatrixRow(state, 'grp-u', rowsAfterSecond[2].id, 'grp-u', rowsAfterSecond[0].id);
+  const rowsAfterMove = state.matrix!.groups.find((g) => g.id === 'grp-u')!.rows;
+  assert.equal(rowsAfterMove.length, 4);
+  assert.equal(rowsAfterMove[0].cells.asap, 'SEGUNDA TAREA');
+  assert.equal(isMatrixRowEmpty(rowsAfterMove[1]), true);
+  assert.equal(rowsAfterMove[2].cells.asap, 'SUBIR DIAGRAMAS');
+  assert.equal(isMatrixRowEmpty(rowsAfterMove[3]), true);
+
+  // Cross-group drag moves active row and normalizes both source and target groups
+  const targetGroup = state.matrix!.groups.find((g) => g.id !== 'grp-u')!;
+  const targetFirstRowId = targetGroup.rows[0].id;
+  state = moveMatrixRow(state, 'grp-u', rowsAfterMove[0].id, targetGroup.id, targetFirstRowId);
+  const updatedSrc = state.matrix!.groups.find((g) => g.id === 'grp-u')!;
+  const updatedDst = state.matrix!.groups.find((g) => g.id === targetGroup.id)!;
+  assert.equal(updatedSrc.rows.length, 2);
+  assert.equal(updatedSrc.rows[0].cells.asap, 'SUBIR DIAGRAMAS');
+  assert.equal(updatedDst.rows.length, 2);
+  assert.equal(updatedDst.rows[0].cells.asap, 'SEGUNDA TAREA');
+  assert.equal(isMatrixRowEmpty(updatedDst.rows[1]), true);
+
+  // Clearing an active row collapses consecutive empty rows
+  state = setMatrixCellValue(state, 'grp-u', updatedSrc.rows[0].id, 'asap', '');
+  state = setMatrixCellValue(state, 'grp-u', updatedSrc.rows[0].id, '2026-12-23', '');
   assert.equal(state.matrix!.groups.find((g) => g.id === 'grp-u')!.rows.length, 1);
 
   const sanitized = sanitizePeriodPlannerState(state);
   assert.equal(sanitized.preferredMonthlyView, 'matrix');
-  assert.equal(
-    sanitized.matrix!.groups.find((g) => g.id === 'grp-u')!.rows[0].cells['2026-12-23'],
-    'Revisar'
-  );
 
   state = removeMatrixGroup(state, 'grp-u');
   assert.equal(state.matrix!.groups.find((g) => g.id === 'grp-u'), undefined);
 });
+
+test('normalizeMatrixGroupRows collapses double empties and inserts missing spacers', () => {
+  let seq = 0;
+  const nextId = () => `gen-${++seq}`;
+  const res = normalizeMatrixGroupRows(
+    [
+      { id: 'e0', cells: {} },
+      { id: 'a1', cells: { asap: 'Uno' } },
+      { id: 'e1', cells: {} },
+      { id: 'e2', cells: {} },
+      { id: 'a2', cells: { relax: 'Dos' } },
+      { id: 'a3', cells: { '2026-12-23': 'Tres' } },
+    ],
+    nextId
+  );
+  assert.deepEqual(
+    res.map((r) => r.id),
+    ['a1', 'e1', 'a2', 'gen-1', 'a3', 'gen-2']
+  );
+
+  const allEmpty = normalizeMatrixGroupRows(
+    [
+      { id: 'e1', cells: {} },
+      { id: 'e2', cells: { asap: '   ' } },
+    ],
+    nextId
+  );
+  assert.deepEqual(
+    allEmpty.map((r) => r.id),
+    ['e1']
+  );
+});
+

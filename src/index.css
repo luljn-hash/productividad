@@ -60,6 +60,7 @@ html.dark .hover\:bg-black\/5:hover {
 }
 html.dark .bg-\[\#FAF8F4\],
 html.dark .bg-\[\#FAF8F4\]\/80,
+html.dark .bg-\[\#FAF8F4\]\/35,
 html.dark .focus\:bg-white\/90:focus {
   background-color: #262C28;
 }
@@ -75,7 +76,8 @@ html.dark .bg-\[\#E2DDD2\] {
 }
 html.dark .bg-\[\#ECF2EE\],
 html.dark .bg-\[\#ECF2EE\]\/80,
-html.dark .bg-\[\#F5F8F6\] {
+html.dark .bg-\[\#F5F8F6\],
+html.dark .bg-\[\#F5F8F6\]\/70 {
   background-color: #223027;
 }
 html.dark .bg-\[\#DCE6DF\] {

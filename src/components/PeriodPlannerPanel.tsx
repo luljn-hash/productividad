@@ -61,6 +61,12 @@ interface PeriodPlannerPanelProps {
   onRemoveMatrixGroup?: (groupId: string) => void;
   onAddMatrixRow?: (groupId: string) => void;
   onRemoveMatrixRow?: (groupId: string, rowId: string) => void;
+  onMoveMatrixRow?: (
+    sourceGroupId: string,
+    sourceRowId: string,
+    targetGroupId: string,
+    targetRowId: string
+  ) => void;
   onSetAsMainGoal?: (text: string) => void;
   onSetAsSecondaryGoal?: (text: string, targetIndex: 0 | 1 | 2) => void;
 }
@@ -86,12 +92,13 @@ export function PeriodPlannerPanel({
   onRemoveMatrixGroup,
   onAddMatrixRow,
   onRemoveMatrixRow,
+  onMoveMatrixRow,
   onSetAsMainGoal,
   onSetAsSecondaryGoal,
 }: PeriodPlannerPanelProps) {
-  const [subView, setSubView] = useState<PlannerSubView>('weekly');
+  const [subView, setSubView] = useState<PlannerSubView>('monthly');
   const [localMonthlyView, setLocalMonthlyView] = useState<MonthlyViewMode>(
-    state.preferredMonthlyView ?? 'calendar'
+    state.preferredMonthlyView ?? 'matrix'
   );
   const [openTaskMenuId, setOpenTaskMenuId] = useState<string | null>(null);
   const [anchorDate, setAnchorDate] = useState<Date>(() =>
@@ -593,6 +600,7 @@ export function PeriodPlannerPanel({
               onRemoveGroup={(groupId) => onRemoveMatrixGroup?.(groupId)}
               onAddRow={(groupId) => onAddMatrixRow?.(groupId)}
               onRemoveRow={(groupId, rowId) => onRemoveMatrixRow?.(groupId, rowId)}
+              onMoveRow={onMoveMatrixRow}
             />
           ) : (
         <div className="grid grid-cols-1 lg:grid-cols-[1.5fr_0.9fr] gap-4 items-start">

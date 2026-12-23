@@ -109,20 +109,14 @@ export function createDefaultMonthlyMatrix(): MonthlyMatrixState {
         emoji: '🏠',
         label: 'Casa',
         color: 'sky',
-        rows: [
-          { id: 'row-home-1', cells: {} },
-          { id: 'row-home-2', cells: {} },
-        ],
+        rows: [{ id: 'row-home-1', cells: {} }],
       },
       {
         id: 'grp-projects',
         emoji: '🌎',
         label: 'Proyectos',
         color: 'lavender',
-        rows: [
-          { id: 'row-proj-1', cells: {} },
-          { id: 'row-proj-2', cells: {} },
-        ],
+        rows: [{ id: 'row-proj-1', cells: {} }],
       },
       {
         id: 'grp-personal',
@@ -140,7 +134,7 @@ export function createEmptyPeriodPlannerState(): PeriodPlannerState {
     byDate: {},
     monthPriorities: {},
     matrix: createDefaultMonthlyMatrix(),
-    preferredMonthlyView: 'calendar',
+    preferredMonthlyView: 'matrix',
   };
 }
 
@@ -266,6 +260,54 @@ function isValidMatrixCellKey(key: string): boolean {
   return key === 'asap' || key === 'relax' || /^\d{4}-\d{2}-\d{2}$/.test(key);
 }
 
+export function isMatrixRowEmpty(row: MonthlyMatrixRow): boolean {
+  return Object.values(row.cells).every((val) => !val || val.trim() === '');
+}
+
+/**
+ * Enforces the spacer invariant inside a matrix group:
+ * - Always keeps at least 1 empty row if the group has no active rows.
+ * - Ensures EXACTLY 1 empty spacer row between consecutive active rows.
+ * - Ensures EXACTLY 1 empty spacer row after the last active row.
+ * - Collapses multiple consecutive empty rows into a single row (preserving existing IDs).
+ */
+export function normalizeMatrixGroupRows(
+  rows: MonthlyMatrixRow[],
+  idFactory: () => string = () => makeTaskId('mrow')
+): MonthlyMatrixRow[] {
+  if (rows.length === 0) {
+    return [{ id: idFactory(), cells: {} }];
+  }
+  const hasAnyActive = rows.some((r) => !isMatrixRowEmpty(r));
+  if (!hasAnyActive) {
+    return [rows[0]];
+  }
+
+  const normalized: MonthlyMatrixRow[] = [];
+  let pendingEmpty: MonthlyMatrixRow | null = null;
+  let seenActive = false;
+
+  for (const row of rows) {
+    if (isMatrixRowEmpty(row)) {
+      if (seenActive && !pendingEmpty) {
+        pendingEmpty = row;
+      }
+      continue;
+    }
+
+    if (seenActive) {
+      normalized.push(pendingEmpty ?? { id: idFactory(), cells: {} });
+    }
+    normalized.push(row);
+    seenActive = true;
+    pendingEmpty = null;
+  }
+
+  // Always end with exactly one trailing empty row so adding below is effortless
+  normalized.push(pendingEmpty ?? { id: idFactory(), cells: {} });
+  return normalized;
+}
+
 export function sanitizeMonthlyMatrix(raw: unknown): MonthlyMatrixState {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return createDefaultMonthlyMatrix();
@@ -300,15 +342,16 @@ export function sanitizeMonthlyMatrix(raw: unknown): MonthlyMatrixState {
       }
       rows.push({ id: r.id, cells });
     }
-    if (rows.length === 0) {
-      rows.push({ id: `${g.id}-r1`, cells: {} });
-    }
+    const normalizedRows = normalizeMatrixGroupRows(
+      rows,
+      () => `${g.id}-r-${Math.random().toString(36).slice(2, 6)}`
+    );
     groups.push({
       id: g.id,
       emoji: typeof g.emoji === 'string' ? g.emoji.slice(0, 4) : '•',
       label: typeof g.label === 'string' ? g.label.trim() || 'Grupo' : 'Grupo',
       color,
-      rows,
+      rows: normalizedRows,
     });
   }
 
@@ -344,7 +387,7 @@ export function sanitizePeriodPlannerState(raw: unknown): PeriodPlannerState {
     ? sanitizeMonthlyMatrix(obj.matrix)
     : createDefaultMonthlyMatrix();
   empty.preferredMonthlyView =
-    obj.preferredMonthlyView === 'matrix' ? 'matrix' : 'calendar';
+    obj.preferredMonthlyView === 'calendar' ? 'calendar' : 'matrix';
 
   return empty;
 }
@@ -513,18 +556,19 @@ export function setMatrixCellValue(
   const trimmed = value.trim();
   const groups = matrix.groups.map((group) => {
     if (group.id !== groupId) return group;
+    const updatedRows = group.rows.map((row) => {
+      if (row.id !== rowId) return row;
+      const nextCells = { ...row.cells };
+      if (trimmed) {
+        nextCells[cellKey] = value;
+      } else {
+        delete nextCells[cellKey];
+      }
+      return { ...row, cells: nextCells };
+    });
     return {
       ...group,
-      rows: group.rows.map((row) => {
-        if (row.id !== rowId) return row;
-        const nextCells = { ...row.cells };
-        if (trimmed) {
-          nextCells[cellKey] = value;
-        } else {
-          delete nextCells[cellKey];
-        }
-        return { ...row, cells: nextCells };
-      }),
+      rows: normalizeMatrixGroupRows(updatedRows),
     };
   });
   return { ...state, matrix: { groups } };
@@ -603,10 +647,10 @@ export function addMatrixRow(
         group.id === groupId
           ? {
               ...group,
-              rows: [
+              rows: normalizeMatrixGroupRows([
                 ...group.rows,
                 { id: rowId?.trim() || makeTaskId('mrow'), cells: {} },
-              ],
+              ]),
             }
           : group
       ),
@@ -627,8 +671,68 @@ export function removeMatrixRow(
         if (group.id !== groupId || group.rows.length <= 1) return group;
         return {
           ...group,
-          rows: group.rows.filter((row) => row.id !== rowId),
+          rows: normalizeMatrixGroupRows(
+            group.rows.filter((row) => row.id !== rowId)
+          ),
         };
+      }),
+    },
+  };
+}
+
+export function moveMatrixRow(
+  state: PeriodPlannerState,
+  sourceGroupId: string,
+  sourceRowId: string,
+  targetGroupId: string,
+  targetRowId: string
+): PeriodPlannerState {
+  if (sourceGroupId === targetGroupId && sourceRowId === targetRowId) {
+    return state;
+  }
+  const matrix = getEffectiveMatrix(state);
+  const srcGroup = matrix.groups.find((g) => g.id === sourceGroupId);
+  const dstGroup = matrix.groups.find((g) => g.id === targetGroupId);
+  if (!srcGroup || !dstGroup) return state;
+
+  const srcIdx = srcGroup.rows.findIndex((r) => r.id === sourceRowId);
+  const dstIdx = dstGroup.rows.findIndex((r) => r.id === targetRowId);
+  if (srcIdx < 0 || dstIdx < 0) return state;
+
+  const movedRow = srcGroup.rows[srcIdx];
+  if (isMatrixRowEmpty(movedRow)) return state;
+
+  if (sourceGroupId === targetGroupId) {
+    const reordered = [...srcGroup.rows];
+    reordered.splice(srcIdx, 1);
+    reordered.splice(dstIdx, 0, movedRow);
+    return {
+      ...state,
+      matrix: {
+        groups: matrix.groups.map((g) =>
+          g.id === sourceGroupId
+            ? { ...g, rows: normalizeMatrixGroupRows(reordered) }
+            : g
+        ),
+      },
+    };
+  }
+
+  const nextSrcRows = srcGroup.rows.filter((r) => r.id !== sourceRowId);
+  const nextDstRows = [...dstGroup.rows];
+  nextDstRows.splice(dstIdx, 0, movedRow);
+
+  return {
+    ...state,
+    matrix: {
+      groups: matrix.groups.map((g) => {
+        if (g.id === sourceGroupId) {
+          return { ...g, rows: normalizeMatrixGroupRows(nextSrcRows) };
+        }
+        if (g.id === targetGroupId) {
+          return { ...g, rows: normalizeMatrixGroupRows(nextDstRows) };
+        }
+        return g;
       }),
     },
   };
@@ -640,4 +744,5 @@ export function setPreferredMonthlyView(
 ): PeriodPlannerState {
   return { ...state, preferredMonthlyView: view };
 }
+
 
