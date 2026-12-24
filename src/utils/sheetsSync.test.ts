@@ -139,6 +139,7 @@ test('buildAppsScriptCode embeds escaped token and required sheet tabs and safeg
   assert.ok(code.includes("'Recurrentes'"));
   assert.ok(code.includes("'Tips'"));
   assert.ok(code.includes("action === 'pullTips'"));
+  assert.ok(code.includes("action === 'saveTips'"));
   assert.ok(code.includes("action === 'translate'"));
   assert.ok(code.includes('LanguageApp.translate('));
   assert.ok(!code.includes(`SECRET_TOKEN === 'ancla_tok`));

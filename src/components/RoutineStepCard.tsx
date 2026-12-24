@@ -3,12 +3,15 @@ import {
   ArrowLeft,
   ArrowUpRight,
   CalendarClock,
+  Check,
   Clock,
   Pause,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import {
   DailyPlan,
@@ -35,6 +38,9 @@ import {
 import {
   DEFAULT_PLANNING_TIPS,
   PlanningTip,
+  TIP_COLOR_PALETTE,
+  cloneDefaultPlanningTips,
+  countCompletedTips,
 } from '../utils/planningTips';
 import { CircularCountdown } from './CircularCountdown';
 
@@ -69,6 +75,10 @@ interface RoutineStepCardProps {
   onRestartRoutine: () => void;
   onShowToast: (message: string) => void;
   planningTips?: PlanningTip[];
+  planningTipsCheckedIds?: string[];
+  onTogglePlanningTip?: (tipId: string) => void;
+  onSavePlanningTips?: (tips: PlanningTip[]) => void | Promise<void>;
+  isSavingTips?: boolean;
   sheetsUrl?: string;
   sheetsConfigured?: boolean;
   isRefreshingTips?: boolean;
@@ -107,6 +117,10 @@ export function RoutineStepCard({
   onRestartRoutine,
   onShowToast,
   planningTips,
+  planningTipsCheckedIds = [],
+  onTogglePlanningTip,
+  onSavePlanningTips,
+  isSavingTips = false,
   sheetsUrl = '',
   sheetsConfigured = false,
   isRefreshingTips = false,
@@ -117,12 +131,41 @@ export function RoutineStepCard({
     planningTips && planningTips.length > 0
       ? planningTips
       : DEFAULT_PLANNING_TIPS;
+  const completedTipsCount = countCompletedTips(effectiveTips, planningTipsCheckedIds);
+  const allTipsDone =
+    effectiveTips.length > 0 && completedTipsCount === effectiveTips.length;
+  const [editingTips, setEditingTips] = useState<boolean>(false);
+  const [tipsDraft, setTipsDraft] = useState<PlanningTip[]>(() =>
+    effectiveTips.map((t) => ({ ...t }))
+  );
   const [planSubStep, setPlanSubStep] = useState<'schedule' | 'goals'>('schedule');
   useEffect(() => {
     if (step === 5) {
       setPlanSubStep('schedule');
+      setEditingTips(false);
     }
   }, [step]);
+
+  const openTipsEditor = () => {
+    setTipsDraft(effectiveTips.map((t) => ({ ...t })));
+    setEditingTips(true);
+  };
+
+  const handleSaveTipsDraft = () => {
+    const cleaned = tipsDraft
+      .map((item, idx) => ({
+        id: item.id || `tip-${Date.now()}-${idx}`,
+        title: item.title.trim(),
+        body: item.body.trim(),
+        color: item.color || TIP_COLOR_PALETTE[idx % TIP_COLOR_PALETTE.length],
+      }))
+      .filter((item) => item.title.length > 0 || item.body.length > 0);
+    if (cleaned.length === 0) return;
+    if (onSavePlanningTips) {
+      void onSavePlanningTips(cleaned);
+    }
+    setEditingTips(false);
+  };
 
   const previewFastingTarget = computeFastingTargetTimestamp(selectedFastingTime);
   const previewFastingSeconds = computeFastingRemainingSeconds(previewFastingTarget);
@@ -593,13 +636,38 @@ export function RoutineStepCard({
 
               <div
                 data-testid="step5-tips-card"
-                className="rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] p-4 space-y-2.5 text-left"
+                className="rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] p-4 space-y-3 text-left"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-semibold text-[#2D312E]">
-                    Recordatorios para negociar tu día:
-                  </p>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <p className="text-xs font-semibold text-[#2D312E]">
+                      Checklist para negociar tu día:
+                    </p>
+                    <span
+                      data-testid="step5-tips-progress"
+                      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-mono tabular-nums font-medium ${
+                        allTipsDone
+                          ? 'bg-[#ECF2EE] border-[#C9D9CE] text-[#2F4A39]'
+                          : 'bg-white border-[#E2DDD2] text-[#656C67]'
+                      }`}
+                    >
+                      {completedTipsCount}/{effectiveTips.length}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+                    {onSavePlanningTips && !editingTips ? (
+                      <button
+                        type="button"
+                        data-testid="step5-tips-edit-btn"
+                        onClick={openTipsEditor}
+                        title="Editar, agregar o quitar pasos de este checklist"
+                        className="min-h-[26px] inline-flex items-center gap-1 rounded-full border border-[#E2DDD2] bg-white hover:bg-[#EFECE4] px-2.5 text-[10.5px] font-medium text-[#4B514D] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Pencil className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        <span>Editar</span>
+                      </button>
+                    ) : null}
+
                     {sheetsUrl ? (
                       <a
                         href={sheetsUrl}
@@ -609,7 +677,7 @@ export function RoutineStepCard({
                         title="Abrir tu Google Sheet (pestaña Tips) para editar estos recordatorios"
                         className="min-h-[26px] inline-flex items-center gap-1 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-2.5 text-[10.5px] font-medium text-[#2F4A39] transition-colors whitespace-nowrap"
                       >
-                        <span>Editar en Sheets</span>
+                        <span>Sheets</span>
                         <ArrowUpRight className="w-3 h-3 shrink-0" aria-hidden="true" />
                       </a>
                     ) : onOpenSheetsSettings ? (
@@ -641,25 +709,191 @@ export function RoutineStepCard({
                     ) : null}
                   </div>
                 </div>
-                <ul className="space-y-2 text-xs sm:text-[13px] text-[#4B514D] leading-relaxed">
-                  {effectiveTips.map((tip) => (
-                    <li key={tip.id} className="flex items-start gap-2">
-                      <span
-                        className="mt-1.5 w-1.5 h-1.5 rounded-full shrink-0"
-                        style={{ backgroundColor: tip.color }}
-                        aria-hidden="true"
-                      />
-                      <span>
-                        {tip.title ? (
-                          <strong className="font-medium text-[#2D312E]">
-                            {tip.title}{' '}
-                          </strong>
-                        ) : null}
-                        {tip.body}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+
+                {editingTips ? (
+                  <div data-testid="step5-tips-editor" className="space-y-2.5">
+                    {tipsDraft.map((item, idx) => (
+                      <div
+                        key={item.id}
+                        className="rounded-xl border border-[#E2DDD2] bg-white p-2.5 space-y-2"
+                      >
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            aria-label="Cambiar color del punto"
+                            title="Cambiar color"
+                            onClick={() => {
+                              const currentIdx = TIP_COLOR_PALETTE.indexOf(
+                                item.color as (typeof TIP_COLOR_PALETTE)[number]
+                              );
+                              const nextColor =
+                                TIP_COLOR_PALETTE[(currentIdx + 1) % TIP_COLOR_PALETTE.length];
+                              setTipsDraft((prev) =>
+                                prev.map((t, i) =>
+                                  i === idx ? { ...t, color: nextColor } : t
+                                )
+                              );
+                            }}
+                            className="w-6 h-6 rounded-full border border-[#E2DDD2] inline-flex items-center justify-center shrink-0 cursor-pointer"
+                          >
+                            <span
+                              className="w-3 h-3 rounded-full"
+                              style={{ backgroundColor: item.color }}
+                              aria-hidden="true"
+                            />
+                          </button>
+                          <input
+                            type="text"
+                            data-testid={`step5-tip-edit-title-${idx}`}
+                            value={item.title}
+                            onChange={(e) =>
+                              setTipsDraft((prev) =>
+                                prev.map((t, i) =>
+                                  i === idx ? { ...t, title: e.target.value } : t
+                                )
+                              )
+                            }
+                            placeholder="Título breve (ej. Todo toma el doble:)"
+                            className="min-w-0 flex-1 min-h-[32px] rounded-lg border border-[#DFD8C8] bg-[#FAF8F4] px-2.5 text-xs font-medium text-[#2D312E] placeholder:text-[#A39E93] focus:outline-none focus:border-[#6B8E78]"
+                          />
+                          <button
+                            type="button"
+                            aria-label="Eliminar paso del checklist"
+                            data-testid={`step5-tip-delete-${idx}`}
+                            onClick={() =>
+                              setTipsDraft((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-lg text-[#7A3220] hover:bg-[#FAF0EC] transition-colors cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          data-testid={`step5-tip-edit-body-${idx}`}
+                          value={item.body}
+                          onChange={(e) =>
+                            setTipsDraft((prev) =>
+                              prev.map((t, i) =>
+                                i === idx ? { ...t, body: e.target.value } : t
+                              )
+                            )
+                          }
+                          placeholder="Detalle o recordatorio..."
+                          className="w-full min-h-[32px] rounded-lg border border-[#DFD8C8] bg-[#FAF8F4] px-2.5 text-xs text-[#4B514D] placeholder:text-[#A39E93] focus:outline-none focus:border-[#6B8E78]"
+                        />
+                      </div>
+                    ))}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="step5-tips-add-btn"
+                          onClick={() =>
+                            setTipsDraft((prev) => [
+                              ...prev,
+                              {
+                                id: `tip-${Date.now()}-${prev.length}`,
+                                title: '',
+                                body: '',
+                                color:
+                                  TIP_COLOR_PALETTE[prev.length % TIP_COLOR_PALETTE.length],
+                              },
+                            ])
+                          }
+                          className="min-h-[30px] inline-flex items-center gap-1 rounded-full border border-[#E2DDD2] bg-white hover:bg-[#EFECE4] px-2.5 text-[11px] font-medium text-[#4B514D] cursor-pointer whitespace-nowrap"
+                        >
+                          <Plus className="w-3 h-3" aria-hidden="true" />
+                          <span>Agregar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTipsDraft(cloneDefaultPlanningTips())}
+                          className="min-h-[30px] inline-flex items-center gap-1 rounded-full border border-[#E2DDD2] bg-white hover:bg-[#EFECE4] px-2.5 text-[11px] font-medium text-[#656C67] cursor-pointer whitespace-nowrap"
+                        >
+                          <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                          <span>Originales</span>
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setEditingTips(false)}
+                          className="min-h-[30px] rounded-full border border-[#E2DDD2] bg-white hover:bg-[#EFECE4] px-3 text-[11px] font-medium text-[#4B514D] cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="step5-tips-save-btn"
+                          disabled={
+                            isSavingTips ||
+                            !tipsDraft.some(
+                              (item) => item.title.trim().length > 0 || item.body.trim().length > 0
+                            )
+                          }
+                          onClick={handleSaveTipsDraft}
+                          className="min-h-[30px] inline-flex items-center gap-1 rounded-full bg-[#6B8E78] hover:bg-[#587864] disabled:opacity-45 text-white px-3.5 text-[11px] font-medium cursor-pointer whitespace-nowrap"
+                        >
+                          <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{isSavingTips ? 'Guardando...' : 'Guardar'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <ul className="space-y-1.5 text-xs sm:text-[13px] text-[#4B514D] leading-relaxed">
+                      {effectiveTips.map((tip) => {
+                        const checked = planningTipsCheckedIds.includes(tip.id);
+                        return (
+                          <li key={tip.id}>
+                            <button
+                              type="button"
+                              role="checkbox"
+                              aria-checked={checked}
+                              data-testid={`step5-tip-check-${tip.id}`}
+                              onClick={() => onTogglePlanningTip?.(tip.id)}
+                              className={`w-full flex items-start gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                                checked
+                                  ? 'bg-[#ECF2EE] border-[#C9D9CE] text-[#5C6660]'
+                                  : 'bg-white border-[#EDE9DF] hover:bg-[#F4F1E9] text-[#4B514D]'
+                              }`}
+                            >
+                              <span
+                                className="mt-0.5 w-4 h-4 rounded-md border inline-flex items-center justify-center shrink-0 transition-colors"
+                                style={{
+                                  borderColor: tip.color,
+                                  backgroundColor: checked ? tip.color : 'transparent',
+                                }}
+                                aria-hidden="true"
+                              >
+                                {checked ? (
+                                  <Check className="w-3 h-3 text-white stroke-[2.5]" />
+                                ) : null}
+                              </span>
+                              <span className={checked ? 'line-through opacity-75' : ''}>
+                                {tip.title ? (
+                                  <strong className="font-medium text-[#2D312E]">
+                                    {tip.title}{' '}
+                                  </strong>
+                                ) : null}
+                                {tip.body}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <p className="text-[11px] text-[#656C67] leading-relaxed">
+                      {sheetsConfigured
+                        ? 'Edítalos aquí con «Editar» o desde la pestaña «Tips» de Google Sheets (tras actualizar el script en Configuración → Google Sheets).'
+                        : 'Usa «Editar» para personalizar este checklist. Se reinicia automáticamente cada día.'}
+                    </p>
+                  </>
+                )}
               </div>
 
               {plannerSummary ? (

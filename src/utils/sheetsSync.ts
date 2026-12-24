@@ -624,6 +624,15 @@ function doPost(e) {
         });
       }
 
+      if (action === 'saveTips') {
+        const savedTips = writeTipsSheet_(ss, body.tips);
+        return jsonResponse_({
+          ok: true,
+          tips: savedTips,
+          spreadsheetUrl: spreadsheetUrl,
+        });
+      }
+
       return jsonResponse_({ ok: false, error: 'Acción no reconocida.' });
     } finally {
       lock.releaseLock();
@@ -891,6 +900,28 @@ function readTipsSheet_(ss) {
     out.push({ id: 'tip-' + (out.length + 1), title: title, body: body, color: color });
   }
   return out;
+}
+
+function writeTipsSheet_(ss, rawTips) {
+  let sheet = ss.getSheetByName('Tips');
+  if (!sheet) sheet = ss.insertSheet('Tips');
+  const rows = [['Título', 'Texto', 'Color']];
+  const saved = [];
+  if (Array.isArray(rawTips)) {
+    for (let i = 0; i < rawTips.length; i++) {
+      const item = rawTips[i];
+      if (!item || typeof item !== 'object') continue;
+      const title = String(item.title || '').trim();
+      const body = String(item.body || '').trim();
+      const color = String(item.color || '#6B8E78').trim();
+      if (!title && !body) continue;
+      rows.push([safeCell_(title), safeCell_(body), safeCell_(color)]);
+      saved.push({ id: 'tip-' + (saved.length + 1), title: title, body: body, color: color });
+    }
+  }
+  sheet.clearContents();
+  sheet.getRange(1, 1, rows.length, 3).setValues(rows);
+  return saved;
 }
 `;
 }
@@ -1199,6 +1230,65 @@ export async function pullTipsFromSheets(config: SheetsSyncConfig): Promise<{
         err instanceof Error
           ? err.message
           : 'No se pudo conectar con Google Sheets para actualizar los tips.',
+    };
+  }
+}
+
+export async function saveTipsToSheets(
+  config: SheetsSyncConfig,
+  tips: ReadonlyArray<PlanningTip>
+): Promise<{
+  ok: boolean;
+  message: string;
+  tips?: PlanningTip[];
+  spreadsheetUrl?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return {
+      ok: false,
+      message: 'Guardado solo en este navegador (Google Sheets no está configurado).',
+    };
+  }
+  try {
+    const clean = sanitizePlanningTips(tips);
+    const data = await postToAppsScript(config.endpointUrl, {
+      action: 'saveTips',
+      app: 'ANCLA',
+      token: config.token.trim(),
+      tips: clean,
+    });
+    if (!data.ok) {
+      const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
+      if (/no reconocida|no soportada/i.test(serverErr)) {
+        return {
+          ok: false,
+          message:
+            'Guardado localmente. Para sincronizar la pestaña Tips, actualiza e implementa nuevamente el script desde Configuración → Google Sheets.',
+        };
+      }
+      return {
+        ok: false,
+        message: serverErr || 'No se pudieron guardar los tips en Google Sheets.',
+      };
+    }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
+    const saved = Array.isArray(data.tips) ? sanitizePlanningTips(data.tips) : clean;
+    return {
+      ok: true,
+      message: `Checklist guardado en la pestaña «Tips» (${saved.length}).`,
+      tips: saved,
+      spreadsheetUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo guardar en Google Sheets (quedó guardado en este navegador).',
     };
   }
 }

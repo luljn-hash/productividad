@@ -132,6 +132,7 @@ import {
   pullTipsFromSheets,
   pushSnapshotToSheets,
   sanitizeSheetsSyncConfig,
+  saveTipsToSheets,
 } from './utils/sheetsSync';
 import {
   DialogueRow,
@@ -172,6 +173,8 @@ import {
   PlanningTip,
   cloneDefaultPlanningTips,
   sanitizePlanningTips,
+  sanitizePlanningTipsChecks,
+  togglePlanningTipCheck,
 } from './utils/planningTips';
 import {
   RecurringTask,
@@ -221,6 +224,7 @@ const STORAGE_KEYS = {
   recurringTasks: 'ancla_recurring_tasks_v1',
   recurringAppliedDate: 'ancla_recurring_applied_date_v1',
   planningTips: 'ancla_planning_tips_v1',
+  planningTipsChecks: 'ancla_planning_tips_checks_v1',
   routineProgress: 'ancla_routine_progress_v1',
 } as const;
 
@@ -725,6 +729,16 @@ function readStoredPlanningTips(): PlanningTip[] {
   }
 }
 
+function readStoredPlanningTipsCheckedIds(todayKey: string): string[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.planningTipsChecks);
+    if (!raw) return [];
+    return sanitizePlanningTipsChecks(JSON.parse(raw), todayKey).checkedIds;
+  } catch {
+    return [];
+  }
+}
+
 function readStoredRoutineProgress() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.routineProgress);
@@ -893,7 +907,11 @@ export default function App() {
   const [planningTips, setPlanningTips] = useState<PlanningTip[]>(() =>
     readStoredPlanningTips()
   );
+  const [planningTipsCheckedIds, setPlanningTipsCheckedIds] = useState<string[]>(() =>
+    readStoredPlanningTipsCheckedIds(getLocalDateKey())
+  );
   const [isRefreshingTips, setIsRefreshingTips] = useState<boolean>(false);
+  const [isSavingTips, setIsSavingTips] = useState<boolean>(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
   const [isSheetsSyncing, setIsSheetsSyncing] = useState<boolean>(false);
   const isTodaySunday = useMemo(() => {
@@ -1053,12 +1071,17 @@ export default function App() {
       setSundayChecklist((prev) => prev.map((item) => ({ ...item, done: false })));
       setHabitColumns((prev) => resetHabitColumnsChecks(prev));
       setDayReview((prev) => rolloverDayReviewState(prev, todayKey));
+      setPlanningTipsCheckedIds([]);
       setEnergy('normal');
       setStep(0);
       try {
         window.localStorage.setItem(
           STORAGE_KEYS.routineProgress,
           JSON.stringify({ dateKey: todayKey, step: 0, energy: 'normal' })
+        );
+        window.localStorage.setItem(
+          STORAGE_KEYS.planningTipsChecks,
+          JSON.stringify({ dateKey: todayKey, checkedIds: [] })
         );
       } catch {
         // Ignore quota error
@@ -1581,6 +1604,20 @@ export default function App() {
     }
   }, [planningTips]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.planningTipsChecks,
+        JSON.stringify({
+          dateKey: getLocalDateKey(),
+          checkedIds: planningTipsCheckedIds,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [planningTipsCheckedIds]);
+
   const buildCurrentSyncSnapshot = useCallback((): AnclaSyncSnapshot => {
     return {
       version: 1,
@@ -1813,6 +1850,36 @@ export default function App() {
     }
     showToast(res.message);
   }, [sheetsSyncConfig, showToast]);
+
+  const handleTogglePlanningTip = useCallback((tipId: string) => {
+    setPlanningTipsCheckedIds((prev) => togglePlanningTipCheck(prev, tipId));
+  }, []);
+
+  const handleSavePlanningTips = useCallback(
+    async (nextTips: PlanningTip[]) => {
+      const clean = sanitizePlanningTips(nextTips);
+      setPlanningTips(clean);
+      setPlanningTipsCheckedIds((prev) =>
+        prev.filter((id) => clean.some((tip) => tip.id === id))
+      );
+      if (!isSheetsSyncConfigured(sheetsSyncConfig)) {
+        showToast('Checklist actualizado y guardado en este navegador.');
+        return;
+      }
+      setIsSavingTips(true);
+      const res = await saveTipsToSheets(sheetsSyncConfig, clean);
+      setIsSavingTips(false);
+      if (res.ok && res.tips) {
+        skipNextAutoPushRef.current = true;
+        setPlanningTips(res.tips);
+        if (res.spreadsheetUrl) {
+          setSheetsSyncConfig((prev) => ({ ...prev, sheetUrl: res.spreadsheetUrl }));
+        }
+      }
+      showToast(res.message);
+    },
+    [sheetsSyncConfig, showToast]
+  );
 
   const handleExportFullBackup = useCallback(() => {
     const todayKey = getLocalDateKey();
@@ -2895,6 +2962,10 @@ export default function App() {
                 }}
                 onShowToast={showToast}
                 planningTips={planningTips}
+                planningTipsCheckedIds={planningTipsCheckedIds}
+                onTogglePlanningTip={handleTogglePlanningTip}
+                onSavePlanningTips={handleSavePlanningTips}
+                isSavingTips={isSavingTips}
                 sheetsUrl={sheetsSyncConfig.sheetUrl || ''}
                 sheetsConfigured={isSheetsSyncConfigured(sheetsSyncConfig)}
                 isRefreshingTips={isRefreshingTips}
