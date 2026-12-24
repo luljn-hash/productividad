@@ -392,12 +392,27 @@ export function sanitizePeriodPlannerState(raw: unknown): PeriodPlannerState {
   return empty;
 }
 
+export const MATRIX_DEFAULT_MONTHS_SPAN = 3;
+
 export interface MonthDayDescriptor {
   dateKey: string;
   dayNumber: number;
   weekdayInitial: string;
   weekdayShort: string;
   isWeekend: boolean;
+  year?: number;
+  monthIndex0?: number;
+  monthShort?: string;
+  isMonthStart?: boolean;
+}
+
+export interface MatrixMonthSpan {
+  year: number;
+  monthIndex0: number;
+  monthKey: string;
+  label: string;
+  shortLabel: string;
+  days: MonthDayDescriptor[];
 }
 
 export function getDaysInMonthDescriptors(
@@ -405,6 +420,8 @@ export function getDaysInMonthDescriptors(
   monthIndex0: number
 ): MonthDayDescriptor[] {
   const lastDay = new Date(year, monthIndex0 + 1, 0).getDate();
+  const monthLabel = MONTH_LABELS_ES[monthIndex0];
+  const monthShort = monthLabel.slice(0, 3).toLowerCase();
   const out: MonthDayDescriptor[] = [];
   for (let d = 1; d <= lastDay; d += 1) {
     const dt = new Date(year, monthIndex0, d);
@@ -417,9 +434,55 @@ export function getDaysInMonthDescriptors(
       weekdayInitial: weekdayShort.slice(0, 1),
       weekdayShort,
       isWeekend: jsDay === 0 || jsDay === 6,
+      year,
+      monthIndex0,
+      monthShort,
+      isMonthStart: d === 1,
     });
   }
   return out;
+}
+
+export function getMultiMonthDescriptors(
+  startYear: number,
+  startMonthIndex0: number,
+  monthCount: number = MATRIX_DEFAULT_MONTHS_SPAN
+): { spans: MatrixMonthSpan[]; days: MonthDayDescriptor[] } {
+  const safeCount = Math.max(1, Math.min(12, Math.floor(monthCount)));
+  const spans: MatrixMonthSpan[] = [];
+  const days: MonthDayDescriptor[] = [];
+
+  for (let offset = 0; offset < safeCount; offset += 1) {
+    const cursor = new Date(startYear, startMonthIndex0 + offset, 1);
+    const y = cursor.getFullYear();
+    const m = cursor.getMonth();
+    const label = MONTH_LABELS_ES[m];
+    const monthDays = getDaysInMonthDescriptors(y, m);
+    spans.push({
+      year: y,
+      monthIndex0: m,
+      monthKey: getMonthKey(y, m),
+      label,
+      shortLabel: label.slice(0, 3),
+      days: monthDays,
+    });
+    days.push(...monthDays);
+  }
+
+  return { spans, days };
+}
+
+export function formatMonthSpanTitle(spans: ReadonlyArray<MatrixMonthSpan>): string {
+  if (spans.length === 0) return '';
+  if (spans.length === 1) {
+    return `${spans[0].label} ${spans[0].year}`;
+  }
+  const first = spans[0];
+  const last = spans[spans.length - 1];
+  if (first.year === last.year) {
+    return `${first.label} – ${last.label} ${first.year}`;
+  }
+  return `${first.label} ${first.year} – ${last.label} ${last.year}`;
 }
 
 function makeTaskId(prefix: string): string {

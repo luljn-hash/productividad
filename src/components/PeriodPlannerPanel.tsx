@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { YearlyGoals, getISOWeekNumber } from '../utils/dashboardBackup';
 import {
+  MATRIX_DEFAULT_MONTHS_SPAN,
   MONTH_LABELS_ES,
   MatrixAccentColor,
   MonthlyViewMode,
@@ -18,9 +19,11 @@ import {
   addDays,
   createDefaultMonthlyMatrix,
   formatLocalDateKey,
+  formatMonthSpanTitle,
   formatWeekRangeTitle,
   getMonthCalendarCells,
   getMonthKey,
+  getMultiMonthDescriptors,
   getWeekDays,
   parseLocalDateKey,
 } from '../utils/periodPlanner';
@@ -143,6 +146,14 @@ export function PeriodPlannerPanel({
     () => getMonthCalendarCells(monthYear, monthIndex0),
     [monthYear, monthIndex0]
   );
+  const matrixSpanTitle = useMemo(() => {
+    const { spans } = getMultiMonthDescriptors(
+      monthYear,
+      monthIndex0,
+      MATRIX_DEFAULT_MONTHS_SPAN
+    );
+    return formatMonthSpanTitle(spans);
+  }, [monthYear, monthIndex0]);
   const monthPriorities = state.monthPriorities[monthKey] ?? [];
   const selectedDayTasks = state.byDate[selectedMonthDateKey] ?? [];
 
@@ -329,10 +340,12 @@ export function PeriodPlannerPanel({
         <div className="rounded-2xl bg-[#ECF2EE] border border-[#C9D9CE] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3">
           <div className="shrink-0">
             <p className="text-[11px] font-semibold text-[#466351] uppercase tracking-wide">
-              {MONTH_LABELS_ES[monthIndex0]}
+              {monthlyView === 'matrix'
+                ? '3 meses corridos'
+                : MONTH_LABELS_ES[monthIndex0]}
             </p>
             <p className="font-mono text-xs text-[#2F4A39] tabular-nums">
-              {monthYear}
+              {monthlyView === 'matrix' ? matrixSpanTitle : monthYear}
             </p>
           </div>
           <div className="flex-1 min-w-0 flex items-center gap-2.5 bg-white/80 rounded-xl border border-[#C9D9CE] px-3 py-1.5">
@@ -587,6 +600,7 @@ export function PeriodPlannerPanel({
               matrix={effectiveMatrix}
               monthYear={monthYear}
               monthIndex0={monthIndex0}
+              monthsSpan={MATRIX_DEFAULT_MONTHS_SPAN}
               todayKey={todayKey}
               onSetCell={(groupId, rowId, cellKey, value) =>
                 onSetMatrixCell?.(groupId, rowId, cellKey, value)

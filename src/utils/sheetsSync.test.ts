@@ -134,6 +134,9 @@ test('buildAppsScriptCode embeds escaped token and required sheet tabs and safeg
   assert.ok(code.includes("'Planeador'"));
   assert.ok(code.includes("'Habitos'"));
   assert.ok(code.includes("'Guion_PT_ES'"));
+  assert.ok(code.includes("'Aprendizaje'"));
+  assert.ok(code.includes("action === 'translate'"));
+  assert.ok(code.includes('LanguageApp.translate('));
   assert.ok(!code.includes(`SECRET_TOKEN === 'ancla_tok`));
   assert.ok(!code.includes(`SECRET_TOKEN === '${SHEETS_TOKEN_PLACEHOLDER}'`));
   assert.ok(code.includes('spreadsheetUrl: spreadsheetUrl'));
@@ -198,4 +201,16 @@ test('sanitizeSheetsSyncConfig and sanitizeImportedSyncState clean invalid entri
   assert.ok(imported.pomodoroMinutes <= 180);
   assert.equal(imported.dialogueRows?.length, 20);
   assert.ok(imported.periodPlanner);
+  assert.deepEqual(imported.learningObjectives, []);
+
+  const withLearning = sanitizeImportedSyncState(
+    {
+      learningObjectives: [
+        { id: 'lo1', text: 'Giro en pareja', dimension: 'consolidar', tags: ['baile'], done: false },
+      ],
+    },
+    '2026-12-22'
+  );
+  assert.equal(withLearning?.learningObjectives?.length, 1);
+  assert.equal(withLearning?.learningObjectives?.[0].dimension, 'consolidar');
 });

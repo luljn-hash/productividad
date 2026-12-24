@@ -2,9 +2,10 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, GripVertical, Plus, Trash2 } from 'lucide-react';
 import {
   MATRIX_ACCENT_ORDER,
+  MATRIX_DEFAULT_MONTHS_SPAN,
   MatrixAccentColor,
   MonthlyMatrixState,
-  getDaysInMonthDescriptors,
+  getMultiMonthDescriptors,
   isMatrixRowEmpty,
 } from '../utils/periodPlanner';
 
@@ -12,6 +13,7 @@ interface MonthlyMatrixPlannerProps {
   matrix: MonthlyMatrixState;
   monthYear: number;
   monthIndex0: number;
+  monthsSpan?: number;
   todayKey: string;
   onSetCell: (groupId: string, rowId: string, cellKey: string, value: string) => void;
   onAddGroup: (emoji: string, label: string, color: MatrixAccentColor) => void;
@@ -68,10 +70,17 @@ const ACCENT_STYLES: Record<
 
 const QUICK_EMOJIS = ['🍅', '🔑', '🏠', '🌎', '📸', '💪', '📚', '🎨', '✨', '💼'];
 
+const MONTH_BAND_STYLES = [
+  'bg-[#FAF8F4] text-[#2D312E]',
+  'bg-[#ECF2EE] text-[#2F4A39]',
+  'bg-[#F2EFE7] text-[#2D312E]',
+] as const;
+
 export function MonthlyMatrixPlanner({
   matrix,
   monthYear,
   monthIndex0,
+  monthsSpan = MATRIX_DEFAULT_MONTHS_SPAN,
   todayKey,
   onSetCell,
   onAddGroup,
@@ -81,9 +90,9 @@ export function MonthlyMatrixPlanner({
   onRemoveRow,
   onMoveRow,
 }: MonthlyMatrixPlannerProps) {
-  const days = useMemo(
-    () => getDaysInMonthDescriptors(monthYear, monthIndex0),
-    [monthYear, monthIndex0]
+  const { spans: monthSpans, days } = useMemo(
+    () => getMultiMonthDescriptors(monthYear, monthIndex0, monthsSpan),
+    [monthYear, monthIndex0, monthsSpan]
   );
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -112,12 +121,11 @@ export function MonthlyMatrixPlanner({
   const [newGroupLabel, setNewGroupLabel] = useState('');
   const [newGroupColor, setNewGroupColor] = useState<MatrixAccentColor>('sage');
 
-  const scrollToTodayColumn = (smooth = true) => {
+  const scrollToHeaderCell = (th: HTMLTableCellElement | null, smooth = true) => {
     const container = scrollContainerRef.current;
-    const th = todayHeaderRef.current;
     if (!container || !th) return;
     const headerCells = Array.from(
-      container.querySelectorAll<HTMLTableCellElement>('thead th')
+      container.querySelectorAll<HTMLTableCellElement>('thead tr:first-child th')
     );
     let stickyOffset = 0;
     for (const cell of headerCells) {
@@ -127,19 +135,37 @@ export function MonthlyMatrixPlanner({
       }
     }
     const fallbackOffset = window.innerWidth >= 640 ? 396 : 148;
-    const targetLeft = Math.max(0, th.offsetLeft - Math.round(stickyOffset || fallbackOffset));
+    const targetLeft = Math.max(
+      0,
+      th.offsetLeft - Math.round(stickyOffset || fallbackOffset)
+    );
     container.scrollTo({ left: targetLeft, behavior: smooth ? 'smooth' : 'auto' });
   };
 
+  const scrollToTodayColumn = (smooth = true) => {
+    scrollToHeaderCell(todayHeaderRef.current, smooth);
+  };
+
+  const scrollToMonthStart = (monthKey: string) => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const target = container.querySelector<HTMLTableCellElement>(
+      `thead th[data-matrix-day-col="${monthKey}-01"]`
+    );
+    scrollToHeaderCell(target, true);
+  };
+
   useEffect(() => {
-    const monthSig = `${monthYear}-${monthIndex0}`;
+    const monthSig = `${monthYear}-${monthIndex0}-${monthsSpan}`;
     if (hasAutoScrolledRef.current === monthSig) return;
     hasAutoScrolledRef.current = monthSig;
     const hasToday = days.some((d) => d.dateKey === todayKey);
     if (hasToday) {
       window.requestAnimationFrame(() => scrollToTodayColumn(false));
+    } else if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTo({ left: 0, behavior: 'auto' });
     }
-  }, [monthYear, monthIndex0, days, todayKey]);
+  }, [monthYear, monthIndex0, monthsSpan, days, todayKey]);
 
   const startEditingCell = (
     groupId: string,
@@ -178,10 +204,30 @@ export function MonthlyMatrixPlanner({
       {/* Compact toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-[#656C67]">
-          Toca cualquier celda para escribir. Siempre queda una fila vacía entre actividades; arrastra desde los puntos para mover filas.
+          Vista corrida de {monthSpans.length} meses. Toca cualquier celda para escribir; siempre queda una fila vacía entre actividades y puedes arrastrar filas desde los puntos.
         </p>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+          {monthSpans.length > 1 ? (
+            <div
+              role="group"
+              aria-label="Saltar a mes en la matriz"
+              className="inline-flex items-center gap-1 rounded-full bg-[#ECE8DF] border border-[#E2DDD2] p-0.5"
+            >
+              {monthSpans.map((span) => (
+                <button
+                  key={span.monthKey}
+                  type="button"
+                  data-testid={`matrix-jump-month-${span.monthKey}`}
+                  onClick={() => scrollToMonthStart(span.monthKey)}
+                  className="min-h-[28px] rounded-full px-2.5 text-[11px] font-medium text-[#4B514D] hover:bg-white hover:text-[#2D312E] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {span.shortLabel}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
           {hasTodayInMonth ? (
             <button
               type="button"
@@ -277,7 +323,7 @@ export function MonthlyMatrixPlanner({
         </form>
       ) : null}
 
-      {/* Horizontal 1-month scrollable matrix */}
+      {/* Horizontal multi-month scrollable matrix */}
       <div
         ref={scrollContainerRef}
         className="relative w-full max-w-full overflow-x-auto rounded-2xl border border-[#E5E1D8] bg-white"
@@ -288,23 +334,54 @@ export function MonthlyMatrixPlanner({
         >
           <thead>
             <tr className="bg-[#FAF8F4] text-[11px] font-semibold text-[#4B514D]">
-              <th className="sticky left-0 z-30 bg-[#FAF8F4] border-b border-r border-[#E5E1D8] px-3 py-2.5 w-[148px] max-w-[148px] min-w-[148px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px]">
+              <th
+                rowSpan={2}
+                className="sticky left-0 z-30 bg-[#FAF8F4] border-b border-r border-[#E5E1D8] px-3 py-2.5 w-[148px] max-w-[148px] min-w-[148px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px]"
+              >
                 Proyecto / Área
               </th>
-              <th className="sm:sticky sm:left-[172px] sm:z-20 bg-[#FBF3D6] border-b border-r border-[#E5E1D8] px-2.5 py-2.5 w-[112px] max-w-[112px] min-w-[112px] text-center text-[#5C450A]">
+              <th
+                rowSpan={2}
+                className="sm:sticky sm:left-[172px] sm:z-20 bg-[#FBF3D6] border-b border-r border-[#E5E1D8] px-2.5 py-2.5 w-[112px] max-w-[112px] min-w-[112px] text-center text-[#5C450A]"
+              >
                 ASAP
               </th>
-              <th className="sm:sticky sm:left-[284px] sm:z-20 bg-[#ECF2EE] border-b border-r border-[#DFD8C8] px-2.5 py-2.5 w-[112px] max-w-[112px] min-w-[112px] text-center text-[#2F4A39]">
+              <th
+                rowSpan={2}
+                className="sm:sticky sm:left-[284px] sm:z-20 bg-[#ECF2EE] border-b border-r border-[#DFD8C8] px-2.5 py-2.5 w-[112px] max-w-[112px] min-w-[112px] text-center text-[#2F4A39]"
+              >
                 Relax
               </th>
-              {days.map((day) => {
+              {monthSpans.map((span, spanIdx) => (
+                <th
+                  key={span.monthKey}
+                  colSpan={span.days.length}
+                  data-matrix-month-band={span.monthKey}
+                  className={`border-b border-r border-[#E5E1D8] p-0 text-left text-[11px] font-semibold tracking-wide ${
+                    MONTH_BAND_STYLES[spanIdx % MONTH_BAND_STYLES.length]
+                  } ${spanIdx > 0 ? 'border-l-2 border-l-[#6B8E78]/60' : ''}`}
+                >
+                  <span className="sticky left-[148px] sm:left-[396px] z-10 inline-flex items-baseline gap-1.5 px-3 py-1.5 whitespace-nowrap">
+                    <span>{span.label}</span>
+                    <span className="font-mono text-[10px] font-normal opacity-75 tabular-nums">
+                      {span.year}
+                    </span>
+                  </span>
+                </th>
+              ))}
+            </tr>
+            <tr className="bg-[#FAF8F4] text-[11px] font-semibold text-[#4B514D]">
+              {days.map((day, dayIdx) => {
                 const isToday = day.dateKey === todayKey;
+                const isNewMonthBoundary = dayIdx > 0 && Boolean(day.isMonthStart);
                 return (
                   <th
                     key={day.dateKey}
                     ref={isToday ? todayHeaderRef : undefined}
                     data-matrix-day-col={day.dateKey}
-                    className={`border-b border-r border-[#EDE9DF] px-1.5 py-2 w-[92px] max-w-[92px] min-w-[92px] text-center font-mono tabular-nums ${
+                    className={`border-b border-r border-[#EDE9DF] px-1.5 py-1.5 w-[92px] max-w-[92px] min-w-[92px] text-center font-mono tabular-nums ${
+                      isNewMonthBoundary ? 'border-l-2 border-l-[#6B8E78]/50' : ''
+                    } ${
                       isToday
                         ? 'bg-[#6B8E78] text-white'
                         : day.isWeekend
@@ -316,7 +393,16 @@ export function MonthlyMatrixPlanner({
                       {day.weekdayInitial}
                     </span>
                     <span className="block text-xs font-semibold leading-tight mt-0.5">
-                      {day.dayNumber}
+                      {day.isMonthStart && day.monthShort ? (
+                        <>
+                          {day.dayNumber}{' '}
+                          <span className="font-sans text-[9.5px] font-medium uppercase opacity-80">
+                            {day.monthShort}
+                          </span>
+                        </>
+                      ) : (
+                        day.dayNumber
+                      )}
                     </span>
                   </th>
                 );
@@ -576,17 +662,21 @@ export function MonthlyMatrixPlanner({
                       } border-r-[#DFD8C8] w-[112px] max-w-[112px] min-w-[112px]`
                     )}
 
-                    {/* Full month day columns */}
-                    {days.map((day) =>
-                      renderCell(
+                    {/* Full rolling multi-month day columns */}
+                    {days.map((day, dayIdx) => {
+                      const isNewMonthBoundary =
+                        dayIdx > 0 && Boolean(day.isMonthStart);
+                      return renderCell(
                         day.dateKey,
                         `w-[92px] max-w-[92px] min-w-[92px] ${
+                          isNewMonthBoundary ? 'border-l-2 border-l-[#6B8E78]/50' : ''
+                        } ${
                           day.isWeekend && day.dateKey !== todayKey
                             ? 'bg-[#FAF8F4]/70'
                             : ''
                         }`
-                      )
-                    )}
+                      );
+                    })}
                   </tr>
                 );
               });

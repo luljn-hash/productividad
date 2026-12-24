@@ -7,6 +7,7 @@ import { DialogueTablePanel } from './components/DialogueTablePanel';
 import { FloatingAnchor } from './components/FloatingAnchor';
 import { HabitColumnsBoard } from './components/HabitColumnsBoard';
 import { HabitsModal } from './components/HabitsModal';
+import { LearningObjectivesPanel } from './components/LearningObjectivesPanel';
 import { PeriodPlannerPanel } from './components/PeriodPlannerPanel';
 import {
   PomodoroCard,
@@ -164,6 +165,15 @@ import {
   removeFocusTaskTemplate,
   sanitizeFocusTaskTemplates,
 } from './utils/focusTasks';
+import {
+  LearningObjective,
+  addLearningObjective,
+  moveLearningObjectiveDimension,
+  removeLearningObjective,
+  sanitizeLearningObjectives,
+  toggleLearningObjectiveDone,
+  toggleLearningObjectiveTag,
+} from './utils/learningObjectives';
 import { cancelSpeech, speakMessageSpanish } from './utils/tts';
 
 const STORAGE_KEYS = {
@@ -189,6 +199,7 @@ const STORAGE_KEYS = {
   sheetsSync: 'ancla_sheets_sync_v1',
   dialogueTable: 'ancla_dialogue_table_v1',
   periodPlanner: 'ancla_period_planner_v1',
+  learningObjectives: 'ancla_learning_objectives_v1',
   focusTasks: 'ancla_focus_tasks_v1',
 } as const;
 
@@ -652,6 +663,16 @@ function readStoredPeriodPlanner(): PeriodPlannerState {
   }
 }
 
+function readStoredLearningObjectives(): LearningObjective[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.learningObjectives);
+    if (!raw) return [];
+    return sanitizeLearningObjectives(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
 function readStoredSundayChecklist(): SundayChecklistItem[] {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.sundayChecklist);
@@ -787,6 +808,9 @@ export default function App() {
   );
   const [periodPlanner, setPeriodPlanner] = useState<PeriodPlannerState>(() =>
     readStoredPeriodPlanner()
+  );
+  const [learningObjectives, setLearningObjectives] = useState<LearningObjective[]>(() =>
+    readStoredLearningObjectives()
   );
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
   const [isSheetsSyncing, setIsSheetsSyncing] = useState<boolean>(false);
@@ -1368,6 +1392,17 @@ export default function App() {
     }
   }, [periodPlanner]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.learningObjectives,
+        JSON.stringify(learningObjectives)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [learningObjectives]);
+
   const buildCurrentSyncSnapshot = useCallback((): AnclaSyncSnapshot => {
     return {
       version: 1,
@@ -1390,6 +1425,7 @@ export default function App() {
       habitColumns,
       dialogueRows,
       periodPlanner,
+      learningObjectives,
     };
   }, [
     theme,
@@ -1409,6 +1445,7 @@ export default function App() {
     habitColumns,
     dialogueRows,
     periodPlanner,
+    learningObjectives,
   ]);
 
   const syncDataFingerprint = useMemo(
@@ -1431,6 +1468,7 @@ export default function App() {
         habitColumns,
         dialogueRows,
         periodPlanner,
+        learningObjectives,
       }),
     [
       theme,
@@ -1450,6 +1488,7 @@ export default function App() {
       habitColumns,
       dialogueRows,
       periodPlanner,
+      learningObjectives,
     ]
   );
 
@@ -1555,6 +1594,7 @@ export default function App() {
       setHabitColumns(snap.habitColumns);
       if (snap.dialogueRows) setDialogueRows(snap.dialogueRows);
       if (snap.periodPlanner) setPeriodPlanner(snap.periodPlanner);
+      if (snap.learningObjectives) setLearningObjectives(snap.learningObjectives);
       setSheetsSyncConfig((prev) => ({
         ...prev,
         ...target,
@@ -2204,6 +2244,7 @@ export default function App() {
         </div>
 
         {viewMode === 'planner' ? (
+          <div className="space-y-4">
           <PeriodPlannerPanel
             state={periodPlanner}
             yearlyGoals={yearlyGoals}
@@ -2293,9 +2334,35 @@ export default function App() {
               );
             }}
           />
+          <LearningObjectivesPanel
+            items={learningObjectives}
+            onAddObjective={(input) =>
+              setLearningObjectives((prev) => addLearningObjective(prev, input))
+            }
+            onMoveDimension={(id, dimension) =>
+              setLearningObjectives((prev) =>
+                moveLearningObjectiveDimension(prev, id, dimension)
+              )
+            }
+            onToggleDone={(id) =>
+              setLearningObjectives((prev) =>
+                toggleLearningObjectiveDone(prev, id)
+              )
+            }
+            onToggleTag={(id, tag) =>
+              setLearningObjectives((prev) =>
+                toggleLearningObjectiveTag(prev, id, tag)
+              )
+            }
+            onRemoveObjective={(id) =>
+              setLearningObjectives((prev) => removeLearningObjective(prev, id))
+            }
+          />
+          </div>
         ) : viewMode === 'dialogue' ? (
           <DialogueTablePanel
             rows={dialogueRows}
+            sheetsSyncConfig={sheetsSyncConfig}
             onChangeSpeaker={(id, speaker) =>
               setDialogueRows((prev) =>
                 prev.map((row) => (row.id === id ? { ...row, speaker } : row))

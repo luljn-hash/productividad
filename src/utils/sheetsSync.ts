@@ -43,6 +43,11 @@ import {
   createEmptyPeriodPlannerState,
   sanitizePeriodPlannerState,
 } from './periodPlanner';
+import {
+  LearningObjective,
+  getLearningDimensionLabel,
+  sanitizeLearningObjectives,
+} from './learningObjectives';
 import { SundayChecklistItem } from './sundayChecklist';
 
 export interface SheetsSyncConfig {
@@ -75,6 +80,7 @@ export interface AnclaSyncSnapshot {
   habitColumns: HabitColumnsState;
   dialogueRows?: DialogueRow[];
   periodPlanner?: PeriodPlannerState;
+  learningObjectives?: LearningObjective[];
 }
 
 export const SHEETS_TOKEN_PLACEHOLDER = 'PON_TU_TOKEN_AQUI';
@@ -316,7 +322,8 @@ export function sanitizeImportedSyncState(
     'dayReview' in obj ||
     'habitColumns' in obj ||
     'dialogueRows' in obj ||
-    'periodPlanner' in obj;
+    'periodPlanner' in obj ||
+    'learningObjectives' in obj;
   if (!hasKnownShape) return null;
 
   const defaultTts = createDefaultTtsConfig();
@@ -486,6 +493,7 @@ export function sanitizeImportedSyncState(
     periodPlanner: obj.periodPlanner
       ? sanitizePeriodPlannerState(obj.periodPlanner)
       : createEmptyPeriodPlannerState(),
+    learningObjectives: sanitizeLearningObjectives(obj.learningObjectives),
   };
 }
 
@@ -516,6 +524,20 @@ function doPost(e) {
     }
 
     const action = String(body.action || '');
+    if (action === 'translate') {
+      const rawText = typeof body.text === 'string' ? body.text.trim() : '';
+      if (!rawText) {
+        return jsonResponse_({ ok: true, translation: '' });
+      }
+      if (rawText.length > 2000) {
+        return jsonResponse_({ ok: false, error: 'El texto es demasiado largo (máximo 2000 caracteres).' });
+      }
+      const sourceLang = typeof body.sl === 'string' && /^[a-z-]{2,8}$/i.test(body.sl) ? body.sl : 'es';
+      const targetLang = typeof body.tl === 'string' && /^[a-z-]{2,8}$/i.test(body.tl) ? body.tl : 'pt';
+      const translation = LanguageApp.translate(rawText, sourceLang, targetLang);
+      return jsonResponse_({ ok: true, translation: String(translation || '').trim() });
+    }
+
     const lock = LockService.getScriptLock();
     if (!lock.tryLock(10000)) {
       return jsonResponse_({ ok: false, error: 'Hoja ocupada, intenta de nuevo.' });
@@ -752,6 +774,20 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
     ]);
   });
   writeTable_(ss, 'Guion_PT_ES', dlgRows);
+
+  // 8. Aprendizaje
+  const dimLabels = { nuevos: 'Nuevos', consolidar: 'A consolidar', repaso: 'Repaso' };
+  const learnRows = [['Dimensión', 'Objetivo', 'Tags', 'Hecho']];
+  (state.learningObjectives || []).forEach(function(item) {
+    if (!item || !String(item.text || '').trim()) return;
+    learnRows.push([
+      safeCell_(dimLabels[item.dimension] || 'Nuevos'),
+      safeCell_(item.text || ''),
+      safeCell_(Array.isArray(item.tags) ? item.tags.join(', ') : ''),
+      item.done ? 'Sí' : 'No',
+    ]);
+  });
+  writeTable_(ss, 'Aprendizaje', learnRows);
 }
 `;
 }
@@ -952,3 +988,64 @@ export async function pullSnapshotFromSheets(
     };
   }
 }
+
+export async function translateTextViaAppsScript(
+  config: SheetsSyncConfig,
+  text: string,
+  sourceLang = 'es',
+  targetLang = 'pt'
+): Promise<{ ok: true; translation: string } | { ok: false; error: string }> {
+  const trimmed = text.trim();
+  if (!trimmed) return { ok: true, translation: '' };
+  if (!isSheetsSyncConfigured(config)) {
+    return {
+      ok: false,
+      error: 'Configura Google Sheets para usar la traducción literal de respaldo.',
+    };
+  }
+  try {
+    const data = await postToAppsScript(config.endpointUrl, {
+      action: 'translate',
+      app: 'ANCLA',
+      token: config.token.trim(),
+      text: trimmed,
+      sl: sourceLang,
+      tl: targetLang,
+    });
+    if (!data.ok) {
+      const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
+      if (/no reconocida|no soportada/i.test(serverErr)) {
+        return {
+          ok: false,
+          error:
+            'Actualiza el código de Google Apps Script desde Configuración → Google Sheets (Nueva implementación) para activar la traducción literal.',
+        };
+      }
+      return {
+        ok: false,
+        error: serverErr || 'No se pudo traducir usando Google Sheets.',
+      };
+    }
+    const translation =
+      typeof data.translation === 'string' ? data.translation.trim() : '';
+    if (!translation) {
+      return {
+        ok: false,
+        error: 'Google Sheets devolvió una traducción vacía.',
+      };
+    }
+    return { ok: true, translation };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo conectar con Google Apps Script para traducir.',
+    };
+  }
+}
+
+// Re-export label helper used by callers formatting learning exports
+export { getLearningDimensionLabel };
+

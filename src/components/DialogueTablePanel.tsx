@@ -17,6 +17,11 @@ import {
   buildDialogueTableTsv,
   classifyTranslateResponse,
 } from '../utils/dialogueTable';
+import {
+  SheetsSyncConfig,
+  isSheetsSyncConfigured,
+  translateTextViaAppsScript,
+} from '../utils/sheetsSync';
 
 interface DialogueTablePanelProps {
   rows: DialogueRow[];
@@ -30,6 +35,7 @@ interface DialogueTablePanelProps {
   onRemoveRow: (id: string) => void;
   onClearTexts: () => void;
   onShowToast: (message: string) => void;
+  sheetsSyncConfig?: SheetsSyncConfig;
 }
 
 const TRANSLATE_DEBOUNCE_MS = 650;
@@ -46,11 +52,13 @@ export function DialogueTablePanel({
   onRemoveRow,
   onClearTexts,
   onShowToast,
+  sheetsSyncConfig,
 }: DialogueTablePanelProps) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [translatingIds, setTranslatingIds] = useState<Record<string, boolean>>({});
   const [errorById, setErrorById] = useState<Record<string, string>>({});
+  const [sourceById, setSourceById] = useState<Record<string, 'server' | 'sheets'>>({});
   const [copiedTable, setCopiedTable] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
 
@@ -143,6 +151,29 @@ export function DialogueTablePanel({
       }
 
       if (outcome.action === 'error') {
+        if (
+          outcome.staticHost &&
+          sheetsSyncConfig &&
+          isSheetsSyncConfigured(sheetsSyncConfig)
+        ) {
+          const fallback = await translateTextViaAppsScript(
+            sheetsSyncConfig,
+            trimmed,
+            'es',
+            'pt'
+          );
+          if (requestSeqRef.current[rowId] !== seq) return;
+          if (fallback.ok) {
+            setSourceById((prev) => ({ ...prev, [rowId]: 'sheets' }));
+            onSetTranslation(rowId, fallback.translation);
+            return;
+          }
+          setErrorById((prev) => ({
+            ...prev,
+            [rowId]: fallback.error,
+          }));
+          return;
+        }
         setErrorById((prev) => ({
           ...prev,
           [rowId]: outcome.message,
@@ -150,6 +181,7 @@ export function DialogueTablePanel({
         return;
       }
 
+      setSourceById((prev) => ({ ...prev, [rowId]: 'server' }));
       onSetTranslation(rowId, outcome.translation);
     } catch {
       if (requestSeqRef.current[rowId] !== seq) return;
@@ -476,9 +508,16 @@ export function DialogueTablePanel({
                           </button>
                         </div>
                       ) : row.translation ? (
-                        <p className="text-[#2D312E] whitespace-pre-wrap select-text">
-                          {row.translation}
-                        </p>
+                        <div className="space-y-0.5">
+                          <p className="text-[#2D312E] whitespace-pre-wrap select-text">
+                            {row.translation}
+                          </p>
+                          {sourceById[row.id] === 'sheets' ? (
+                            <span className="block text-[10px] text-[#656C67]">
+                              Literal · Sheets
+                            </span>
+                          ) : null}
+                        </div>
                       ) : (
                         <p className="text-[#8A8F8B] text-[11.5px] italic py-0.5">
                           Traducción automática...

@@ -158,7 +158,7 @@ export function buildDialogueTableTsv(rows: ReadonlyArray<DialogueRow>): string 
 export type TranslateResponseOutcome =
   | { action: 'success'; translation: string }
   | { action: 'retry'; delayMs: number }
-  | { action: 'error'; message: string };
+  | { action: 'error'; message: string; staticHost?: boolean };
 
 export interface TranslateResponseMeta {
   ok: boolean;
@@ -195,6 +195,14 @@ export function classifyTranslateResponse(
       ? data.error.trim()
       : '';
 
+  if (!ok && !serverError && (status === 404 || status === 405)) {
+    return {
+      action: 'error',
+      staticHost: true,
+      message: `El servidor de traducción no corre en esta URL estática (HTTP ${status}, por ejemplo GitHub Pages). Abre ANCLA desde el enlace con servidor o conecta Google Sheets para traducción literal.`,
+    };
+  }
+
   if (redirected || (isHtml && !serverError)) {
     return {
       action: 'error',
@@ -223,12 +231,6 @@ export function classifyTranslateResponse(
       return {
         action: 'error',
         message: `La sesión expiró o no se autorizó la traducción (HTTP ${status}). Recarga la página e intenta de nuevo.`,
-      };
-    }
-    if (status === 404 || status === 405) {
-      return {
-        action: 'error',
-        message: `El servicio de traducción no está disponible en esta URL (HTTP ${status}).`,
       };
     }
     if (status === 429) {

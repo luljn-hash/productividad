@@ -176,18 +176,20 @@ test('classifyTranslateResponse handles success, retries, HTML redirects, and sp
     assert.match(htmlErr.message, /HTTP 403/);
   }
 
-  // Non-JSON 404/405 gives actionable message with status
+  // HTML or plain-text 404/405 (e.g. GitHub Pages static host) gives actionable static-host message
   const missingRoute = classifyTranslateResponse({
     ok: false,
     status: 405,
     redirected: false,
-    contentType: 'text/plain',
-    rawBody: 'Method Not Allowed',
+    contentType: 'text/html; charset=utf-8',
+    rawBody: '<!doctype html><html><body>405 Not Allowed</body></html>',
     attempt: 0,
   });
   assert.equal(missingRoute.action, 'error');
   if (missingRoute.action === 'error') {
+    assert.equal(missingRoute.staticHost, true);
     assert.match(missingRoute.message, /HTTP 405/);
+    assert.match(missingRoute.message, /estática/i);
   }
 
   // Non-JSON 401/403 gives session message with status

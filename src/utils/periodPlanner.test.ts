@@ -6,10 +6,12 @@ import {
   addMonthPriority,
   addTaskForDate,
   createEmptyPeriodPlannerState,
+  formatMonthSpanTitle,
   formatWeekRangeTitle,
   getDaysInMonthDescriptors,
   getMonthCalendarCells,
   getMondayOfWeek,
+  getMultiMonthDescriptors,
   getWeekDays,
   isMatrixRowEmpty,
   moveMatrixRow,
@@ -214,4 +216,32 @@ test('normalizeMatrixGroupRows collapses double empties and inserts missing spac
     ['e1']
   );
 });
+
+test('getMultiMonthDescriptors spans 3 rolling months across year rollover and leap year', () => {
+  // Dec 2026 -> Jan 2027 -> Feb 2027 (31 + 31 + 28 = 90 days)
+  const crossYear = getMultiMonthDescriptors(2026, 11, 3);
+  assert.equal(crossYear.spans.length, 3);
+  assert.deepEqual(
+    crossYear.spans.map((s) => s.monthKey),
+    ['2026-12', '2027-01', '2027-02']
+  );
+  assert.equal(crossYear.days.length, 90);
+  assert.equal(crossYear.days[0].dateKey, '2026-12-01');
+  assert.equal(crossYear.days[0].isMonthStart, true);
+  assert.equal(crossYear.days[31].dateKey, '2027-01-01');
+  assert.equal(crossYear.days[31].isMonthStart, true);
+  assert.equal(crossYear.days[31].monthShort, 'ene');
+  assert.equal(crossYear.days[62].dateKey, '2027-02-01');
+  assert.equal(crossYear.days[89].dateKey, '2027-02-28');
+  assert.equal(
+    formatMonthSpanTitle(crossYear.spans),
+    'Diciembre 2026 – Febrero 2027'
+  );
+
+  // Jan 2028 -> Feb 2028 (leap year, 29 days) -> Mar 2028 (31 + 29 + 31 = 91 days)
+  const leapYear = getMultiMonthDescriptors(2028, 0, 3);
+  assert.equal(leapYear.days.length, 91);
+  assert.equal(formatMonthSpanTitle(leapYear.spans), 'Enero – Marzo 2028');
+});
+
 
