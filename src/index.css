@@ -397,4 +397,32 @@ html.dark .calm-range-input::-moz-range-thumb {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
 }
 
+.calm-range-overdue::-webkit-slider-thumb {
+  background: #D14B4B !important;
+  box-shadow: 0 0 0 4px rgba(209, 75, 75, 0.28), 0 2px 8px rgba(209, 75, 75, 0.45) !important;
+  animation: calmOverduePulse 2.4s ease-in-out infinite;
+}
+
+.calm-range-overdue::-moz-range-thumb {
+  background: #D14B4B !important;
+  box-shadow: 0 0 0 4px rgba(209, 75, 75, 0.28), 0 2px 8px rgba(209, 75, 75, 0.45) !important;
+  animation: calmOverduePulse 2.4s ease-in-out infinite;
+}
+
+@keyframes calmOverduePulse {
+  0%, 100% {
+    box-shadow: 0 0 0 4px rgba(209, 75, 75, 0.28), 0 2px 8px rgba(209, 75, 75, 0.42);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(209, 75, 75, 0.14), 0 2px 10px rgba(209, 75, 75, 0.52);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calm-range-overdue::-webkit-slider-thumb,
+  .calm-range-overdue::-moz-range-thumb {
+    animation: none;
+  }
+}
+
 

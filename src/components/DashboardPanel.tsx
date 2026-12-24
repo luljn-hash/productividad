@@ -41,6 +41,12 @@ import {
   HABIT_COLUMN_ORDER,
   HabitColumnsState,
 } from '../utils/habitColumns';
+import {
+  CALM_FOCUS_LABELS,
+  CalmSliderState,
+  getCalmSliderDaySummary,
+  getCalmSliderRecentDayAverages,
+} from '../utils/calmSlider';
 import { HourlyHabit, PriorityHabit, getLocalDateKey } from '../utils/habitsAndExport';
 
 interface DashboardPanelProps {
@@ -66,6 +72,7 @@ interface DashboardPanelProps {
   onImportFullBackup: (xmlContent: string) => void;
   onShowToast: (message: string) => void;
   habitColumns?: HabitColumnsState;
+  calmSlider?: CalmSliderState;
 }
 
 type GoalsView = 'monthly' | 'weekly';
@@ -87,8 +94,18 @@ export function DashboardPanel({
   onImportFullBackup,
   onShowToast,
   habitColumns,
+  calmSlider,
 }: DashboardPanelProps) {
   const now = useMemo(() => new Date(), []);
+  const todayKey = useMemo(() => getLocalDateKey(now), [now]);
+  const calmTodaySummary = useMemo(
+    () => (calmSlider ? getCalmSliderDaySummary(calmSlider, todayKey) : null),
+    [calmSlider, todayKey]
+  );
+  const calmRecentDays = useMemo(
+    () => (calmSlider ? getCalmSliderRecentDayAverages(calmSlider, 7) : []),
+    [calmSlider]
+  );
   const currentYear = now.getFullYear();
   const currentMonth = now.getMonth() + 1;
   const currentWeek = getISOWeekNumber(now);
@@ -102,8 +119,6 @@ export function DashboardPanel({
   const [chartRange, setChartRange] = useState<ChartRangeDays>(14);
   const [chartFilter, setChartFilter] = useState<ChartGroupFilter>('all');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const todayKey = useMemo(() => getLocalDateKey(now), [now]);
 
   const priorityDone = priorityHabits.filter((h) => h.done).length;
   const priorityPct =
@@ -524,6 +539,140 @@ export function DashboardPanel({
           })}
         </div>
       </div>
+
+      {/* Calm & Stress Slider Average Reading */}
+      {calmSlider && calmTodaySummary ? (
+        <div
+          data-testid="dashboard-calm-card"
+          className="rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold text-[#2D312E]">
+              Lectura promedio de calma hoy
+            </h2>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${
+                calmSlider.focusState === 'enfoque'
+                  ? 'bg-[#ECF2EE] border-[#C9D9CE] text-[#2F4A39]'
+                  : 'bg-[#FBEAEA] border-[#E5A3A3] text-[#7A1F1F]'
+              }`}
+            >
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{
+                  backgroundColor:
+                    calmSlider.focusState === 'enfoque' ? '#5EA372' : '#D14B4B',
+                }}
+                aria-hidden="true"
+              />
+              <span>{CALM_FOCUS_LABELS[calmSlider.focusState]}</span>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div
+                data-testid="dashboard-calm-average"
+                className="rounded-xl bg-white border border-[#EDE9DF] px-3.5 py-2 flex items-baseline gap-1"
+              >
+                <span className="font-mono text-2xl font-semibold tabular-nums text-[#2D312E]">
+                  {calmTodaySummary.averageScore !== null
+                    ? calmTodaySummary.averageScore.toFixed(1)
+                    : '—'}
+                </span>
+                <span className="font-mono text-xs text-[#656C67]">/ 5</span>
+              </div>
+
+              <div className="space-y-0.5 min-w-0">
+                {calmTodaySummary.averageLevel ? (
+                  <p className="inline-flex items-center gap-1.5 text-sm font-medium text-[#2D312E]">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: calmTodaySummary.averageLevel.color }}
+                      aria-hidden="true"
+                    />
+                    <span>{calmTodaySummary.averageLevel.label}</span>
+                  </p>
+                ) : (
+                  <p className="text-xs font-medium text-[#656C67]">
+                    Aún sin lecturas guardadas hoy
+                  </p>
+                )}
+                <p className="text-[11px] text-[#656C67]">
+                  {calmTodaySummary.count > 0
+                    ? `${calmTodaySummary.count} ${
+                        calmTodaySummary.count === 1 ? 'registro' : 'registros'
+                      } hoy · ${calmTodaySummary.enfoqueCount} en enfoque · ${calmTodaySummary.apagadoCount} apagado`
+                    : 'Usa el botón «Guardar» en el slider de arriba para registrar cómo estás.'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {calmTodaySummary.entries.length > 0 ? (
+            <div className="space-y-1.5 pt-1">
+              <p className="text-[10.5px] font-medium text-[#656C67]">
+                Lecturas guardadas hoy
+              </p>
+              <div className="flex flex-wrap items-end gap-2">
+                {calmTodaySummary.entries.map((entry) => {
+                  const lvl = calmSlider.levels[entry.value] ?? calmSlider.levels[3];
+                  const barHeight = Math.round(((entry.value + 1) / 5) * 34) + 10;
+                  const timeLabel = new Date(entry.timestampMs).toLocaleTimeString('es-MX', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                  });
+                  return (
+                    <div
+                      key={entry.id}
+                      title={`${timeLabel} · ${lvl.label} (${entry.value + 1}/5) · ${CALM_FOCUS_LABELS[entry.focusState]}`}
+                      className="flex flex-col items-center gap-1 min-w-[34px]"
+                    >
+                      <span className="text-[9.5px] font-mono tabular-nums text-[#656C67]">
+                        {entry.value + 1}
+                      </span>
+                      <div
+                        className="w-6 rounded-md border border-black/10 transition-all"
+                        style={{
+                          height: `${barHeight}px`,
+                          backgroundColor: lvl.color,
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span className="text-[9.5px] font-mono tabular-nums text-[#656C67]">
+                        {timeLabel}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          {calmRecentDays.length > 1 ? (
+            <div className="pt-2 border-t border-[#E7E3DA] flex flex-wrap items-center gap-1.5 text-[10.5px]">
+              <span className="text-[#656C67] mr-1">Últimos días:</span>
+              {calmRecentDays.map((day) => (
+                <span
+                  key={day.dateKey}
+                  className="inline-flex items-center gap-1 rounded-full bg-white border border-[#E2DDD2] px-2 py-0.5 font-mono tabular-nums text-[#2D312E]"
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: day.averageLevel?.color ?? '#6B8E78' }}
+                    aria-hidden="true"
+                  />
+                  <span>{day.dateKey.slice(5)}</span>
+                  <span className="text-[#656C67]">
+                    {day.averageScore !== null ? day.averageScore.toFixed(1) : '—'}
+                  </span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Habit Establishment Interpretation */}
       <div

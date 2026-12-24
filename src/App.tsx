@@ -180,6 +180,7 @@ import {
 import {
   CalmSliderState,
   createDefaultCalmSliderState,
+  recordCalmSliderEntry,
   sanitizeCalmSliderState,
 } from './utils/calmSlider';
 import {
@@ -2462,7 +2463,10 @@ export default function App() {
 
         <CalmSliderStrip
           value={calmSlider.value}
+          focusState={calmSlider.focusState}
           levels={calmSlider.levels}
+          entries={calmSlider.entries}
+          todayKey={getLocalDateKey()}
           onChangeValue={(value) =>
             setCalmSlider((prev) => ({
               ...prev,
@@ -2470,6 +2474,18 @@ export default function App() {
               value,
             }))
           }
+          onChangeFocusState={(focusState) =>
+            setCalmSlider((prev) => ({
+              ...prev,
+              dateKey: getLocalDateKey(),
+              focusState,
+            }))
+          }
+          onSaveCheckIn={() => {
+            const todayKey = getLocalDateKey();
+            setCalmSlider((prev) => recordCalmSliderEntry(prev, todayKey));
+            showToast('Lectura de calma guardada.');
+          }}
           onSaveLevels={(levels) => {
             setCalmSlider((prev) => ({
               ...prev,
@@ -2921,6 +2937,7 @@ export default function App() {
                 notesCount={notes.length}
                 yearlyGoals={yearlyGoals}
                 habitColumns={habitColumns}
+                calmSlider={calmSlider}
                 onUpdateMonthlyGoal={handleUpdateMonthlyGoal}
                 onUpdateWeeklyGoal={handleUpdateWeeklyGoal}
                 onAdjustPomodoroCount={(delta) =>
