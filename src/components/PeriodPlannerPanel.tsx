@@ -100,9 +100,7 @@ export function PeriodPlannerPanel({
   onSetAsSecondaryGoal,
 }: PeriodPlannerPanelProps) {
   const [subView, setSubView] = useState<PlannerSubView>('monthly');
-  const [localMonthlyView, setLocalMonthlyView] = useState<MonthlyViewMode>(
-    state.preferredMonthlyView ?? 'matrix'
-  );
+  const [localMonthlyView, setLocalMonthlyView] = useState<MonthlyViewMode>('matrix');
   const [openTaskMenuId, setOpenTaskMenuId] = useState<string | null>(null);
   const [anchorDate, setAnchorDate] = useState<Date>(() =>
     parseLocalDateKey(todayKey)
@@ -112,7 +110,7 @@ export function PeriodPlannerPanel({
   const [monthPriorityDraft, setMonthPriorityDraft] = useState('');
   const [calendarDayDraft, setCalendarDayDraft] = useState('');
 
-  const monthlyView: MonthlyViewMode = state.preferredMonthlyView ?? localMonthlyView;
+  const monthlyView: MonthlyViewMode = localMonthlyView;
   const effectiveMatrix = useMemo(
     () =>
       state.matrix && state.matrix.groups.length > 0
@@ -123,7 +121,6 @@ export function PeriodPlannerPanel({
 
   const handleSelectMonthlyView = (mode: MonthlyViewMode) => {
     setLocalMonthlyView(mode);
-    onSetMonthlyViewMode?.(mode);
   };
 
   const weekDays = useMemo(() => getWeekDays(anchorDate), [anchorDate]);
@@ -567,20 +564,6 @@ export function PeriodPlannerPanel({
               <button
                 type="button"
                 role="tab"
-                data-testid="monthly-mode-calendar"
-                aria-selected={monthlyView === 'calendar'}
-                onClick={() => handleSelectMonthlyView('calendar')}
-                className={`min-h-[30px] rounded-full px-3 text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  monthlyView === 'calendar'
-                    ? 'bg-white text-[#2D312E] shadow-xs'
-                    : 'text-[#656C67] hover:text-[#2D312E]'
-                }`}
-              >
-                Calendario
-              </button>
-              <button
-                type="button"
-                role="tab"
                 data-testid="monthly-mode-matrix"
                 aria-selected={monthlyView === 'matrix'}
                 onClick={() => handleSelectMonthlyView('matrix')}
@@ -591,6 +574,20 @@ export function PeriodPlannerPanel({
                 }`}
               >
                 Matriz mensual
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-testid="monthly-mode-calendar"
+                aria-selected={monthlyView === 'calendar'}
+                onClick={() => handleSelectMonthlyView('calendar')}
+                className={`min-h-[30px] rounded-full px-3 text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  monthlyView === 'calendar'
+                    ? 'bg-white text-[#2D312E] shadow-xs'
+                    : 'text-[#656C67] hover:text-[#2D312E]'
+                }`}
+              >
+                Calendario
               </button>
             </div>
           </div>

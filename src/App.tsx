@@ -15,6 +15,7 @@ import {
   PomodoroSessionKind,
 } from './components/PomodoroCard';
 import { PomodoroTopStrip } from './components/PomodoroTopStrip';
+import { CalmSliderStrip } from './components/CalmSliderStrip';
 import { RoutineStepCard } from './components/RoutineStepCard';
 import { SettingsModal } from './components/SettingsModal';
 import { SundayChecklistPanel } from './components/SundayChecklistPanel';
@@ -177,6 +178,11 @@ import {
   togglePlanningTipCheck,
 } from './utils/planningTips';
 import {
+  CalmSliderState,
+  createDefaultCalmSliderState,
+  sanitizeCalmSliderState,
+} from './utils/calmSlider';
+import {
   RecurringTask,
   addRecurringTask,
   applyRecurringTasksToPlanner,
@@ -226,6 +232,7 @@ const STORAGE_KEYS = {
   planningTips: 'ancla_planning_tips_v1',
   planningTipsChecks: 'ancla_planning_tips_checks_v1',
   routineProgress: 'ancla_routine_progress_v1',
+  calmSlider: 'ancla_calm_slider_v1',
 } as const;
 
 interface PomodoroSession {
@@ -749,6 +756,16 @@ function readStoredRoutineProgress() {
   }
 }
 
+function readStoredCalmSlider(todayKey: string): CalmSliderState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.calmSlider);
+    if (!raw) return createDefaultCalmSliderState(todayKey);
+    return sanitizeCalmSliderState(JSON.parse(raw), todayKey);
+  } catch {
+    return createDefaultCalmSliderState(todayKey);
+  }
+}
+
 function readStoredSundayChecklist(): SundayChecklistItem[] {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.sundayChecklist);
@@ -912,6 +929,9 @@ export default function App() {
   );
   const [isRefreshingTips, setIsRefreshingTips] = useState<boolean>(false);
   const [isSavingTips, setIsSavingTips] = useState<boolean>(false);
+  const [calmSlider, setCalmSlider] = useState<CalmSliderState>(() =>
+    readStoredCalmSlider(getLocalDateKey())
+  );
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
   const [isSheetsSyncing, setIsSheetsSyncing] = useState<boolean>(false);
   const isTodaySunday = useMemo(() => {
@@ -1617,6 +1637,17 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [planningTipsCheckedIds]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.calmSlider,
+        JSON.stringify(calmSlider)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [calmSlider]);
 
   const buildCurrentSyncSnapshot = useCallback((): AnclaSyncSnapshot => {
     return {
@@ -2427,6 +2458,25 @@ export default function App() {
           onReset={handleResetPomodoro}
           onChangeDurationMinutes={handleChangePomodoroMinutes}
           onOpenPomodoroTab={() => setViewMode('pomodoro')}
+        />
+
+        <CalmSliderStrip
+          value={calmSlider.value}
+          levels={calmSlider.levels}
+          onChangeValue={(value) =>
+            setCalmSlider((prev) => ({
+              ...prev,
+              dateKey: getLocalDateKey(),
+              value,
+            }))
+          }
+          onSaveLevels={(levels) => {
+            setCalmSlider((prev) => ({
+              ...prev,
+              levels,
+            }));
+            showToast('Slider de calma actualizado.');
+          }}
         />
 
         {/* Clean segmented toggle: keeps ONLY one focal view visible at a time */}

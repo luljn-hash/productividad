@@ -342,3 +342,59 @@ html.dark .ancla-slider::-moz-range-thumb {
   border-color: #1E2320;
 }
 
+.calm-range-input:focus-visible {
+  outline: none;
+}
+
+.calm-range-input::-webkit-slider-runnable-track {
+  height: 10px;
+  background: transparent;
+  border-radius: 9999px;
+}
+
+.calm-range-input::-moz-range-track {
+  height: 10px;
+  background: transparent;
+  border-radius: 9999px;
+}
+
+.calm-range-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -6px;
+  border-radius: 9999px;
+  background: var(--calm-thumb-color, #5EA372);
+  border: 3px solid #FFFFFF;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+  transition: transform 120ms ease, background-color 140ms ease;
+}
+
+.calm-range-input::-webkit-slider-thumb:hover,
+.calm-range-input:focus-visible::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+
+.calm-range-input::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: var(--calm-thumb-color, #5EA372);
+  border: 3px solid #FFFFFF;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+  transition: transform 120ms ease, background-color 140ms ease;
+}
+
+.calm-range-input::-moz-range-thumb:hover,
+.calm-range-input:focus-visible::-moz-range-thumb {
+  transform: scale(1.12);
+}
+
+html.dark .calm-range-input::-webkit-slider-thumb,
+html.dark .calm-range-input::-moz-range-thumb {
+  border-color: #1E2320;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+
