@@ -54,10 +54,12 @@ test('sanitizeFocusTaskTemplates drops malformed items and defaults invalid mode
     null,
     'bad',
     { id: 'a', text: 'ID repetido', mode: 'personas' },
+    { id: 'u1', text: 'Pagar renta', mode: 'urgente' },
   ]);
-  assert.equal(clean.length, 3);
+  assert.equal(clean.length, 4);
   assert.equal(clean[0].id, 'a');
   assert.equal(clean[1].mode, 'focus');
   assert.notEqual(clean[2].id, 'a');
   assert.equal(clean[2].mode, 'personas');
+  assert.equal(clean[3].mode, 'urgente');
 });

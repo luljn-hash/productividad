@@ -14,6 +14,8 @@ import {
   createEmptyYearlyGoals,
 } from './dashboardBackup';
 import {
+  PLANNER_MODE_META,
+  PLANNER_MODE_ORDER,
   PlannerEntries,
   isSpecialPlannerKey,
   parsePlannerEnergyMode,
@@ -51,8 +53,14 @@ import {
 import {
   DEFAULT_PLANNING_TIPS,
   PlanningTip,
+  PlanningTipsCheckState,
   sanitizePlanningTips,
+  sanitizePlanningTipsChecks,
 } from './planningTips';
+import {
+  FocusTaskTemplate,
+  sanitizeFocusTaskTemplates,
+} from './focusTasks';
 import {
   RecurringTask,
   formatRecurringDaysLabel,
@@ -93,7 +101,9 @@ export interface AnclaSyncSnapshot {
   periodPlanner?: PeriodPlannerState;
   learningObjectives?: LearningObjective[];
   recurringTasks?: RecurringTask[];
+  focusTasks?: FocusTaskTemplate[];
   planningTips?: PlanningTip[];
+  planningTipsChecks?: PlanningTipsCheckState;
 }
 
 export const SHEETS_TOKEN_PLACEHOLDER = 'PON_TU_TOKEN_AQUI';
@@ -339,7 +349,9 @@ export function sanitizeImportedSyncState(
     'periodPlanner' in obj ||
     'learningObjectives' in obj ||
     'recurringTasks' in obj ||
-    'planningTips' in obj;
+    'focusTasks' in obj ||
+    'planningTips' in obj ||
+    'planningTipsChecks' in obj;
   if (!hasKnownShape) return null;
 
   const defaultTts = createDefaultTtsConfig();
@@ -514,8 +526,14 @@ export function sanitizeImportedSyncState(
       : createEmptyPeriodPlannerState(),
     learningObjectives: sanitizeLearningObjectives(obj.learningObjectives),
     recurringTasks: sanitizeRecurringTasks(obj.recurringTasks),
+    focusTasks: obj.focusTasks
+      ? sanitizeFocusTaskTemplates(obj.focusTasks)
+      : undefined,
     planningTips: obj.planningTips
       ? sanitizePlanningTips(obj.planningTips)
+      : undefined,
+    planningTipsChecks: obj.planningTipsChecks
+      ? sanitizePlanningTipsChecks(obj.planningTipsChecks, todayKey)
       : undefined,
   };
 }
@@ -625,7 +643,7 @@ function doPost(e) {
       }
 
       if (action === 'saveTips') {
-        const savedTips = writeTipsSheet_(ss, body.tips);
+        const savedTips = writeTipsSheet_(ss, body.tips, body.checks);
         return jsonResponse_({
           ok: true,
           tips: savedTips,
@@ -867,22 +885,56 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
   });
   writeTable_(ss, 'Recurrentes', recRows);
 
-  // 11. Tips (editable en Sheets: solo se crea/llena si no existe o está vacía)
-  ensureTipsSheetSeeded_(ss);
+  // 11. Lista_Considerar (una columna por etiqueta: Focus, Fácil, RE, Personas, Hábitos, Urgente)
+  const considerOrder = ${JSON.stringify(PLANNER_MODE_ORDER)};
+  const considerHeaders = ${JSON.stringify(
+    PLANNER_MODE_ORDER.map((m) => PLANNER_MODE_META[m].shortLabel)
+  )};
+  const considerBuckets = {};
+  considerOrder.forEach(function(key) { considerBuckets[key] = []; });
+  (state.focusTasks || []).forEach(function(item) {
+    if (!item || !String(item.text || '').trim()) return;
+    const mode = considerBuckets[item.mode] ? item.mode : 'focus';
+    considerBuckets[mode].push(safeCell_(String(item.text).trim()));
+  });
+  let maxConsiderRows = 0;
+  considerOrder.forEach(function(key) {
+    if (considerBuckets[key].length > maxConsiderRows) {
+      maxConsiderRows = considerBuckets[key].length;
+    }
+  });
+  const considerRows = [considerHeaders];
+  for (let r = 0; r < maxConsiderRows; r++) {
+    considerRows.push(considerOrder.map(function(key) {
+      return considerBuckets[key][r] || '';
+    }));
+  }
+  writeTable_(ss, 'Lista_Considerar', considerRows);
+
+  // 12. Tips (editable en Sheets: conserva Título/Texto/Color y actualiza solo Hecho hoy/Fecha)
+  syncTipsChecksToSheet_(ss, state.planningTipsChecks, state.activeDate);
 }
 
 function ensureTipsSheetSeeded_(ss) {
   let sheet = ss.getSheetByName('Tips');
   if (!sheet) sheet = ss.insertSheet('Tips');
-  if (sheet.getLastRow() >= 2) return sheet;
+  if (sheet.getLastRow() >= 2) {
+    const h4 = String(sheet.getRange(1, 4).getValue() || '').trim();
+    const h5 = String(sheet.getRange(1, 5).getValue() || '').trim();
+    if (!h4 || !h5) {
+      sheet.getRange(1, 4, 1, 2).setValues([['Hecho hoy', 'Fecha']]);
+    }
+    return sheet;
+  }
   const seed = [
-    ['Título', 'Texto', 'Color'],
+    ['Título', 'Texto', 'Color', 'Hecho hoy', 'Fecha'],
     ${DEFAULT_PLANNING_TIPS.map(
-      (t) => `[${JSON.stringify(t.title)}, ${JSON.stringify(t.body)}, ${JSON.stringify(t.color)}]`
+      (t) =>
+        `[${JSON.stringify(t.title)}, ${JSON.stringify(t.body)}, ${JSON.stringify(t.color)}, 'No', '']`
     ).join(',\n    ')},
   ];
   sheet.clearContents();
-  sheet.getRange(1, 1, seed.length, 3).setValues(seed);
+  sheet.getRange(1, 1, seed.length, 5).setValues(seed);
   return sheet;
 }
 
@@ -902,11 +954,47 @@ function readTipsSheet_(ss) {
   return out;
 }
 
-function writeTipsSheet_(ss, rawTips) {
+function syncTipsChecksToSheet_(ss, checks, fallbackDate) {
+  const sheet = ensureTipsSheetSeeded_(ss);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return;
+  const values = sheet.getRange(2, 1, lastRow - 1, 2).getValues();
+  const dateKey = (checks && checks.dateKey) ? String(checks.dateKey) : String(fallbackDate || '');
+  const checkedSet = {};
+  if (checks && Array.isArray(checks.checkedIds)) {
+    checks.checkedIds.forEach(function(id) {
+      if (id) checkedSet[String(id)] = true;
+    });
+  }
+  const out = [];
+  let tipIndex = 0;
+  for (let i = 0; i < values.length; i++) {
+    const title = String(values[i][0] || '').trim();
+    const body = String(values[i][1] || '').trim();
+    if (!title && !body) {
+      out.push(['', '']);
+      continue;
+    }
+    tipIndex += 1;
+    const tipId = 'tip-' + tipIndex;
+    out.push([checkedSet[tipId] ? 'Sí' : 'No', dateKey]);
+  }
+  sheet.getRange(1, 4, 1, 2).setValues([['Hecho hoy', 'Fecha']]);
+  sheet.getRange(2, 4, out.length, 2).setValues(out);
+}
+
+function writeTipsSheet_(ss, rawTips, checks) {
   let sheet = ss.getSheetByName('Tips');
   if (!sheet) sheet = ss.insertSheet('Tips');
-  const rows = [['Título', 'Texto', 'Color']];
+  const rows = [['Título', 'Texto', 'Color', 'Hecho hoy', 'Fecha']];
   const saved = [];
+  const dateKey = (checks && checks.dateKey) ? String(checks.dateKey) : '';
+  const checkedSet = {};
+  if (checks && Array.isArray(checks.checkedIds)) {
+    checks.checkedIds.forEach(function(id) {
+      if (id) checkedSet[String(id)] = true;
+    });
+  }
   if (Array.isArray(rawTips)) {
     for (let i = 0; i < rawTips.length; i++) {
       const item = rawTips[i];
@@ -915,12 +1003,14 @@ function writeTipsSheet_(ss, rawTips) {
       const body = String(item.body || '').trim();
       const color = String(item.color || '#6B8E78').trim();
       if (!title && !body) continue;
-      rows.push([safeCell_(title), safeCell_(body), safeCell_(color)]);
-      saved.push({ id: 'tip-' + (saved.length + 1), title: title, body: body, color: color });
+      const nextId = 'tip-' + (saved.length + 1);
+      const isDone = Boolean(checkedSet[nextId] || (item.id && checkedSet[String(item.id)]));
+      rows.push([safeCell_(title), safeCell_(body), safeCell_(color), isDone ? 'Sí' : 'No', safeCell_(dateKey)]);
+      saved.push({ id: nextId, title: title, body: body, color: color });
     }
   }
   sheet.clearContents();
-  sheet.getRange(1, 1, rows.length, 3).setValues(rows);
+  sheet.getRange(1, 1, rows.length, 5).setValues(rows);
   return saved;
 }
 `;
@@ -1236,7 +1326,8 @@ export async function pullTipsFromSheets(config: SheetsSyncConfig): Promise<{
 
 export async function saveTipsToSheets(
   config: SheetsSyncConfig,
-  tips: ReadonlyArray<PlanningTip>
+  tips: ReadonlyArray<PlanningTip>,
+  checks?: PlanningTipsCheckState
 ): Promise<{
   ok: boolean;
   message: string;
@@ -1256,6 +1347,7 @@ export async function saveTipsToSheets(
       app: 'ANCLA',
       token: config.token.trim(),
       tips: clean,
+      ...(checks ? { checks } : {}),
     });
     if (!data.ok) {
       const serverErr = typeof data.error === 'string' ? data.error.trim() : '';

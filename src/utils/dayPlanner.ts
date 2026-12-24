@@ -1,6 +1,12 @@
 import { formatTime12Hour } from './anclaLogic';
 
-export type PlannerEnergyMode = 'focus' | 'facil' | 're' | 'personas' | 'habitos';
+export type PlannerEnergyMode =
+  | 'focus'
+  | 'facil'
+  | 're'
+  | 'personas'
+  | 'habitos'
+  | 'urgente';
 
 export interface PlannerEntry {
   text: string;
@@ -16,6 +22,7 @@ export const PLANNER_MODE_ORDER: PlannerEnergyMode[] = [
   're',
   'personas',
   'habitos',
+  'urgente',
 ];
 
 export const PLANNER_MODE_META: Record<
@@ -69,6 +76,14 @@ export const PLANNER_MODE_META: Record<
     activePillClass: 'bg-[#DFC9B6] text-[#4A3222] border-[#C9AA90]',
     badgeTextClass: 'text-[#684730]',
   },
+  urgente: {
+    label: 'Urgente',
+    shortLabel: 'Urgente',
+    dotColor: '#D14B4B',
+    rowClass: 'bg-[#FBEAEA] hover:bg-[#F5DADA]',
+    activePillClass: 'bg-[#F6D2D2] text-[#7A1F1F] border-[#E5A3A3]',
+    badgeTextClass: 'text-[#9B2C2C]',
+  },
 };
 
 export function parsePlannerEnergyMode(
@@ -86,6 +101,9 @@ export function parsePlannerEnergyMode(
     return 'personas';
   }
   if (clean === 'habitos' || clean === 'habito') return 'habitos';
+  if (clean === 'urgente' || clean === 'urgentes' || clean === 'urgent') {
+    return 'urgente';
+  }
   return undefined;
 }
 
@@ -544,11 +562,13 @@ export interface PlannerEnergySummary {
   reSlots: number;
   personasSlots: number;
   habitosSlots: number;
+  urgenteSlots: number;
   focusMinutes: number;
   facilMinutes: number;
   reMinutes: number;
   personasMinutes: number;
   habitosMinutes: number;
+  urgenteMinutes: number;
   totalTaggedMinutes: number;
 }
 
@@ -567,6 +587,8 @@ export function getModeMinutesFromSummary(
       return summary.personasMinutes;
     case 'habitos':
       return summary.habitosMinutes;
+    case 'urgente':
+      return summary.urgenteMinutes;
   }
 }
 
@@ -578,6 +600,7 @@ export function computePlannerEnergySummary(
   let reSlots = 0;
   let personasSlots = 0;
   let habitosSlots = 0;
+  let urgenteSlots = 0;
 
   for (const [key, entry] of Object.entries(entries)) {
     if (isSpecialPlannerKey(key) || !entry?.mode) continue;
@@ -586,6 +609,7 @@ export function computePlannerEnergySummary(
     else if (entry.mode === 're') reSlots += 1;
     else if (entry.mode === 'personas') personasSlots += 1;
     else if (entry.mode === 'habitos') habitosSlots += 1;
+    else if (entry.mode === 'urgente') urgenteSlots += 1;
   }
 
   const focusMinutes = focusSlots * 30;
@@ -593,6 +617,7 @@ export function computePlannerEnergySummary(
   const reMinutes = reSlots * 30;
   const personasMinutes = personasSlots * 30;
   const habitosMinutes = habitosSlots * 30;
+  const urgenteMinutes = urgenteSlots * 30;
 
   return {
     focusSlots,
@@ -600,13 +625,20 @@ export function computePlannerEnergySummary(
     reSlots,
     personasSlots,
     habitosSlots,
+    urgenteSlots,
     focusMinutes,
     facilMinutes,
     reMinutes,
     personasMinutes,
     habitosMinutes,
+    urgenteMinutes,
     totalTaggedMinutes:
-      focusMinutes + facilMinutes + reMinutes + personasMinutes + habitosMinutes,
+      focusMinutes +
+      facilMinutes +
+      reMinutes +
+      personasMinutes +
+      habitosMinutes +
+      urgenteMinutes,
   };
 }
 

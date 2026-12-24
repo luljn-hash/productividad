@@ -137,7 +137,11 @@ test('buildAppsScriptCode embeds escaped token and required sheet tabs and safeg
   assert.ok(code.includes("'Guion'"));
   assert.ok(code.includes("'Aprendizaje'"));
   assert.ok(code.includes("'Recurrentes'"));
+  assert.ok(code.includes("'Lista_Considerar'"));
+  assert.ok(code.includes('"Urgente"'));
   assert.ok(code.includes("'Tips'"));
+  assert.ok(code.includes('syncTipsChecksToSheet_'));
+  assert.ok(code.includes("'Hecho hoy'"));
   assert.ok(code.includes("action === 'pullTips'"));
   assert.ok(code.includes("action === 'saveTips'"));
   assert.ok(code.includes("action === 'translate'"));
@@ -242,4 +246,21 @@ test('sanitizeSheetsSyncConfig and sanitizeImportedSyncState clean invalid entri
   );
   assert.equal(withRecurring?.recurringTasks?.length, 1);
   assert.equal(withRecurring?.recurringTasks?.[0].endDate, '2027-01-31');
+
+  const withConsiderAndChecks = sanitizeImportedSyncState(
+    {
+      focusTasks: [
+        { id: 'ft1', text: 'Pagar tarjeta', mode: 'urgente' },
+        { id: 'ft2', text: 'Clase 2', mode: 'focus' },
+      ],
+      planningTipsChecks: { dateKey: '2026-12-22', checkedIds: ['tip-1'] },
+    },
+    '2026-12-22'
+  );
+  assert.equal(withConsiderAndChecks?.focusTasks?.length, 2);
+  assert.equal(withConsiderAndChecks?.focusTasks?.[0].mode, 'urgente');
+  assert.deepEqual(withConsiderAndChecks?.planningTipsChecks, {
+    dateKey: '2026-12-22',
+    checkedIds: ['tip-1'],
+  });
 });

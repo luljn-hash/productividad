@@ -227,6 +227,8 @@ test('parsePlannerEnergyMode normalizes accents and case safely', () => {
   assert.equal(parsePlannerEnergyMode('Personas'), 'personas');
   assert.equal(parsePlannerEnergyMode('Hábitos'), 'habitos');
   assert.equal(parsePlannerEnergyMode('habitos'), 'habitos');
+  assert.equal(parsePlannerEnergyMode('Urgente'), 'urgente');
+  assert.equal(parsePlannerEnergyMode('urgentes'), 'urgente');
   assert.equal(parsePlannerEnergyMode('otro'), undefined);
   assert.equal(parsePlannerEnergyMode(''), undefined);
 });
@@ -267,7 +269,7 @@ test('duplicatePlannerSlotAndPush clones task into next slot and pushes everythi
   assert.equal(fromToday.entries['09:30'].text, 'A');
 });
 
-test('computePlannerEnergySummary counts half-hour slots across all 5 categories excluding special rows', () => {
+test('computePlannerEnergySummary counts half-hour slots across all 6 categories excluding special rows', () => {
   const summary = computePlannerEnergySummary({
     [PLANNER_TODAY_KEY]: { text: 'De ayer', done: false, mode: 'focus' },
     '09:00': { text: 'Diseño', done: false, mode: 'focus' },
@@ -277,6 +279,7 @@ test('computePlannerEnergySummary counts half-hour slots across all 5 categories
     '12:00': { text: 'Caminar', done: false, mode: 're' },
     '12:30': { text: 'Siesta', done: false, mode: 're' },
     '13:00': { text: 'Comida con Ana', done: false, mode: 'personas' },
+    '15:00': { text: 'Pago urgente', done: false, mode: 'urgente' },
     '20:00': { text: 'Leer', done: false, mode: 'habitos' },
     [PLANNER_TOMORROW_KEY]: { text: 'Después', done: false, mode: 're' },
   });
@@ -287,12 +290,14 @@ test('computePlannerEnergySummary counts half-hour slots across all 5 categories
     reSlots: 2,
     personasSlots: 1,
     habitosSlots: 1,
+    urgenteSlots: 1,
     focusMinutes: 90,
     facilMinutes: 30,
     reMinutes: 60,
     personasMinutes: 30,
     habitosMinutes: 30,
-    totalTaggedMinutes: 240,
+    urgenteMinutes: 30,
+    totalTaggedMinutes: 270,
   });
 
   assert.equal(formatDurationEs(0), '0 min');

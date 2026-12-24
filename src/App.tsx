@@ -1643,7 +1643,12 @@ export default function App() {
       periodPlanner,
       learningObjectives,
       recurringTasks,
+      focusTasks,
       planningTips,
+      planningTipsChecks: {
+        dateKey: getLocalDateKey(),
+        checkedIds: planningTipsCheckedIds,
+      },
     };
   }, [
     theme,
@@ -1666,7 +1671,9 @@ export default function App() {
     periodPlanner,
     learningObjectives,
     recurringTasks,
+    focusTasks,
     planningTips,
+    planningTipsCheckedIds,
   ]);
 
   const syncDataFingerprint = useMemo(
@@ -1692,7 +1699,9 @@ export default function App() {
         periodPlanner,
         learningObjectives,
         recurringTasks,
+        focusTasks,
         planningTips,
+        planningTipsCheckedIds,
       }),
     [
       theme,
@@ -1715,7 +1724,9 @@ export default function App() {
       periodPlanner,
       learningObjectives,
       recurringTasks,
+      focusTasks,
       planningTips,
+      planningTipsCheckedIds,
     ]
   );
 
@@ -1824,7 +1835,11 @@ export default function App() {
       if (snap.periodPlanner) setPeriodPlanner(snap.periodPlanner);
       if (snap.learningObjectives) setLearningObjectives(snap.learningObjectives);
       if (snap.recurringTasks) setRecurringTasks(snap.recurringTasks);
+      if (snap.focusTasks) setFocusTasks(snap.focusTasks);
       if (snap.planningTips) setPlanningTips(snap.planningTips);
+      if (snap.planningTipsChecks) {
+        setPlanningTipsCheckedIds(snap.planningTipsChecks.checkedIds);
+      }
       setSheetsSyncConfig((prev) => ({
         ...prev,
         ...target,
@@ -1858,16 +1873,20 @@ export default function App() {
   const handleSavePlanningTips = useCallback(
     async (nextTips: PlanningTip[]) => {
       const clean = sanitizePlanningTips(nextTips);
-      setPlanningTips(clean);
-      setPlanningTipsCheckedIds((prev) =>
-        prev.filter((id) => clean.some((tip) => tip.id === id))
+      const nextCheckedIds = planningTipsCheckedIds.filter((id) =>
+        clean.some((tip) => tip.id === id)
       );
+      setPlanningTips(clean);
+      setPlanningTipsCheckedIds(nextCheckedIds);
       if (!isSheetsSyncConfigured(sheetsSyncConfig)) {
         showToast('Checklist actualizado y guardado en este navegador.');
         return;
       }
       setIsSavingTips(true);
-      const res = await saveTipsToSheets(sheetsSyncConfig, clean);
+      const res = await saveTipsToSheets(sheetsSyncConfig, clean, {
+        dateKey: getLocalDateKey(),
+        checkedIds: nextCheckedIds,
+      });
       setIsSavingTips(false);
       if (res.ok && res.tips) {
         skipNextAutoPushRef.current = true;
@@ -1878,7 +1897,7 @@ export default function App() {
       }
       showToast(res.message);
     },
-    [sheetsSyncConfig, showToast]
+    [sheetsSyncConfig, planningTipsCheckedIds, showToast]
   );
 
   const handleExportFullBackup = useCallback(() => {
