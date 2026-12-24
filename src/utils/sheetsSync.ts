@@ -48,6 +48,16 @@ import {
   getLearningDimensionLabel,
   sanitizeLearningObjectives,
 } from './learningObjectives';
+import {
+  DEFAULT_PLANNING_TIPS,
+  PlanningTip,
+  sanitizePlanningTips,
+} from './planningTips';
+import {
+  RecurringTask,
+  formatRecurringDaysLabel,
+  sanitizeRecurringTasks,
+} from './recurringTasks';
 import { SundayChecklistItem } from './sundayChecklist';
 
 export interface SheetsSyncConfig {
@@ -79,8 +89,11 @@ export interface AnclaSyncSnapshot {
   dayReview: DayReviewState;
   habitColumns: HabitColumnsState;
   dialogueRows?: DialogueRow[];
+  scriptRows?: DialogueRow[];
   periodPlanner?: PeriodPlannerState;
   learningObjectives?: LearningObjective[];
+  recurringTasks?: RecurringTask[];
+  planningTips?: PlanningTip[];
 }
 
 export const SHEETS_TOKEN_PLACEHOLDER = 'PON_TU_TOKEN_AQUI';
@@ -322,8 +335,11 @@ export function sanitizeImportedSyncState(
     'dayReview' in obj ||
     'habitColumns' in obj ||
     'dialogueRows' in obj ||
+    'scriptRows' in obj ||
     'periodPlanner' in obj ||
-    'learningObjectives' in obj;
+    'learningObjectives' in obj ||
+    'recurringTasks' in obj ||
+    'planningTips' in obj;
   if (!hasKnownShape) return null;
 
   const defaultTts = createDefaultTtsConfig();
@@ -490,10 +506,17 @@ export function sanitizeImportedSyncState(
     dialogueRows: obj.dialogueRows
       ? sanitizeDialogueRows(obj.dialogueRows)
       : createDefaultDialogueRows(),
+    scriptRows: obj.scriptRows
+      ? sanitizeDialogueRows(obj.scriptRows)
+      : createDefaultDialogueRows(),
     periodPlanner: obj.periodPlanner
       ? sanitizePeriodPlannerState(obj.periodPlanner)
       : createEmptyPeriodPlannerState(),
     learningObjectives: sanitizeLearningObjectives(obj.learningObjectives),
+    recurringTasks: sanitizeRecurringTasks(obj.recurringTasks),
+    planningTips: obj.planningTips
+      ? sanitizePlanningTips(obj.planningTips)
+      : undefined,
   };
 }
 
@@ -573,11 +596,13 @@ function doPost(e) {
 
       if (action === 'pull') {
         const saved = loadRawState_(ss);
+        const tips = readTipsSheet_(ss);
         if (!saved) {
           return jsonResponse_({
             ok: true,
             empty: true,
             state: null,
+            tips: tips,
             spreadsheetUrl: spreadsheetUrl,
           });
         }
@@ -586,6 +611,16 @@ function doPost(e) {
           updatedAtISO: saved.updatedAtISO,
           spreadsheetUrl: spreadsheetUrl,
           state: saved.state,
+          tips: tips,
+        });
+      }
+
+      if (action === 'pullTips') {
+        ensureTipsSheetSeeded_(ss);
+        return jsonResponse_({
+          ok: true,
+          tips: readTipsSheet_(ss),
+          spreadsheetUrl: spreadsheetUrl,
         });
       }
 
@@ -788,6 +823,74 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
     ]);
   });
   writeTable_(ss, 'Aprendizaje', learnRows);
+
+  // 9. Guion
+  const scriptSheetRows = [['Speaker', 'Portugués', 'Español', 'Traducción (ES -> PT)']];
+  (state.scriptRows || []).forEach(function(r) {
+    if (!r) return;
+    if (!String(r.portuguese || '').trim() && !String(r.spanish || '').trim() && !String(r.translation || '').trim()) return;
+    scriptSheetRows.push([
+      safeCell_(r.speaker || 'Speaker 1:'),
+      safeCell_(r.portuguese || ''),
+      safeCell_(r.spanish || ''),
+      safeCell_(r.translation || ''),
+    ]);
+  });
+  writeTable_(ss, 'Guion', scriptSheetRows);
+
+  // 10. Recurrentes
+  const recRows = [['Tarea', 'Hora', 'Modo', 'Días', 'Desde', 'Caduca', 'Activa']];
+  const dayNames = { 1: 'Lun', 2: 'Mar', 3: 'Mié', 4: 'Jue', 5: 'Vie', 6: 'Sáb', 0: 'Dom' };
+  (state.recurringTasks || []).forEach(function(t) {
+    if (!t || !String(t.text || '').trim()) return;
+    const days = Array.isArray(t.daysOfWeek)
+      ? t.daysOfWeek.map(function(d) { return dayNames[d] || ''; }).filter(Boolean).join(', ')
+      : '';
+    recRows.push([
+      safeCell_(t.text || ''),
+      safeCell_(t.timeSlot === 'para_hoy' ? 'Para hoy' : (t.timeSlot || '')),
+      safeCell_(t.mode || ''),
+      safeCell_(days),
+      safeCell_(t.startDate || ''),
+      safeCell_(t.endDate || ''),
+      t.active === false ? 'No' : 'Sí',
+    ]);
+  });
+  writeTable_(ss, 'Recurrentes', recRows);
+
+  // 11. Tips (editable en Sheets: solo se crea/llena si no existe o está vacía)
+  ensureTipsSheetSeeded_(ss);
+}
+
+function ensureTipsSheetSeeded_(ss) {
+  let sheet = ss.getSheetByName('Tips');
+  if (!sheet) sheet = ss.insertSheet('Tips');
+  if (sheet.getLastRow() >= 2) return sheet;
+  const seed = [
+    ['Título', 'Texto', 'Color'],
+    ${DEFAULT_PLANNING_TIPS.map(
+      (t) => `[${JSON.stringify(t.title)}, ${JSON.stringify(t.body)}, ${JSON.stringify(t.color)}]`
+    ).join(',\n    ')},
+  ];
+  sheet.clearContents();
+  sheet.getRange(1, 1, seed.length, 3).setValues(seed);
+  return sheet;
+}
+
+function readTipsSheet_(ss) {
+  const sheet = ensureTipsSheetSeeded_(ss);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  const values = sheet.getRange(2, 1, lastRow - 1, 3).getValues();
+  const out = [];
+  for (let i = 0; i < values.length; i++) {
+    const title = String(values[i][0] || '').trim();
+    const body = String(values[i][1] || '').trim();
+    const color = String(values[i][2] || '').trim();
+    if (!title && !body) continue;
+    out.push({ id: 'tip-' + (out.length + 1), title: title, body: body, color: color });
+  }
+  return out;
 }
 `;
 }
@@ -1046,6 +1149,60 @@ export async function translateTextViaAppsScript(
   }
 }
 
-// Re-export label helper used by callers formatting learning exports
-export { getLearningDimensionLabel };
+export async function pullTipsFromSheets(config: SheetsSyncConfig): Promise<{
+  ok: boolean;
+  message: string;
+  tips?: PlanningTip[];
+  spreadsheetUrl?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return {
+      ok: false,
+      message: 'Configura Google Sheets primero para leer tus tips editables.',
+    };
+  }
+  try {
+    const data = await postToAppsScript(config.endpointUrl, {
+      action: 'pullTips',
+      app: 'ANCLA',
+      token: config.token.trim(),
+    });
+    if (!data.ok) {
+      const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
+      if (/no reconocida|no soportada/i.test(serverErr)) {
+        return {
+          ok: false,
+          message:
+            'Actualiza e implementa nuevamente tu Google Apps Script desde Configuración → Google Sheets para leer la pestaña Tips.',
+        };
+      }
+      return {
+        ok: false,
+        message: serverErr || 'No se pudieron cargar los tips desde Google Sheets.',
+      };
+    }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
+    const tips = sanitizePlanningTips(data.tips);
+    return {
+      ok: true,
+      message: `Tips actualizados desde la pestaña «Tips» (${tips.length}).`,
+      tips,
+      spreadsheetUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo conectar con Google Sheets para actualizar los tips.',
+    };
+  }
+}
+
+// Re-export helpers used by callers formatting exports
+export { getLearningDimensionLabel, formatRecurringDaysLabel };
 

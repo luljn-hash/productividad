@@ -143,9 +143,33 @@ export function getTimeOverrideMinutesFromSearch(search: string): number | null 
 
 export const PLANNER_TODAY_KEY = 'para_hoy';
 export const PLANNER_TOMORROW_KEY = 'manana';
+export const PLANNER_YESTERDAY_PREFIX = 'ayer_';
+
+export function isYesterdayPlannerKey(key: string): boolean {
+  return /^ayer_[a-z0-9_-]+$/i.test(key);
+}
+
+export function getYesterdayPlannerKeys(entries: PlannerEntries): string[] {
+  return Object.keys(entries)
+    .filter((key) => {
+      if (!isYesterdayPlannerKey(key)) return false;
+      const entry = entries[key];
+      return Boolean(entry && entry.text.trim().length > 0);
+    })
+    .sort((a, b) => {
+      const numA = Number(a.slice(PLANNER_YESTERDAY_PREFIX.length));
+      const numB = Number(b.slice(PLANNER_YESTERDAY_PREFIX.length));
+      if (Number.isFinite(numA) && Number.isFinite(numB)) return numA - numB;
+      return a.localeCompare(b);
+    });
+}
 
 export function isSpecialPlannerKey(key: string): boolean {
-  return key === PLANNER_TODAY_KEY || key === PLANNER_TOMORROW_KEY;
+  return (
+    key === PLANNER_TODAY_KEY ||
+    key === PLANNER_TOMORROW_KEY ||
+    isYesterdayPlannerKey(key)
+  );
 }
 
 function hasEntryData(entry: PlannerEntry | undefined): entry is PlannerEntry {
@@ -191,6 +215,12 @@ export function formatPlannerEntriesForExport(entries: PlannerEntries): string[]
         `[${entry.done ? 'x' : ' '}] ${formatTime12Hour(timeHHMM)} · ${entry.text.trim()}${formatModeSuffix(entry.mode)}`
     );
   lines.push(...slotLines);
+
+  const yesterdayLines = getYesterdayPlannerKeys(entries).map((key) => {
+    const entry = entries[key];
+    return `[${entry.done ? 'x' : ' '}] Ayer · ${entry.text.trim()}${formatModeSuffix(entry.mode)}`;
+  });
+  lines.push(...yesterdayLines);
 
   const tomorrowEntry = entries[PLANNER_TOMORROW_KEY];
   if (tomorrowEntry && tomorrowEntry.text.trim().length > 0) {
@@ -346,17 +376,50 @@ export function duplicatePlannerSlotAndPush(
 }
 
 export function rolloverPlannerForNewDay(entries: PlannerEntries): PlannerEntries {
+  const next: PlannerEntries = {};
+
   const tomorrow = entries[PLANNER_TOMORROW_KEY];
   if (tomorrow && tomorrow.text.trim().length > 0) {
-    return {
-      [PLANNER_TODAY_KEY]: {
-        text: tomorrow.text.trim(),
-        done: false,
-        ...(tomorrow.mode ? { mode: tomorrow.mode } : {}),
-      },
+    next[PLANNER_TODAY_KEY] = {
+      text: tomorrow.text.trim(),
+      done: false,
+      ...(tomorrow.mode ? { mode: tomorrow.mode } : {}),
     };
   }
-  return {};
+
+  const seenTexts = new Set<string>();
+  const carryOver: PlannerEntry[] = [];
+  const addCarryOver = (entry: PlannerEntry | undefined) => {
+    if (!entry || entry.done) return;
+    const trimmed = entry.text.trim();
+    if (!trimmed) return;
+    const normalized = trimmed.toLowerCase();
+    if (seenTexts.has(normalized)) return;
+    seenTexts.add(normalized);
+    carryOver.push({
+      text: trimmed,
+      done: false,
+      ...(entry.mode ? { mode: entry.mode } : {}),
+    });
+  };
+
+  // Preserve unfinished task from Para hoy, timed slots (chronological), and prior Ayer tasks
+  addCarryOver(entries[PLANNER_TODAY_KEY]);
+  const timedKeys = Object.keys(entries)
+    .filter((key) => !isSpecialPlannerKey(key))
+    .sort((a, b) => a.localeCompare(b));
+  for (const key of timedKeys) {
+    addCarryOver(entries[key]);
+  }
+  for (const key of getYesterdayPlannerKeys(entries)) {
+    addCarryOver(entries[key]);
+  }
+
+  carryOver.forEach((entry, idx) => {
+    next[`${PLANNER_YESTERDAY_PREFIX}${idx + 1}`] = entry;
+  });
+
+  return next;
 }
 
 export function reorderPlannerRows(
@@ -366,11 +429,96 @@ export function reorderPlannerRows(
   toKey: string
 ): PlannerEntries {
   if (fromKey === toKey) return entries;
-  const fromIdx = orderedKeys.indexOf(fromKey);
-  const toIdx = orderedKeys.indexOf(toKey);
+  const fromIsYesterday = isYesterdayPlannerKey(fromKey);
+  const toIsYesterday = isYesterdayPlannerKey(toKey);
+
+  // Dragging an "Ayer" row up into the planner (timed slot, Para hoy, or Mañana)
+  if (fromIsYesterday && !toIsYesterday) {
+    const sourceEntry = entries[fromKey];
+    if (!hasEntryData(sourceEntry)) return entries;
+
+    const next: PlannerEntries = { ...entries };
+    delete next[fromKey];
+
+    if (toKey === PLANNER_TOMORROW_KEY) {
+      appendOverflowToTomorrow(next, sourceEntry);
+      return next;
+    }
+
+    if (toKey === PLANNER_TODAY_KEY) {
+      const displaced = next[PLANNER_TODAY_KEY];
+      next[PLANNER_TODAY_KEY] = { ...sourceEntry };
+      if (hasEntryData(displaced)) {
+        next[fromKey] = { ...displaced };
+      }
+      return next;
+    }
+
+    const timedKeys = orderedKeys.filter((key) => !isSpecialPlannerKey(key));
+    const targetIdx = timedKeys.indexOf(toKey);
+    if (targetIdx === -1) return entries;
+
+    if (!hasEntryData(next[toKey])) {
+      next[toKey] = { ...sourceEntry };
+      return next;
+    }
+
+    // Shift occupied timed slots down into the next free slot (or overflow the last slot to Mañana)
+    let emptyIdx = -1;
+    for (let i = targetIdx + 1; i < timedKeys.length; i += 1) {
+      if (!hasEntryData(next[timedKeys[i]])) {
+        emptyIdx = i;
+        break;
+      }
+    }
+
+    if (emptyIdx === -1) {
+      const lastKey = timedKeys[timedKeys.length - 1];
+      appendOverflowToTomorrow(next, entries[lastKey]);
+      emptyIdx = timedKeys.length - 1;
+    }
+
+    for (let i = emptyIdx - 1; i >= targetIdx; i -= 1) {
+      const moveFrom = timedKeys[i];
+      const moveTo = timedKeys[i + 1];
+      const moving = entries[moveFrom];
+      if (hasEntryData(moving)) {
+        next[moveTo] = { ...moving };
+      } else {
+        delete next[moveTo];
+      }
+    }
+
+    next[toKey] = { ...sourceEntry };
+    return next;
+  }
+
+  // Dragging a planner row down onto an "Ayer" row swaps them without shifting other hours
+  if (!fromIsYesterday && toIsYesterday) {
+    if (!orderedKeys.includes(fromKey) || !orderedKeys.includes(toKey)) {
+      return entries;
+    }
+    const next: PlannerEntries = { ...entries };
+    const fromEntry = entries[fromKey];
+    const toEntry = entries[toKey];
+    if (hasEntryData(fromEntry)) next[toKey] = { ...fromEntry };
+    else delete next[toKey];
+    if (hasEntryData(toEntry)) next[fromKey] = { ...toEntry };
+    else delete next[fromKey];
+    return next;
+  }
+
+  // Reorder strictly within its own section so timed slots never spill into Ayer rows
+  const sectionKeys =
+    fromIsYesterday && toIsYesterday
+      ? orderedKeys.filter((key) => isYesterdayPlannerKey(key))
+      : orderedKeys.filter((key) => !isYesterdayPlannerKey(key));
+
+  const fromIdx = sectionKeys.indexOf(fromKey);
+  const toIdx = sectionKeys.indexOf(toKey);
   if (fromIdx === -1 || toIdx === -1) return entries;
 
-  const list = orderedKeys.map((key) => {
+  const list = sectionKeys.map((key) => {
     const item = entries[key];
     return item ? { ...item } : { text: '', done: false };
   });
@@ -379,7 +527,7 @@ export function reorderPlannerRows(
   list.splice(toIdx, 0, moved);
 
   const next: PlannerEntries = { ...entries };
-  orderedKeys.forEach((key, idx) => {
+  sectionKeys.forEach((key, idx) => {
     const item = list[idx];
     if (hasEntryData(item)) {
       next[key] = item;
@@ -499,6 +647,10 @@ export function pickNextEasyPlannerTask(
     if (b === PLANNER_TODAY_KEY) return 1;
     if (a === PLANNER_TOMORROW_KEY) return 1;
     if (b === PLANNER_TOMORROW_KEY) return -1;
+    const aY = isYesterdayPlannerKey(a);
+    const bY = isYesterdayPlannerKey(b);
+    if (aY && !bY) return 1;
+    if (!aY && bY) return -1;
     return a.localeCompare(b);
   });
 

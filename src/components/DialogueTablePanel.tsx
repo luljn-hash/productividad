@@ -36,6 +36,11 @@ interface DialogueTablePanelProps {
   onClearTexts: () => void;
   onShowToast: (message: string) => void;
   sheetsSyncConfig?: SheetsSyncConfig;
+  testIdPrefix?: string;
+  eyebrowPrefix?: string;
+  title?: string;
+  description?: string;
+  ariaLabel?: string;
 }
 
 const TRANSLATE_DEBOUNCE_MS = 650;
@@ -53,6 +58,11 @@ export function DialogueTablePanel({
   onClearTexts,
   onShowToast,
   sheetsSyncConfig,
+  testIdPrefix = 'dialogue',
+  eyebrowPrefix = 'Guion bilingüe',
+  title = 'Portugués / Español',
+  description = 'Elige Speaker 1 o Speaker 2, escribe en español y la cuarta columna traduce automáticamente al portugués. Arrastra las filas arriba o abajo para reordenarlas.',
+  ariaLabel = 'Tabla de diálogo en portugués y español',
 }: DialogueTablePanelProps) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
@@ -290,30 +300,30 @@ export function DialogueTablePanel({
 
   return (
     <section
-      data-testid="dialogue-table-panel"
-      aria-label="Tabla de diálogo en portugués y español"
+      data-testid={`${testIdPrefix}-table-panel`}
+      aria-label={ariaLabel}
       className="min-w-0 max-w-full overflow-hidden bg-white rounded-3xl border border-[#E7E3DA] p-4 sm:p-6 shadow-[0_4px_24px_rgba(45,49,46,0.04)] animate-gentle-in space-y-4"
     >
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div className="space-y-1">
           <p className="text-xs font-medium text-[#6B8E78] tracking-wide">
-            Guion bilingüe · {rows.length} filas ({filledCount} con texto)
+            {eyebrowPrefix} · {rows.length} filas ({filledCount} con texto)
           </p>
           <h1
             className="font-display text-2xl sm:text-[26px] font-medium text-[#2D312E] leading-tight"
             style={{ fontFamily: 'var(--font-display)' }}
           >
-            Portugués / Español
+            {title}
           </h1>
           <p className="text-xs sm:text-sm text-[#656C67] leading-relaxed">
-            Elige Speaker 1 o Speaker 2, escribe en español y la cuarta columna traduce automáticamente al portugués. Arrastra las filas arriba o abajo para reordenarlas.
+            {description}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            data-testid="dialogue-copy-table-btn"
+            data-testid={`${testIdPrefix}-copy-table-btn`}
             onClick={handleCopyTable}
             className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full border border-[#D8D3C8] bg-[#FAF8F4] hover:bg-[#EFECE4] text-[#2D312E] text-xs font-medium px-3.5 transition-colors cursor-pointer whitespace-nowrap"
           >
@@ -332,7 +342,7 @@ export function DialogueTablePanel({
 
           <button
             type="button"
-            data-testid="dialogue-add-row-btn"
+            data-testid={`${testIdPrefix}-add-row-btn`}
             onClick={onAddRow}
             className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full bg-[#6B8E78] hover:bg-[#587864] text-white text-xs font-medium px-3.5 transition-colors cursor-pointer whitespace-nowrap"
           >
@@ -344,7 +354,7 @@ export function DialogueTablePanel({
             <div className="inline-flex items-center gap-1.5 rounded-full bg-[#F2EFE7] border border-[#DFD8C8] px-2 py-1">
               <button
                 type="button"
-                data-testid="dialogue-clear-confirm-btn"
+                data-testid={`${testIdPrefix}-clear-confirm-btn`}
                 onClick={() => {
                   onClearTexts();
                   setErrorById({});
@@ -365,7 +375,7 @@ export function DialogueTablePanel({
           ) : (
             <button
               type="button"
-              data-testid="dialogue-clear-btn"
+              data-testid={`${testIdPrefix}-clear-btn`}
               onClick={() => setConfirmClear(true)}
               disabled={filledCount === 0}
               className="min-h-[38px] inline-flex items-center rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] disabled:opacity-45 text-[#656C67] text-xs font-medium px-3 transition-colors cursor-pointer whitespace-nowrap"
@@ -379,7 +389,7 @@ export function DialogueTablePanel({
       {/* Horizontal scroll wrapper keeps 4-column table usable on narrow phones without page overflow */}
       <div className="relative w-full max-w-full overflow-x-auto rounded-2xl border border-[#EDE9DF]">
         <table
-          data-testid="dialogue-table"
+          data-testid={`${testIdPrefix}-table`}
           className="w-full min-w-[780px] border-collapse text-left"
         >
           <thead>
@@ -485,7 +495,7 @@ export function DialogueTablePanel({
                   {/* Column 4: Automatic ES -> PT translation */}
                   <td className="py-2 px-2">
                     <div
-                      data-testid={`dialogue-translation-${index + 1}`}
+                      data-testid={`${testIdPrefix}-translation-${index + 1}`}
                       className="min-h-[46px] rounded-xl border border-[#E5E1D8] bg-[#F5F8F6] px-2.5 py-1.5 text-xs sm:text-[13px] leading-snug flex flex-col justify-between gap-1"
                     >
                       {isTranslating ? (

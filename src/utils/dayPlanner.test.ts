@@ -13,6 +13,9 @@ import {
   getActivePlannerBlock,
   getCurrentHalfHourKey,
   getTimeOverrideMinutesFromSearch,
+  getYesterdayPlannerKeys,
+  isSpecialPlannerKey,
+  isYesterdayPlannerKey,
   parsePlannerEnergyMode,
   pickNextEasyPlannerTask,
   pushPlannerForward30Min,
@@ -104,10 +107,12 @@ test('pushPlannerForward30Min shifts tasks from current slot onward and overflow
   );
 });
 
-test('rolloverPlannerForNewDay moves Mañana to Para hoy and clears slots', () => {
+test('rolloverPlannerForNewDay moves Mañana to Para hoy and carries unfinished tasks into Ayer', () => {
   const rolled = rolloverPlannerForNewDay({
     [PLANNER_TODAY_KEY]: { text: 'Viejo pendiente', done: true },
-    '10:00': { text: 'Tarea de hoy', done: false },
+    '10:00': { text: 'Tarea de hoy', done: false, mode: 'facil' },
+    '14:00': { text: 'Ya terminada', done: true },
+    ayer_1: { text: 'Aún pendiente', done: false },
     [PLANNER_TOMORROW_KEY]: {
       text: 'Traer cargador · Leer 10 min',
       done: false,
@@ -120,8 +125,20 @@ test('rolloverPlannerForNewDay moves Mañana to Para hoy and clears slots', () =
       done: false,
       mode: 'focus',
     },
+    ayer_1: { text: 'Tarea de hoy', done: false, mode: 'facil' },
+    ayer_2: { text: 'Aún pendiente', done: false },
   });
 
+  // Deduplicates exact same unfinished text (case-insensitive)
+  const deduped = rolloverPlannerForNewDay({
+    '08:00': { text: 'Enviar correo', done: false },
+    '12:00': { text: 'enviar correo', done: false },
+  });
+  assert.deepEqual(getYesterdayPlannerKeys(deduped), ['ayer_1']);
+  assert.equal(isYesterdayPlannerKey('ayer_1'), true);
+  assert.equal(isSpecialPlannerKey('ayer_1'), true);
+
+  // Completed-only day clears cleanly with no Ayer rows
   assert.deepEqual(rolloverPlannerForNewDay({ '10:00': { text: 'Solo hoy', done: true } }), {});
 });
 
@@ -143,6 +160,61 @@ test('reorderPlannerRows reorders entries cleanly on drag-and-drop without losin
   assert.equal(toToday['08:00'], undefined);
   assert.equal(toToday['08:30'].text, 'B');
   assert.equal(toToday['09:00'].text, 'C');
+});
+
+test('dragging an Ayer row up moves it into empty or occupied slots without spilling today into Ayer', () => {
+  const orderedKeys = [
+    PLANNER_TODAY_KEY,
+    '08:00',
+    '08:30',
+    '09:00',
+    'ayer_1',
+    'ayer_2',
+    PLANNER_TOMORROW_KEY,
+  ];
+  const entries = {
+    '08:00': { text: 'Hoy 8', done: false, mode: 'focus' as const },
+    ayer_1: { text: 'Pendiente 1', done: false, mode: 'facil' as const },
+    ayer_2: { text: 'Pendiente 2', done: false },
+  };
+
+  // Into empty slot: moves straight in and removes ayer_1
+  const intoEmpty = reorderPlannerRows(entries, orderedKeys, 'ayer_1', '08:30');
+  assert.deepEqual(intoEmpty['08:30'], { text: 'Pendiente 1', done: false, mode: 'facil' });
+  assert.equal(intoEmpty.ayer_1, undefined);
+  assert.equal(intoEmpty.ayer_2.text, 'Pendiente 2');
+  assert.equal(intoEmpty['08:00'].text, 'Hoy 8');
+
+  // Into occupied slot: shifts down into next free slot and removes ayer_2
+  const intoOccupied = reorderPlannerRows(intoEmpty, orderedKeys, 'ayer_2', '08:00');
+  assert.equal(intoOccupied['08:00'].text, 'Pendiente 2');
+  assert.equal(intoOccupied['08:30'].text, 'Hoy 8');
+  assert.equal(intoOccupied['09:00'].text, 'Pendiente 1');
+  assert.equal(intoOccupied.ayer_2, undefined);
+
+  // When all slots below are full, overflow goes to Mañana (never into Ayer)
+  const full = {
+    '08:00': { text: 'T1', done: false },
+    '08:30': { text: 'T2', done: false },
+    '09:00': { text: 'T3', done: false },
+    ayer_1: { text: 'Desde ayer', done: false },
+  };
+  const overflowed = reorderPlannerRows(full, orderedKeys, 'ayer_1', '08:00');
+  assert.equal(overflowed['08:00'].text, 'Desde ayer');
+  assert.equal(overflowed['08:30'].text, 'T1');
+  assert.equal(overflowed['09:00'].text, 'T2');
+  assert.equal(overflowed[PLANNER_TOMORROW_KEY].text, 'T3');
+  assert.equal(overflowed.ayer_1, undefined);
+
+  // Export includes Ayer rows between timed slots and Mañana
+  assert.deepEqual(
+    formatPlannerEntriesForExport({
+      '08:00': { text: 'Hoy', done: false },
+      ayer_1: { text: 'De ayer', done: false },
+      [PLANNER_TOMORROW_KEY]: { text: 'Mañana', done: false },
+    }),
+    ['[ ] 8:00 AM · Hoy', '[ ] Ayer · De ayer', '[ ] Mañana · Mañana']
+  );
 });
 
 test('parsePlannerEnergyMode normalizes accents and case safely', () => {

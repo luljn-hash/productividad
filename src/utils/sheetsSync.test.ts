@@ -134,7 +134,11 @@ test('buildAppsScriptCode embeds escaped token and required sheet tabs and safeg
   assert.ok(code.includes("'Planeador'"));
   assert.ok(code.includes("'Habitos'"));
   assert.ok(code.includes("'Guion_PT_ES'"));
+  assert.ok(code.includes("'Guion'"));
   assert.ok(code.includes("'Aprendizaje'"));
+  assert.ok(code.includes("'Recurrentes'"));
+  assert.ok(code.includes("'Tips'"));
+  assert.ok(code.includes("action === 'pullTips'"));
   assert.ok(code.includes("action === 'translate'"));
   assert.ok(code.includes('LanguageApp.translate('));
   assert.ok(!code.includes(`SECRET_TOKEN === 'ancla_tok`));
@@ -200,6 +204,7 @@ test('sanitizeSheetsSyncConfig and sanitizeImportedSyncState clean invalid entri
   assert.equal(imported.theme, 'dark');
   assert.ok(imported.pomodoroMinutes <= 180);
   assert.equal(imported.dialogueRows?.length, 20);
+  assert.equal(imported.scriptRows?.length, 20);
   assert.ok(imported.periodPlanner);
   assert.deepEqual(imported.learningObjectives, []);
 
@@ -213,4 +218,27 @@ test('sanitizeSheetsSyncConfig and sanitizeImportedSyncState clean invalid entri
   );
   assert.equal(withLearning?.learningObjectives?.length, 1);
   assert.equal(withLearning?.learningObjectives?.[0].dimension, 'consolidar');
+
+  const withScript = sanitizeImportedSyncState(
+    {
+      scriptRows: [
+        { id: 's1', speaker: 'Speaker 2:', portuguese: 'Oi', spanish: 'Hola', translation: 'Oi' },
+      ],
+    },
+    '2026-12-22'
+  );
+  assert.equal(withScript?.scriptRows?.length, 1);
+  assert.equal(withScript?.scriptRows?.[0].speaker, 'Speaker 2:');
+  assert.equal(withScript?.scriptRows?.[0].spanish, 'Hola');
+
+  const withRecurring = sanitizeImportedSyncState(
+    {
+      recurringTasks: [
+        { id: 'rec1', text: 'Planificar semana', timeSlot: '09:00', daysOfWeek: [1, 5], endDate: '2027-01-31', active: true },
+      ],
+    },
+    '2026-12-22'
+  );
+  assert.equal(withRecurring?.recurringTasks?.length, 1);
+  assert.equal(withRecurring?.recurringTasks?.[0].endDate, '2027-01-31');
 });

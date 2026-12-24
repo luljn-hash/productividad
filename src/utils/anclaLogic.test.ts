@@ -13,6 +13,8 @@ import {
   getMovementMinutesLabel,
   getMovementSeconds,
   isValidEmail,
+  resolveInitialRoutineStep,
+  sanitizeRoutineProgress,
   shouldTriggerEndTts,
   shouldTriggerHalfwayTts,
 } from './anclaLogic';
@@ -107,4 +109,23 @@ test('getInitialStepFromSearch supports autostart=1 and valid step query params'
   assert.equal(getInitialStepFromSearch('?autostart=1'), 1);
   assert.equal(getInitialStepFromSearch('?step=4'), 4);
   assert.equal(getInitialStepFromSearch(''), 0);
+});
+
+test('resolveInitialRoutineStep restores same-day progress and resets on a new day', () => {
+  const storedToday = sanitizeRoutineProgress({
+    dateKey: '2026-12-24',
+    step: 5,
+    energy: 'low',
+  });
+  assert.deepEqual(storedToday, {
+    dateKey: '2026-12-24',
+    step: 5,
+    energy: 'low',
+  });
+  assert.equal(resolveInitialRoutineStep('', storedToday, '2026-12-24'), 5);
+  assert.equal(resolveInitialRoutineStep('', storedToday, '2026-12-25'), 0);
+  assert.equal(resolveInitialRoutineStep('?step=2', storedToday, '2026-12-24'), 2);
+  assert.equal(resolveInitialRoutineStep('?autostart=1', storedToday, '2026-12-24'), 1);
+  assert.equal(sanitizeRoutineProgress({ dateKey: 'bad', step: 2 }), null);
+  assert.equal(sanitizeRoutineProgress({ dateKey: '2026-12-24', step: 9 }), null);
 });

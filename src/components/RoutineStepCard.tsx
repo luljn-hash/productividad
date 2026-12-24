@@ -7,6 +7,7 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
 } from 'lucide-react';
 import {
@@ -31,6 +32,10 @@ import {
   formatDurationEs,
   getModeMinutesFromSummary,
 } from '../utils/dayPlanner';
+import {
+  DEFAULT_PLANNING_TIPS,
+  PlanningTip,
+} from '../utils/planningTips';
 import { CircularCountdown } from './CircularCountdown';
 
 interface RoutineStepCardProps {
@@ -63,6 +68,12 @@ interface RoutineStepCardProps {
   onFinishRoutine: () => void;
   onRestartRoutine: () => void;
   onShowToast: (message: string) => void;
+  planningTips?: PlanningTip[];
+  sheetsUrl?: string;
+  sheetsConfigured?: boolean;
+  isRefreshingTips?: boolean;
+  onRefreshTipsFromSheets?: () => void;
+  onOpenSheetsSettings?: () => void;
 }
 
 export function RoutineStepCard({
@@ -95,7 +106,17 @@ export function RoutineStepCard({
   onFinishRoutine,
   onRestartRoutine,
   onShowToast,
+  planningTips,
+  sheetsUrl = '',
+  sheetsConfigured = false,
+  isRefreshingTips = false,
+  onRefreshTipsFromSheets,
+  onOpenSheetsSettings,
 }: RoutineStepCardProps) {
+  const effectiveTips =
+    planningTips && planningTips.length > 0
+      ? planningTips
+      : DEFAULT_PLANNING_TIPS;
   const [planSubStep, setPlanSubStep] = useState<'schedule' | 'goals'>('schedule');
   useEffect(() => {
     if (step === 5) {
@@ -570,38 +591,74 @@ export function RoutineStepCard({
                 </p>
               </div>
 
-              <div className="rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] p-4 space-y-2.5 text-left">
-                <p className="text-xs font-semibold text-[#2D312E]">
-                  Tres recordatorios para negociar tu día:
-                </p>
+              <div
+                data-testid="step5-tips-card"
+                className="rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] p-4 space-y-2.5 text-left"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[#2D312E]">
+                    Recordatorios para negociar tu día:
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {sheetsUrl ? (
+                      <a
+                        href={sheetsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="step5-tips-sheet-link"
+                        title="Abrir tu Google Sheet (pestaña Tips) para editar estos recordatorios"
+                        className="min-h-[26px] inline-flex items-center gap-1 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-2.5 text-[10.5px] font-medium text-[#2F4A39] transition-colors whitespace-nowrap"
+                      >
+                        <span>Editar en Sheets</span>
+                        <ArrowUpRight className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      </a>
+                    ) : onOpenSheetsSettings ? (
+                      <button
+                        type="button"
+                        data-testid="step5-tips-link-btn"
+                        onClick={onOpenSheetsSettings}
+                        className="min-h-[26px] inline-flex items-center gap-1 rounded-full border border-[#E2DDD2] bg-white hover:bg-[#EFECE4] px-2.5 text-[10.5px] font-medium text-[#4B514D] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <span>Vincular Sheet</span>
+                      </button>
+                    ) : null}
+
+                    {sheetsConfigured && onRefreshTipsFromSheets ? (
+                      <button
+                        type="button"
+                        data-testid="step5-tips-refresh-btn"
+                        onClick={onRefreshTipsFromSheets}
+                        disabled={isRefreshingTips}
+                        title="Cargar cambios desde la pestaña Tips de Google Sheets"
+                        className="min-h-[26px] inline-flex items-center gap-1 rounded-full border border-[#E2DDD2] bg-white hover:bg-[#EFECE4] disabled:opacity-50 px-2.5 text-[10.5px] font-medium text-[#4B514D] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 shrink-0 ${isRefreshingTips ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>Actualizar</span>
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
                 <ul className="space-y-2 text-xs sm:text-[13px] text-[#4B514D] leading-relaxed">
-                  <li className="flex items-start gap-2">
-                    <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#6B8E78] shrink-0" aria-hidden="true" />
-                    <span>
-                      <strong className="font-medium text-[#2D312E]">
-                        Todo toma el doble de tiempo:
-                      </strong>{' '}
-                      deja aire entre bloques para no correr.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#8B6FC2] shrink-0" aria-hidden="true" />
-                    <span>
-                      <strong className="font-medium text-[#2D312E]">
-                        Empieza con lo difícil:
-                      </strong>{' '}
-                      aprovecha tu primera mente clara.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#5B93C7] shrink-0" aria-hidden="true" />
-                    <span>
-                      <strong className="font-medium text-[#2D312E]">
-                        Focus abajo, Fácil arriba:
-                      </strong>{' '}
-                      si te cuesta arrancar, negocia con algo ligero primero y baja el Focus.
-                    </span>
-                  </li>
+                  {effectiveTips.map((tip) => (
+                    <li key={tip.id} className="flex items-start gap-2">
+                      <span
+                        className="mt-1.5 w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: tip.color }}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {tip.title ? (
+                          <strong className="font-medium text-[#2D312E]">
+                            {tip.title}{' '}
+                          </strong>
+                        ) : null}
+                        {tip.body}
+                      </span>
+                    </li>
+                  ))}
                 </ul>
               </div>
 

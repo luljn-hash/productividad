@@ -6,9 +6,11 @@ import {
   GripVertical,
   MoreHorizontal,
   Plus,
+  Repeat,
   SlidersHorizontal,
   Target,
   Timer,
+  Trash2,
   X,
 } from 'lucide-react';
 import { formatTime12Hour } from '../utils/anclaLogic';
@@ -25,12 +27,20 @@ import {
   generateHalfHourSlots,
   getCurrentHalfHourKey,
   getModeMinutesFromSummary,
+  getYesterdayPlannerKeys,
 } from '../utils/dayPlanner';
 import {
   FocusTaskTemplate,
   getFocusTasksForMode,
   sortFocusTasksForSlot,
 } from '../utils/focusTasks';
+import {
+  DEFAULT_WEEKDAYS,
+  RecurringTask,
+  WEEKDAY_OPTIONS,
+  formatRecurringDaysLabel,
+  isRecurringTaskExpired,
+} from '../utils/recurringTasks';
 
 interface DayPlannerProps {
   entries: PlannerEntries;
@@ -50,6 +60,19 @@ interface DayPlannerProps {
   focusTasks?: FocusTaskTemplate[];
   onAddFocusTask?: (text: string, mode: PlannerEnergyMode) => void;
   onRemoveFocusTask?: (id: string) => void;
+  recurringTasks?: RecurringTask[];
+  todayKey?: string;
+  onAddRecurringTask?: (input: {
+    text: string;
+    timeSlot: string;
+    mode?: PlannerEnergyMode;
+    daysOfWeek: number[];
+    startDate?: string;
+    endDate?: string;
+  }) => void;
+  onToggleRecurringTask?: (id: string) => void;
+  onRemoveRecurringTask?: (id: string) => void;
+  onApplyRecurringToday?: () => void;
 }
 
 export function DayPlanner({
@@ -70,6 +93,12 @@ export function DayPlanner({
   focusTasks = [],
   onAddFocusTask,
   onRemoveFocusTask,
+  recurringTasks = [],
+  todayKey = '',
+  onAddRecurringTask,
+  onToggleRecurringTask,
+  onRemoveRecurringTask,
+  onApplyRecurringToday,
 }: DayPlannerProps) {
   const [showFullDay, setShowFullDay] = useState(false);
   const [showAllModesMenu, setShowAllModesMenu] = useState(false);
@@ -79,6 +108,13 @@ export function DayPlanner({
     useState<PlannerEnergyMode | null>(null);
   const [focusDrawerShowAll, setFocusDrawerShowAll] = useState(false);
   const [focusTaskDraft, setFocusTaskDraft] = useState('');
+  const [recurringDrawerOpen, setRecurringDrawerOpen] = useState(false);
+  const [recText, setRecText] = useState('');
+  const [recSlot, setRecSlot] = useState('09:00');
+  const [recMode, setRecMode] = useState<PlannerEnergyMode | ''>('');
+  const [recDays, setRecDays] = useState<number[]>(() => [...DEFAULT_WEEKDAYS]);
+  const [recStartDate, setRecStartDate] = useState('');
+  const [recEndDate, setRecEndDate] = useState('');
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
@@ -101,9 +137,14 @@ export function DayPlanner({
     [showFullDay]
   );
 
+  const yesterdayKeys = useMemo(
+    () => getYesterdayPlannerKeys(entries),
+    [entries]
+  );
+
   const orderedKeys = useMemo(
-    () => [PLANNER_TODAY_KEY, ...slots, PLANNER_TOMORROW_KEY],
-    [slots]
+    () => [PLANNER_TODAY_KEY, ...slots, ...yesterdayKeys, PLANNER_TOMORROW_KEY],
+    [slots, yesterdayKeys]
   );
 
   const currentSlotKey = getCurrentHalfHourKey(currentMinutesOfDay);
@@ -220,13 +261,16 @@ export function DayPlanner({
     setDragOverKey(null);
   };
 
-  const renderRow = (rowKey: string, options?: { isSpecial?: 'today' | 'tomorrow' }) => {
+  const renderRow = (
+    rowKey: string,
+    options?: { isSpecial?: 'today' | 'tomorrow' | 'yesterday' }
+  ) => {
     const entry = entries[rowKey] ?? { text: '', done: false };
     const hasText = entry.text.trim().length > 0;
-    const canDuplicate = Boolean(
-      options?.isSpecial !== 'tomorrow' && (hasText || entry.mode)
-    );
     const isSpecial = options?.isSpecial;
+    const canDuplicate = Boolean(
+      isSpecial !== 'tomorrow' && isSpecial !== 'yesterday' && (hasText || entry.mode)
+    );
     const isCurrent = !isSpecial && rowKey === currentSlotKey;
     const isDragging = draggingKey === rowKey;
     const isDragOver = dragOverKey === rowKey && draggingKey !== null && draggingKey !== rowKey;
@@ -252,14 +296,18 @@ export function DayPlanner({
         ? 'Para hoy'
         : isSpecial === 'tomorrow'
           ? 'Mañana'
-          : formatTime12Hour(rowKey);
+          : isSpecial === 'yesterday'
+            ? 'Ayer'
+            : formatTime12Hour(rowKey);
 
     const placeholder =
       isSpecial === 'today'
         ? 'Pendiente traído de ayer...'
         : isSpecial === 'tomorrow'
           ? 'Se llena si empujas al final...'
-          : 'Una tarea...';
+          : isSpecial === 'yesterday'
+            ? 'Arrastra hacia arriba para hoy...'
+            : 'Una tarea...';
 
     const rowBgClass = isDragOver
       ? 'ring-2 ring-[#6B8E78] bg-[#ECF2EE]'
@@ -267,11 +315,13 @@ export function DayPlanner({
         ? `${modeMeta.rowClass}${isCurrent ? ' ring-1 ring-[#6B8E78]/50' : ''}`
         : isSpecial === 'today'
           ? 'bg-[#F5F8F6]'
-          : isSpecial === 'tomorrow'
-            ? 'bg-[#F2EFE7]/75'
-            : isCurrent
-              ? 'bg-[#ECF2EE]/80'
-              : 'hover:bg-[#FAF8F4]/80';
+          : isSpecial === 'yesterday'
+            ? 'bg-[#FAF0EC] border border-[#E4C2B7]'
+            : isSpecial === 'tomorrow'
+              ? 'bg-[#F2EFE7]/75'
+              : isCurrent
+                ? 'bg-[#ECF2EE]/80'
+                : 'hover:bg-[#FAF8F4]/80';
 
     return (
       <div
@@ -325,11 +375,13 @@ export function DayPlanner({
 
           <span
             className={`text-[10.5px] sm:text-[11px] w-[54px] sm:w-[58px] shrink-0 whitespace-nowrap ${
-              isSpecial
-                ? 'font-semibold text-[#587864]'
-                : isCurrent
-                  ? 'font-mono tabular-nums font-semibold text-[#2F4A39]'
-                  : 'font-mono tabular-nums text-[#757C77]'
+              isSpecial === 'yesterday'
+                ? 'font-semibold text-[#7A3220]'
+                : isSpecial
+                  ? 'font-semibold text-[#587864]'
+                  : isCurrent
+                    ? 'font-mono tabular-nums font-semibold text-[#2F4A39]'
+                    : 'font-mono tabular-nums text-[#757C77]'
             }`}
           >
             {label}
@@ -625,7 +677,25 @@ export function DayPlanner({
               </button>
             ) : null}
 
-            {isSpecial !== 'tomorrow' ? (
+            {isSpecial === 'yesterday' ? (
+              <button
+                type="button"
+                data-testid={`planner-promote-yesterday-${rowKey}`}
+                onClick={() => {
+                  const startIdx = Math.max(0, slots.indexOf(currentSlotKey));
+                  const targetSlot =
+                    slots.slice(startIdx).find((k) => !(entries[k]?.text?.trim())) ??
+                    slots.find((k) => !(entries[k]?.text?.trim())) ??
+                    currentSlotKey;
+                  onReorderRows(orderedKeys, rowKey, targetSlot);
+                  setOpenRowMenuKey(null);
+                }}
+                title="Subir al siguiente espacio libre de hoy"
+                className="min-h-[26px] inline-flex items-center gap-1 rounded-full border border-[#E4C2B7] bg-white hover:bg-[#FAF0EC] px-2 text-[10px] font-medium text-[#7A3220] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Subir a hoy ↑</span>
+              </button>
+            ) : isSpecial !== 'tomorrow' ? (
               <button
                 type="button"
                 disabled={!canDuplicate}
@@ -665,7 +735,30 @@ export function DayPlanner({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+          {onAddRecurringTask ? (
+            <button
+              type="button"
+              data-testid="planner-recurring-toggle-btn"
+              aria-expanded={recurringDrawerOpen}
+              onClick={() => setRecurringDrawerOpen((prev) => !prev)}
+              title="Programar tareas recurrentes por día de la semana y fecha de caducidad"
+              className={`min-h-[32px] inline-flex items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                recurringDrawerOpen
+                  ? 'border-[#C9D9CE] bg-[#ECF2EE] text-[#2F4A39]'
+                  : 'border-[#E2DDD2] bg-[#FAF8F4] hover:bg-[#EFECE4] text-[#4B514D]'
+              }`}
+            >
+              <Repeat className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>Recurrentes</span>
+              {recurringTasks.length > 0 ? (
+                <span className="ml-0.5 rounded-full bg-white border border-black/10 px-1 text-[9.5px] font-mono tabular-nums leading-[14px]">
+                  {recurringTasks.length}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
+
           <button
             type="button"
             onClick={() => {
@@ -707,6 +800,265 @@ export function DayPlanner({
           </button>
         </div>
       </div>
+
+      {/* Collapsible Recurring Tasks Scheduler */}
+      {recurringDrawerOpen && onAddRecurringTask ? (
+        <div
+          data-testid="recurring-tasks-drawer"
+          className="rounded-2xl bg-[#FAF8F4] border border-[#E2DDD2] p-3 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Repeat className="w-3.5 h-3.5 text-[#587864]" aria-hidden="true" />
+              <span className="text-xs font-semibold text-[#2D312E]">
+                Tareas recurrentes
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {onApplyRecurringToday && recurringTasks.length > 0 ? (
+                <button
+                  type="button"
+                  data-testid="recurring-apply-today-btn"
+                  onClick={onApplyRecurringToday}
+                  className="min-h-[26px] rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-2.5 text-[10.5px] font-medium text-[#2F4A39] cursor-pointer whitespace-nowrap"
+                >
+                  Aplicar hoy
+                </button>
+              ) : null}
+              <button
+                type="button"
+                aria-label="Cerrar tareas recurrentes"
+                onClick={() => setRecurringDrawerOpen(false)}
+                className="min-h-[26px] min-w-[26px] inline-flex items-center justify-center rounded-full text-[#656C67] hover:bg-[#ECE8DF] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const trimmed = recText.trim();
+              if (!trimmed || recDays.length === 0) return;
+              onAddRecurringTask({
+                text: trimmed,
+                timeSlot: recSlot,
+                ...(recMode ? { mode: recMode } : {}),
+                daysOfWeek: recDays,
+                ...(recStartDate ? { startDate: recStartDate } : {}),
+                ...(recEndDate ? { endDate: recEndDate } : {}),
+              });
+              setRecText('');
+              setRecStartDate('');
+              setRecEndDate('');
+            }}
+            className="space-y-2"
+          >
+            <div className="flex flex-wrap sm:flex-nowrap gap-1.5">
+              <input
+                type="text"
+                data-testid="recurring-text-input"
+                value={recText}
+                onChange={(e) => setRecText(e.target.value)}
+                placeholder="Ej. Revisar presupuesto semanal..."
+                className="w-full sm:w-auto sm:flex-1 sm:min-w-[160px] min-h-[34px] rounded-xl border border-[#DFD8C8] bg-white px-3 text-xs text-[#2D312E] placeholder:text-[#A39E93] focus:outline-none focus:border-[#6B8E78]"
+              />
+              <select
+                aria-label="Hora de la tarea recurrente"
+                data-testid="recurring-slot-select"
+                value={recSlot}
+                onChange={(e) => setRecSlot(e.target.value)}
+                className="min-h-[34px] rounded-xl border border-[#DFD8C8] bg-white px-2 text-xs text-[#2D312E] cursor-pointer"
+              >
+                <option value={PLANNER_TODAY_KEY}>Para hoy</option>
+                {slots.map((slot) => (
+                  <option key={slot} value={slot}>
+                    {formatTime12Hour(slot)}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Modo de energía recurrente"
+                value={recMode}
+                onChange={(e) =>
+                  setRecMode(e.target.value as PlannerEnergyMode | '')
+                }
+                className="min-h-[34px] rounded-xl border border-[#DFD8C8] bg-white px-2 text-xs text-[#2D312E] cursor-pointer"
+              >
+                <option value="">Sin modo</option>
+                {PLANNER_MODE_ORDER.map((m) => (
+                  <option key={m} value={m}>
+                    {PLANNER_MODE_META[m].shortLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Días de la semana">
+                {WEEKDAY_OPTIONS.map((d) => {
+                  const selected = recDays.includes(d.id);
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      aria-pressed={selected}
+                      aria-label={d.label}
+                      data-testid={`recurring-day-${d.id}`}
+                      onClick={() =>
+                        setRecDays((prev) =>
+                          prev.includes(d.id)
+                            ? prev.filter((x) => x !== d.id)
+                            : [...prev, d.id]
+                        )
+                      }
+                      className={`w-7 h-7 rounded-full border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-[#6B8E78] border-[#6B8E78] text-white'
+                          : 'bg-white border-[#DFD8C8] text-[#4B514D] hover:bg-[#EFECE4]'
+                      }`}
+                    >
+                      {d.short}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setRecDays([1, 2, 3, 4, 5])}
+                  className="min-h-[26px] rounded-full border border-[#E2DDD2] bg-white px-2 text-[10px] text-[#656C67] hover:bg-[#EFECE4] cursor-pointer"
+                >
+                  L–V
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRecDays([1, 2, 3, 4, 5, 6, 0])}
+                  className="min-h-[26px] rounded-full border border-[#E2DDD2] bg-white px-2 text-[10px] text-[#656C67] hover:bg-[#EFECE4] cursor-pointer"
+                >
+                  Todos
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#656C67]">
+                <label className="inline-flex items-center gap-1">
+                  <span>Desde</span>
+                  <input
+                    type="date"
+                    aria-label="Fecha de inicio"
+                    value={recStartDate}
+                    onChange={(e) => setRecStartDate(e.target.value)}
+                    className="min-h-[28px] rounded-lg border border-[#DFD8C8] bg-white px-1.5 text-[10.5px] text-[#2D312E]"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1">
+                  <span>Caduca</span>
+                  <input
+                    type="date"
+                    aria-label="Fecha de caducidad"
+                    data-testid="recurring-end-date-input"
+                    value={recEndDate}
+                    onChange={(e) => setRecEndDate(e.target.value)}
+                    className="min-h-[28px] rounded-lg border border-[#DFD8C8] bg-white px-1.5 text-[10.5px] text-[#2D312E]"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  data-testid="recurring-add-btn"
+                  disabled={!recText.trim() || recDays.length === 0}
+                  className="min-h-[30px] inline-flex items-center gap-1 rounded-full bg-[#6B8E78] hover:bg-[#587864] disabled:opacity-40 text-white text-[11px] font-medium px-3 cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-3 h-3" aria-hidden="true" />
+                  <span>Programar</span>
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {recurringTasks.length > 0 ? (
+            <div className="space-y-1.5 pt-1 border-t border-[#E7E3DA]">
+              {recurringTasks.map((task) => {
+                const expired = Boolean(todayKey && isRecurringTaskExpired(task, todayKey));
+                const tMeta = task.mode ? PLANNER_MODE_META[task.mode] : null;
+                const slotText =
+                  task.timeSlot === PLANNER_TODAY_KEY
+                    ? 'Para hoy'
+                    : formatTime12Hour(task.timeSlot);
+                return (
+                  <div
+                    key={task.id}
+                    data-testid={`recurring-item-${task.id}`}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-xs ${
+                      expired || !task.active
+                        ? 'bg-[#F2EFE7] border-[#E2DDD2] opacity-75'
+                        : 'bg-white border-[#E5E1D8]'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        {tMeta ? (
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: tMeta.dotColor }}
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                        <span
+                          className={`font-medium truncate ${
+                            expired || !task.active
+                              ? 'line-through text-[#757C77]'
+                              : 'text-[#2D312E]'
+                          }`}
+                        >
+                          {task.text}
+                        </span>
+                        {expired ? (
+                          <span className="rounded-full bg-[#FAF0EC] border border-[#E4C2B7] text-[#7A3220] px-1.5 py-0.5 text-[9.5px] font-medium shrink-0">
+                            Caducada
+                          </span>
+                        ) : !task.active ? (
+                          <span className="rounded-full bg-[#ECE8DF] text-[#656C67] px-1.5 py-0.5 text-[9.5px] font-medium shrink-0">
+                            Pausada
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="text-[10.5px] text-[#656C67] mt-0.5">
+                        {formatRecurringDaysLabel(task.daysOfWeek)} · {slotText}
+                        {task.startDate ? ` · desde ${task.startDate}` : ''}
+                        {task.endDate ? ` · hasta ${task.endDate}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onToggleRecurringTask ? (
+                        <button
+                          type="button"
+                          onClick={() => onToggleRecurringTask(task.id)}
+                          className="min-h-[26px] rounded-full border border-[#DFD8C8] bg-[#FAF8F4] hover:bg-[#EFECE4] px-2 text-[10px] font-medium text-[#4B514D] cursor-pointer"
+                        >
+                          {task.active ? 'Pausar' : 'Activar'}
+                        </button>
+                      ) : null}
+                      {onRemoveRecurringTask ? (
+                        <button
+                          type="button"
+                          aria-label={`Eliminar tarea recurrente "${task.text}"`}
+                          onClick={() => onRemoveRecurringTask(task.id)}
+                          className="min-h-[26px] min-w-[26px] inline-flex items-center justify-center rounded-full text-[#757C77] hover:text-[#7A3220] hover:bg-[#FAF0EC] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-[11px] text-[#757C77]">
+              Programa hábitos o pendientes que se repitan ciertos días de la semana y opcionalmente hasta una fecha de caducidad.
+            </p>
+          )}
+        </div>
+      ) : null}
 
       {/* Interactive Focus / Fácil / RE / Personas / Hábitos buttons — click to manage Focus Task List */}
       <div className="space-y-2">
@@ -876,6 +1228,25 @@ export function DayPlanner({
       >
         {slots.map((timeHHMM) => renderRow(timeHHMM))}
       </div>
+
+      {/* Unfinished tasks carried over from previous days — right after 10 PM, draggable up */}
+      {yesterdayKeys.length > 0 ? (
+        <div
+          data-testid="planner-yesterday-section"
+          aria-label="Pendientes de ayer"
+          className="space-y-1.5 pt-1"
+        >
+          <p className="text-[10.5px] font-medium text-[#7A3220] px-1">
+            De ayer · {yesterdayKeys.length}{' '}
+            {yesterdayKeys.length === 1 ? 'pendiente' : 'pendientes'} (arrastra hacia arriba)
+          </p>
+          <div className="space-y-1">
+            {yesterdayKeys.map((key) =>
+              renderRow(key, { isSpecial: 'yesterday' })
+            )}
+          </div>
+        </div>
+      ) : null}
 
       {/* Special pinned last row: Mañana (collects overflow and carries over to Para hoy) */}
       <div className="space-y-1">

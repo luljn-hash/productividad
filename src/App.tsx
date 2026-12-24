@@ -38,9 +38,10 @@ import {
   createDefaultCompass,
   createDefaultTtsConfig,
   getDurationSeconds,
-  getInitialStepFromSearch,
   getMovementSeconds,
   getTimerOverrideSecondsFromSearch,
+  resolveInitialRoutineStep,
+  sanitizeRoutineProgress,
   shouldTriggerEndTts,
   shouldTriggerHalfwayTts,
 } from './utils/anclaLogic';
@@ -66,6 +67,7 @@ import {
   PlannerEntries,
   computePlannerEnergySummary,
   duplicatePlannerSlotAndPush,
+  generateHalfHourSlots,
   getActivePlannerBlock,
   getTimeOverrideMinutesFromSearch,
   isSpecialPlannerKey,
@@ -127,6 +129,7 @@ import {
   createDefaultSheetsSyncConfig,
   isSheetsSyncConfigured,
   pullSnapshotFromSheets,
+  pullTipsFromSheets,
   pushSnapshotToSheets,
   sanitizeSheetsSyncConfig,
 } from './utils/sheetsSync';
@@ -166,6 +169,19 @@ import {
   sanitizeFocusTaskTemplates,
 } from './utils/focusTasks';
 import {
+  PlanningTip,
+  cloneDefaultPlanningTips,
+  sanitizePlanningTips,
+} from './utils/planningTips';
+import {
+  RecurringTask,
+  addRecurringTask,
+  applyRecurringTasksToPlanner,
+  removeRecurringTask,
+  sanitizeRecurringTasks,
+  toggleRecurringTaskActive,
+} from './utils/recurringTasks';
+import {
   LearningObjective,
   addLearningObjective,
   moveLearningObjectiveDimension,
@@ -198,9 +214,14 @@ const STORAGE_KEYS = {
   habitColumns: 'ancla_habit_columns_v1',
   sheetsSync: 'ancla_sheets_sync_v1',
   dialogueTable: 'ancla_dialogue_table_v1',
+  scriptTable: 'ancla_script_table_v1',
   periodPlanner: 'ancla_period_planner_v1',
   learningObjectives: 'ancla_learning_objectives_v1',
   focusTasks: 'ancla_focus_tasks_v1',
+  recurringTasks: 'ancla_recurring_tasks_v1',
+  recurringAppliedDate: 'ancla_recurring_applied_date_v1',
+  planningTips: 'ancla_planning_tips_v1',
+  routineProgress: 'ancla_routine_progress_v1',
 } as const;
 
 interface PomodoroSession {
@@ -232,7 +253,8 @@ type MainViewMode =
   | 'habits'
   | 'dashboard'
   | 'sunday'
-  | 'dialogue';
+  | 'dialogue'
+  | 'script';
 
 interface PendingExport {
   dateKey: string;
@@ -653,6 +675,16 @@ function readStoredDialogueRows(): DialogueRow[] {
   }
 }
 
+function readStoredScriptRows(): DialogueRow[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.scriptTable);
+    if (!raw) return createDefaultDialogueRows();
+    return sanitizeDialogueRows(JSON.parse(raw));
+  } catch {
+    return createDefaultDialogueRows();
+  }
+}
+
 function readStoredPeriodPlanner(): PeriodPlannerState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.periodPlanner);
@@ -670,6 +702,36 @@ function readStoredLearningObjectives(): LearningObjective[] {
     return sanitizeLearningObjectives(JSON.parse(raw));
   } catch {
     return [];
+  }
+}
+
+function readStoredRecurringTasks(): RecurringTask[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.recurringTasks);
+    if (!raw) return [];
+    return sanitizeRecurringTasks(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function readStoredPlanningTips(): PlanningTip[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.planningTips);
+    if (!raw) return cloneDefaultPlanningTips();
+    return sanitizePlanningTips(JSON.parse(raw));
+  } catch {
+    return cloneDefaultPlanningTips();
+  }
+}
+
+function readStoredRoutineProgress() {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.routineProgress);
+    if (!raw) return null;
+    return sanitizeRoutineProgress(JSON.parse(raw));
+  } catch {
+    return null;
   }
 }
 
@@ -701,6 +763,7 @@ function getInitialViewMode(): MainViewMode {
   if (mode === 'habits') return 'habits';
   if (mode === 'dashboard') return 'dashboard';
   if (mode === 'dialogue') return 'dialogue';
+  if (mode === 'script') return 'script';
   if (mode === 'routine') return 'routine';
   if (shouldAutoOpenSundayTab(window.location.search)) return 'sunday';
   return 'routine';
@@ -719,9 +782,18 @@ export default function App() {
     getInitialViewMode()
   );
   const [step, setStep] = useState<RoutineStep>(() =>
-    getInitialStepFromSearch(window.location.search)
+    resolveInitialRoutineStep(
+      window.location.search,
+      readStoredRoutineProgress(),
+      getLocalDateKey()
+    )
   );
-  const [energy, setEnergy] = useState<EnergyLevel>('normal');
+  const [energy, setEnergy] = useState<EnergyLevel>(() => {
+    const stored = readStoredRoutineProgress();
+    return stored && stored.dateKey === getLocalDateKey() && stored.energy
+      ? stored.energy
+      : 'normal';
+  });
   const [movementIntensity, setMovementIntensity] =
     useState<MovementIntensity>('normal');
 
@@ -806,12 +878,22 @@ export default function App() {
   const [dialogueRows, setDialogueRows] = useState<DialogueRow[]>(() =>
     readStoredDialogueRows()
   );
+  const [scriptRows, setScriptRows] = useState<DialogueRow[]>(() =>
+    readStoredScriptRows()
+  );
   const [periodPlanner, setPeriodPlanner] = useState<PeriodPlannerState>(() =>
     readStoredPeriodPlanner()
   );
   const [learningObjectives, setLearningObjectives] = useState<LearningObjective[]>(() =>
     readStoredLearningObjectives()
   );
+  const [recurringTasks, setRecurringTasks] = useState<RecurringTask[]>(() =>
+    readStoredRecurringTasks()
+  );
+  const [planningTips, setPlanningTips] = useState<PlanningTip[]>(() =>
+    readStoredPlanningTips()
+  );
+  const [isRefreshingTips, setIsRefreshingTips] = useState<boolean>(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
   const [isSheetsSyncing, setIsSheetsSyncing] = useState<boolean>(false);
   const isTodaySunday = useMemo(() => {
@@ -946,7 +1028,21 @@ export default function App() {
       // Softly reset daily checkboxes while preserving custom lists, notes archive, goals, metrics, email, and TTS
       setCompass(createDefaultCompass());
       setPlan({ priority: '', optional1: '', optional2: '' });
-      setPlannerEntries((prev) => rolloverPlannerForNewDay(prev));
+      setPlannerEntries((prev) => {
+        const rolled = rolloverPlannerForNewDay(prev);
+        const applied = applyRecurringTasksToPlanner(
+          rolled,
+          recurringTasks,
+          todayKey,
+          generateHalfHourSlots(6, 22)
+        );
+        return applied.entries;
+      });
+      try {
+        window.localStorage.setItem(STORAGE_KEYS.recurringAppliedDate, todayKey);
+      } catch {
+        // Ignore quota error
+      }
       setPomodoroSession(createEmptyPomodoroSession());
       setPomodoroCheckInOpen(false);
       setPomodoroKind('focus');
@@ -957,7 +1053,16 @@ export default function App() {
       setSundayChecklist((prev) => prev.map((item) => ({ ...item, done: false })));
       setHabitColumns((prev) => resetHabitColumnsChecks(prev));
       setDayReview((prev) => rolloverDayReviewState(prev, todayKey));
+      setEnergy('normal');
       setStep(0);
+      try {
+        window.localStorage.setItem(
+          STORAGE_KEYS.routineProgress,
+          JSON.stringify({ dateKey: todayKey, step: 0, energy: 'normal' })
+        );
+      } catch {
+        // Ignore quota error
+      }
     }
 
     try {
@@ -973,10 +1078,50 @@ export default function App() {
     hourlyHabits,
     notes,
     plannerEntries,
+    recurringTasks,
     metrics.todayPomodoros,
     metrics.todayBreathingCycles,
     showToast,
   ]);
+
+  // Persist today's morning routine progress & energy so reloading stays on the current step
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.routineProgress,
+        JSON.stringify({ dateKey: getLocalDateKey(), step, energy })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [step, energy]);
+
+  // Apply due recurring tasks once per day on initial open (never re-adding deleted tasks the same day)
+  useEffect(() => {
+    if (recurringTasks.length === 0) return;
+    const todayKey = getLocalDateKey();
+    let appliedDate: string | null = null;
+    try {
+      appliedDate = window.localStorage.getItem(STORAGE_KEYS.recurringAppliedDate);
+    } catch {
+      return;
+    }
+    if (appliedDate === todayKey) return;
+    setPlannerEntries((prev) => {
+      const res = applyRecurringTasksToPlanner(
+        prev,
+        recurringTasks,
+        todayKey,
+        generateHalfHourSlots(6, 22)
+      );
+      return res.addedCount > 0 ? res.entries : prev;
+    });
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.recurringAppliedDate, todayKey);
+    } catch {
+      // Ignore quota error
+    }
+  }, [recurringTasks]);
 
   // Persistence effects
   useEffect(() => {
@@ -1384,6 +1529,17 @@ export default function App() {
   useEffect(() => {
     try {
       window.localStorage.setItem(
+        STORAGE_KEYS.scriptTable,
+        JSON.stringify(scriptRows)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [scriptRows]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
         STORAGE_KEYS.periodPlanner,
         JSON.stringify(periodPlanner)
       );
@@ -1402,6 +1558,28 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [learningObjectives]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.recurringTasks,
+        JSON.stringify(recurringTasks)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [recurringTasks]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.planningTips,
+        JSON.stringify(planningTips)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [planningTips]);
 
   const buildCurrentSyncSnapshot = useCallback((): AnclaSyncSnapshot => {
     return {
@@ -1424,8 +1602,11 @@ export default function App() {
       dayReview,
       habitColumns,
       dialogueRows,
+      scriptRows,
       periodPlanner,
       learningObjectives,
+      recurringTasks,
+      planningTips,
     };
   }, [
     theme,
@@ -1444,8 +1625,11 @@ export default function App() {
     dayReview,
     habitColumns,
     dialogueRows,
+    scriptRows,
     periodPlanner,
     learningObjectives,
+    recurringTasks,
+    planningTips,
   ]);
 
   const syncDataFingerprint = useMemo(
@@ -1467,8 +1651,11 @@ export default function App() {
         dayReview,
         habitColumns,
         dialogueRows,
+        scriptRows,
         periodPlanner,
         learningObjectives,
+        recurringTasks,
+        planningTips,
       }),
     [
       theme,
@@ -1487,8 +1674,11 @@ export default function App() {
       dayReview,
       habitColumns,
       dialogueRows,
+      scriptRows,
       periodPlanner,
       learningObjectives,
+      recurringTasks,
+      planningTips,
     ]
   );
 
@@ -1593,8 +1783,11 @@ export default function App() {
       setDayReview(snap.dayReview);
       setHabitColumns(snap.habitColumns);
       if (snap.dialogueRows) setDialogueRows(snap.dialogueRows);
+      if (snap.scriptRows) setScriptRows(snap.scriptRows);
       if (snap.periodPlanner) setPeriodPlanner(snap.periodPlanner);
       if (snap.learningObjectives) setLearningObjectives(snap.learningObjectives);
+      if (snap.recurringTasks) setRecurringTasks(snap.recurringTasks);
+      if (snap.planningTips) setPlanningTips(snap.planningTips);
       setSheetsSyncConfig((prev) => ({
         ...prev,
         ...target,
@@ -1606,6 +1799,20 @@ export default function App() {
     },
     [sheetsSyncConfig, showToast]
   );
+
+  const handleRefreshTipsFromSheets = useCallback(async () => {
+    setIsRefreshingTips(true);
+    const res = await pullTipsFromSheets(sheetsSyncConfig);
+    setIsRefreshingTips(false);
+    if (res.ok && res.tips) {
+      skipNextAutoPushRef.current = true;
+      setPlanningTips(res.tips);
+      if (res.spreadsheetUrl) {
+        setSheetsSyncConfig((prev) => ({ ...prev, sheetUrl: res.spreadsheetUrl }));
+      }
+    }
+    showToast(res.message);
+  }, [sheetsSyncConfig, showToast]);
 
   const handleExportFullBackup = useCallback(() => {
     const todayKey = getLocalDateKey();
@@ -2240,6 +2447,19 @@ export default function App() {
             >
               Portugués
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'script'}
+              onClick={() => setViewMode('script')}
+              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'script'
+                  ? 'bg-white text-[#2D312E] shadow-xs'
+                  : 'text-[#656C67] hover:text-[#2D312E]'
+              }`}
+            >
+              Guion
+            </button>
           </div>
         </div>
 
@@ -2361,6 +2581,7 @@ export default function App() {
           </div>
         ) : viewMode === 'dialogue' ? (
           <DialogueTablePanel
+            key="dialogue-table"
             rows={dialogueRows}
             sheetsSyncConfig={sheetsSyncConfig}
             onChangeSpeaker={(id, speaker) =>
@@ -2403,6 +2624,59 @@ export default function App() {
             }
             onClearTexts={() =>
               setDialogueRows((prev) => clearDialogueRowsText(prev))
+            }
+            onShowToast={showToast}
+          />
+        ) : viewMode === 'script' ? (
+          <DialogueTablePanel
+            key="script-table"
+            rows={scriptRows}
+            sheetsSyncConfig={sheetsSyncConfig}
+            testIdPrefix="script"
+            eyebrowPrefix="Guion independiente"
+            title="Guion"
+            description="Elige Speaker 1 o Speaker 2, escribe en español y la cuarta columna traduce automáticamente al portugués. Arrastra las filas arriba o abajo para reordenarlas."
+            ariaLabel="Tabla de guion independiente"
+            onChangeSpeaker={(id, speaker) =>
+              setScriptRows((prev) =>
+                prev.map((row) => (row.id === id ? { ...row, speaker } : row))
+              )
+            }
+            onChangePortuguese={(id, text) =>
+              setScriptRows((prev) =>
+                prev.map((row) =>
+                  row.id === id ? { ...row, portuguese: text } : row
+                )
+              )
+            }
+            onChangeSpanish={(id, text) =>
+              setScriptRows((prev) =>
+                prev.map((row) =>
+                  row.id === id ? { ...row, spanish: text } : row
+                )
+              )
+            }
+            onSetTranslation={(id, translation) =>
+              setScriptRows((prev) =>
+                prev.map((row) =>
+                  row.id === id ? { ...row, translation } : row
+                )
+              )
+            }
+            onReorderRows={(fromId, toId) =>
+              setScriptRows((prev) => reorderDialogueRows(prev, fromId, toId))
+            }
+            onMoveRow={(id, offset) =>
+              setScriptRows((prev) =>
+                moveDialogueRowByOffset(prev, id, offset)
+              )
+            }
+            onAddRow={() => setScriptRows((prev) => addDialogueRow(prev))}
+            onRemoveRow={(id) =>
+              setScriptRows((prev) => removeDialogueRow(prev, id))
+            }
+            onClearTexts={() =>
+              setScriptRows((prev) => clearDialogueRowsText(prev))
             }
             onShowToast={showToast}
           />
@@ -2620,6 +2894,12 @@ export default function App() {
                   setStep(0);
                 }}
                 onShowToast={showToast}
+                planningTips={planningTips}
+                sheetsUrl={sheetsSyncConfig.sheetUrl || ''}
+                sheetsConfigured={isSheetsSyncConfigured(sheetsSyncConfig)}
+                isRefreshingTips={isRefreshingTips}
+                onRefreshTipsFromSheets={() => void handleRefreshTipsFromSheets()}
+                onOpenSheetsSettings={() => setSettingsModalOpen(true)}
               />
             ) : (
               <PomodoroCard
@@ -2719,6 +2999,49 @@ export default function App() {
               onRemoveFocusTask={(id) =>
                 setFocusTasks((prev) => removeFocusTaskTemplate(prev, id))
               }
+              recurringTasks={recurringTasks}
+              todayKey={getLocalDateKey()}
+              onAddRecurringTask={(input) => {
+                const todayKey = getLocalDateKey();
+                const updated = addRecurringTask(recurringTasks, input);
+                setRecurringTasks(updated);
+                const applied = applyRecurringTasksToPlanner(
+                  plannerEntries,
+                  updated,
+                  todayKey,
+                  generateHalfHourSlots(6, 22)
+                );
+                if (applied.addedCount > 0) {
+                  setPlannerEntries(applied.entries);
+                  showToast('Tarea recurrente programada y agregada al planeador de hoy.');
+                } else {
+                  showToast('Tarea recurrente programada.');
+                }
+              }}
+              onToggleRecurringTask={(id) =>
+                setRecurringTasks((prev) => toggleRecurringTaskActive(prev, id))
+              }
+              onRemoveRecurringTask={(id) =>
+                setRecurringTasks((prev) => removeRecurringTask(prev, id))
+              }
+              onApplyRecurringToday={() => {
+                const res = applyRecurringTasksToPlanner(
+                  plannerEntries,
+                  recurringTasks,
+                  getLocalDateKey(),
+                  generateHalfHourSlots(6, 22)
+                );
+                if (res.addedCount > 0) {
+                  setPlannerEntries(res.entries);
+                  showToast(
+                    res.addedCount === 1
+                      ? 'Se agregó 1 tarea recurrente a hoy.'
+                      : `Se agregaron ${res.addedCount} tareas recurrentes a hoy.`
+                  );
+                } else {
+                  showToast('No hay tareas recurrentes pendientes por agregar hoy.');
+                }
+              }}
               onSetAsMainGoal={(_slotKey, text) => {
                 setCompass((prev) => ({
                   ...prev,

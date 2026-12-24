@@ -217,6 +217,45 @@ export function getInitialStepFromSearch(search: string): RoutineStep {
   return 0;
 }
 
+export interface RoutineProgressState {
+  dateKey: string;
+  step: RoutineStep;
+  energy?: EnergyLevel;
+}
+
+export function sanitizeRoutineProgress(raw: unknown): RoutineProgressState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Partial<RoutineProgressState>;
+  if (typeof obj.dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(obj.dateKey)) {
+    return null;
+  }
+  const stepNum = Number(obj.step);
+  if (!Number.isInteger(stepNum) || stepNum < 0 || stepNum > 6) {
+    return null;
+  }
+  const energy = obj.energy === 'low' || obj.energy === 'normal' ? obj.energy : undefined;
+  return {
+    dateKey: obj.dateKey,
+    step: stepNum as RoutineStep,
+    ...(energy ? { energy } : {}),
+  };
+}
+
+export function resolveInitialRoutineStep(
+  search: string,
+  stored: RoutineProgressState | null,
+  todayKey: string
+): RoutineStep {
+  const params = new URLSearchParams(search);
+  if (params.get('autostart') === '1' || params.has('step')) {
+    return getInitialStepFromSearch(search);
+  }
+  if (stored && stored.dateKey === todayKey) {
+    return stored.step;
+  }
+  return 0;
+}
+
 export function getTimerOverrideSecondsFromSearch(search: string): number | null {
   const params = new URLSearchParams(search);
   const raw = Number(params.get('timerSeconds'));
