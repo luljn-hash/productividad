@@ -5,6 +5,7 @@ import {
   CopyPlus,
   GripVertical,
   MoreHorizontal,
+  Pencil,
   Plus,
   Repeat,
   SlidersHorizontal,
@@ -27,6 +28,7 @@ import {
   generateHalfHourSlots,
   getCurrentHalfHourKey,
   getModeMinutesFromSummary,
+  getTodayPlannerKeys,
   getYesterdayPlannerKeys,
 } from '../utils/dayPlanner';
 import {
@@ -70,9 +72,21 @@ interface DayPlannerProps {
     startDate?: string;
     endDate?: string;
   }) => void;
+  onUpdateRecurringTask?: (
+    id: string,
+    patch: {
+      text: string;
+      timeSlot: string;
+      mode?: PlannerEnergyMode;
+      daysOfWeek: number[];
+      startDate?: string;
+      endDate?: string;
+    }
+  ) => void;
   onToggleRecurringTask?: (id: string) => void;
   onRemoveRecurringTask?: (id: string) => void;
   onApplyRecurringToday?: () => void;
+  onAddTodaySlot?: () => void;
 }
 
 export function DayPlanner({
@@ -96,9 +110,11 @@ export function DayPlanner({
   recurringTasks = [],
   todayKey = '',
   onAddRecurringTask,
+  onUpdateRecurringTask,
   onToggleRecurringTask,
   onRemoveRecurringTask,
   onApplyRecurringToday,
+  onAddTodaySlot,
 }: DayPlannerProps) {
   const [showFullDay, setShowFullDay] = useState(false);
   const [showAllModesMenu, setShowAllModesMenu] = useState(false);
@@ -115,6 +131,13 @@ export function DayPlanner({
   const [recDays, setRecDays] = useState<number[]>(() => [...DEFAULT_WEEKDAYS]);
   const [recStartDate, setRecStartDate] = useState('');
   const [recEndDate, setRecEndDate] = useState('');
+  const [editingRecId, setEditingRecId] = useState<string | null>(null);
+  const [editRecText, setEditRecText] = useState('');
+  const [editRecSlot, setEditRecSlot] = useState('09:00');
+  const [editRecMode, setEditRecMode] = useState<PlannerEnergyMode | ''>('');
+  const [editRecDays, setEditRecDays] = useState<number[]>(() => [...DEFAULT_WEEKDAYS]);
+  const [editRecStartDate, setEditRecStartDate] = useState('');
+  const [editRecEndDate, setEditRecEndDate] = useState('');
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
@@ -137,14 +160,19 @@ export function DayPlanner({
     [showFullDay]
   );
 
+  const todayKeys = useMemo(
+    () => getTodayPlannerKeys(entries),
+    [entries]
+  );
+
   const yesterdayKeys = useMemo(
     () => getYesterdayPlannerKeys(entries),
     [entries]
   );
 
   const orderedKeys = useMemo(
-    () => [PLANNER_TODAY_KEY, ...slots, ...yesterdayKeys, PLANNER_TOMORROW_KEY],
-    [slots, yesterdayKeys]
+    () => [...todayKeys, ...slots, ...yesterdayKeys, PLANNER_TOMORROW_KEY],
+    [todayKeys, slots, yesterdayKeys]
   );
 
   const currentSlotKey = getCurrentHalfHourKey(currentMinutesOfDay);
@@ -983,6 +1011,144 @@ export function DayPlanner({
                   task.timeSlot === PLANNER_TODAY_KEY
                     ? 'Para hoy'
                     : formatTime12Hour(task.timeSlot);
+                const isEditingThis = editingRecId === task.id;
+
+                if (isEditingThis && onUpdateRecurringTask) {
+                  return (
+                    <form
+                      key={task.id}
+                      data-testid={`recurring-edit-form-${task.id}`}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const trimmed = editRecText.trim();
+                        if (!trimmed || editRecDays.length === 0) return;
+                        onUpdateRecurringTask(task.id, {
+                          text: trimmed,
+                          timeSlot: editRecSlot,
+                          mode: editRecMode || undefined,
+                          daysOfWeek: editRecDays,
+                          startDate: editRecStartDate,
+                          endDate: editRecEndDate,
+                        });
+                        setEditingRecId(null);
+                      }}
+                      className="rounded-xl border border-[#6B8E78] bg-[#F5F8F6] p-2.5 space-y-2 text-xs"
+                    >
+                      <div className="flex flex-wrap sm:flex-nowrap gap-1.5">
+                        <input
+                          type="text"
+                          autoFocus
+                          data-testid={`recurring-edit-text-${task.id}`}
+                          aria-label="Editar texto de tarea recurrente"
+                          value={editRecText}
+                          onChange={(e) => setEditRecText(e.target.value)}
+                          className="w-full sm:w-auto sm:flex-1 sm:min-w-[140px] min-h-[32px] rounded-xl border border-[#C9D9CE] bg-white px-2.5 text-xs text-[#2D312E] focus:outline-none focus:border-[#6B8E78]"
+                        />
+                        <select
+                          aria-label="Editar hora de tarea recurrente"
+                          data-testid={`recurring-edit-slot-${task.id}`}
+                          value={editRecSlot}
+                          onChange={(e) => setEditRecSlot(e.target.value)}
+                          className="min-h-[32px] rounded-xl border border-[#C9D9CE] bg-white px-2 text-xs text-[#2D312E] cursor-pointer"
+                        >
+                          <option value={PLANNER_TODAY_KEY}>Para hoy</option>
+                          {slots.map((slot) => (
+                            <option key={slot} value={slot}>
+                              {formatTime12Hour(slot)}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="Editar modo de tarea recurrente"
+                          value={editRecMode}
+                          onChange={(e) =>
+                            setEditRecMode(e.target.value as PlannerEnergyMode | '')
+                          }
+                          className="min-h-[32px] rounded-xl border border-[#C9D9CE] bg-white px-2 text-xs text-[#2D312E] cursor-pointer"
+                        >
+                          <option value="">Sin modo</option>
+                          {PLANNER_MODE_ORDER.map((m) => (
+                            <option key={m} value={m}>
+                              {PLANNER_MODE_META[m].shortLabel}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Editar días de la semana">
+                          {WEEKDAY_OPTIONS.map((d) => {
+                            const selected = editRecDays.includes(d.id);
+                            return (
+                              <button
+                                key={d.id}
+                                type="button"
+                                aria-pressed={selected}
+                                aria-label={d.label}
+                                onClick={() =>
+                                  setEditRecDays((prev) =>
+                                    prev.includes(d.id)
+                                      ? prev.filter((x) => x !== d.id)
+                                      : [...prev, d.id]
+                                  )
+                                }
+                                className={`w-6 h-6 rounded-full border text-[10px] font-medium cursor-pointer ${
+                                  selected
+                                    ? 'bg-[#6B8E78] border-[#6B8E78] text-white'
+                                    : 'bg-white border-[#DFD8C8] text-[#4B514D]'
+                                }`}
+                              >
+                                {d.short}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[#656C67]">
+                          <label className="inline-flex items-center gap-1">
+                            <span>Desde</span>
+                            <input
+                              type="date"
+                              aria-label="Editar fecha de inicio"
+                              value={editRecStartDate}
+                              onChange={(e) => setEditRecStartDate(e.target.value)}
+                              className="min-h-[26px] rounded-lg border border-[#C9D9CE] bg-white px-1.5 text-[10px] text-[#2D312E]"
+                            />
+                          </label>
+                          <label className="inline-flex items-center gap-1">
+                            <span>Caduca</span>
+                            <input
+                              type="date"
+                              aria-label="Editar fecha de caducidad"
+                              value={editRecEndDate}
+                              onChange={(e) => setEditRecEndDate(e.target.value)}
+                              className="min-h-[26px] rounded-lg border border-[#C9D9CE] bg-white px-1.5 text-[10px] text-[#2D312E]"
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setEditingRecId(null)}
+                          className="min-h-[28px] rounded-full border border-[#DFD8C8] bg-white hover:bg-[#EFECE4] px-3 text-[10.5px] font-medium text-[#4B514D] cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          data-testid={`recurring-edit-save-${task.id}`}
+                          disabled={!editRecText.trim() || editRecDays.length === 0}
+                          className="min-h-[28px] rounded-full bg-[#6B8E78] hover:bg-[#587864] disabled:opacity-40 px-3 text-[10.5px] font-medium text-white cursor-pointer"
+                        >
+                          Guardar
+                        </button>
+                      </div>
+                    </form>
+                  );
+                }
+
                 return (
                   <div
                     key={task.id}
@@ -1028,6 +1194,26 @@ export function DayPlanner({
                       </p>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
+                      {onUpdateRecurringTask ? (
+                        <button
+                          type="button"
+                          data-testid={`recurring-edit-btn-${task.id}`}
+                          aria-label={`Editar tarea recurrente "${task.text}"`}
+                          onClick={() => {
+                            setEditingRecId(task.id);
+                            setEditRecText(task.text);
+                            setEditRecSlot(task.timeSlot);
+                            setEditRecMode(task.mode ?? '');
+                            setEditRecDays([...task.daysOfWeek]);
+                            setEditRecStartDate(task.startDate ?? '');
+                            setEditRecEndDate(task.endDate ?? '');
+                          }}
+                          className="min-h-[26px] inline-flex items-center gap-1 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-2 text-[10px] font-medium text-[#2F4A39] cursor-pointer"
+                        >
+                          <Pencil className="w-2.5 h-2.5" aria-hidden="true" />
+                          <span>Editar</span>
+                        </button>
+                      ) : null}
                       {onToggleRecurringTask ? (
                         <button
                           type="button"
@@ -1041,7 +1227,10 @@ export function DayPlanner({
                         <button
                           type="button"
                           aria-label={`Eliminar tarea recurrente "${task.text}"`}
-                          onClick={() => onRemoveRecurringTask(task.id)}
+                          onClick={() => {
+                            if (editingRecId === task.id) setEditingRecId(null);
+                            onRemoveRecurringTask(task.id);
+                          }}
                           className="min-h-[26px] min-w-[26px] inline-flex items-center justify-center rounded-full text-[#757C77] hover:text-[#7A3220] hover:bg-[#FAF0EC] cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1216,9 +1405,25 @@ export function DayPlanner({
         ) : null}
       </div>
 
-      {/* Special pinned first row: Para hoy (auto-filled from yesterday's Mañana) */}
-      <div className="space-y-1 border-t border-[#F0ECE3] pt-2">
-        {renderRow(PLANNER_TODAY_KEY, { isSpecial: 'today' })}
+      {/* Special pinned first section: Para hoy (supports multiple rows; moving one to an hour compacts back down) */}
+      <div
+        data-testid="planner-today-section"
+        className="space-y-1 border-t border-[#F0ECE3] pt-2"
+      >
+        {todayKeys.map((key) => renderRow(key, { isSpecial: 'today' }))}
+        {onAddTodaySlot ? (
+          <div className="flex justify-end pr-1 pt-0.5">
+            <button
+              type="button"
+              data-testid="planner-add-today-slot-btn"
+              onClick={onAddTodaySlot}
+              className="min-h-[24px] inline-flex items-center gap-1 rounded-full border border-dashed border-[#C9D9CE] bg-[#F5F8F6] hover:bg-[#ECF2EE] px-2.5 text-[10.5px] font-medium text-[#466351] transition-colors cursor-pointer"
+            >
+              <Plus className="w-3 h-3" aria-hidden="true" />
+              <span>Otro «Para hoy»</span>
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {/* Scrollable half-hour slots */}

@@ -84,6 +84,10 @@ interface RoutineStepCardProps {
   isRefreshingTips?: boolean;
   onRefreshTipsFromSheets?: () => void;
   onOpenSheetsSettings?: () => void;
+  earlySleepPromptVisible?: boolean;
+  earlySleepYesPoints?: number;
+  earlySleepNoPoints?: number;
+  onAnswerEarlySleep?: (answer: 'yes' | 'no') => void;
 }
 
 export function RoutineStepCard({
@@ -126,6 +130,10 @@ export function RoutineStepCard({
   isRefreshingTips = false,
   onRefreshTipsFromSheets,
   onOpenSheetsSettings,
+  earlySleepPromptVisible = false,
+  earlySleepYesPoints = 1,
+  earlySleepNoPoints = -1,
+  onAnswerEarlySleep,
 }: RoutineStepCardProps) {
   const effectiveTips =
     planningTips && planningTips.length > 0
@@ -230,6 +238,37 @@ export function RoutineStepCard({
               </span>
             </button>
           </div>
+
+          {earlySleepPromptVisible && onAnswerEarlySleep ? (
+            <div
+              data-testid="routine-early-sleep-prompt"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E5E1D8] bg-[#FAF8F4] px-4 py-3"
+            >
+              <span className="text-sm font-medium text-[#2D312E]">
+                ¿Dormiste temprano?
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="routine-early-sleep-yes"
+                  onClick={() => onAnswerEarlySleep('yes')}
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#C4DCCB] bg-[#ECF2EE] px-3.5 text-xs font-semibold text-[#2F4A39] hover:bg-[#DFECE3] cursor-pointer whitespace-nowrap"
+                >
+                  <span>Sí</span>
+                  <span className="font-mono tabular-nums">+{Math.abs(earlySleepYesPoints)}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="routine-early-sleep-no"
+                  onClick={() => onAnswerEarlySleep('no')}
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[#E5A3A3] bg-[#FBEAEA] px-3.5 text-xs font-semibold text-[#7A1F1F] hover:bg-[#F5DADA] cursor-pointer whitespace-nowrap"
+                >
+                  <span>No</span>
+                  <span className="font-mono tabular-nums">{earlySleepNoPoints}</span>
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           <div className="pt-1">
             <button

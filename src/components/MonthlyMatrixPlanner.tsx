@@ -1,9 +1,15 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, CalendarDays, GripVertical, Plus, Target, Trash2 } from 'lucide-react';
+import {
+  PLANNER_MODE_META,
+  PLANNER_MODE_ORDER,
+  PlannerEnergyMode,
+} from '../utils/dayPlanner';
 import {
   MATRIX_ACCENT_ORDER,
   MATRIX_DEFAULT_MONTHS_SPAN,
   MatrixAccentColor,
+  MatrixCellCoords,
   MonthlyMatrixState,
   getMultiMonthDescriptors,
   isMatrixRowEmpty,
@@ -15,7 +21,16 @@ interface MonthlyMatrixPlannerProps {
   monthIndex0: number;
   monthsSpan?: number;
   todayKey: string;
+  dailyObjectives?: Record<string, string>;
+  todayObjectiveFallback?: string;
+  onSetDailyObjective?: (dateKey: string, value: string) => void;
   onSetCell: (groupId: string, rowId: string, cellKey: string, value: string) => void;
+  onSetCellMode?: (
+    groupId: string,
+    rowId: string,
+    cellKey: string,
+    mode: PlannerEnergyMode | undefined
+  ) => void;
   onAddGroup: (emoji: string, label: string, color: MatrixAccentColor) => void;
   onUpdateGroup: (
     groupId: string,
@@ -30,6 +45,7 @@ interface MonthlyMatrixPlannerProps {
     targetGroupId: string,
     targetRowId: string
   ) => void;
+  onMoveCell?: (source: MatrixCellCoords, target: MatrixCellCoords) => void;
 }
 
 const ACCENT_STYLES: Record<
@@ -82,13 +98,18 @@ export function MonthlyMatrixPlanner({
   monthIndex0,
   monthsSpan = MATRIX_DEFAULT_MONTHS_SPAN,
   todayKey,
+  dailyObjectives = {},
+  todayObjectiveFallback = '',
+  onSetDailyObjective,
   onSetCell,
+  onSetCellMode,
   onAddGroup,
   onUpdateGroup,
   onRemoveGroup,
   onAddRow,
   onRemoveRow,
   onMoveRow,
+  onMoveCell,
 }: MonthlyMatrixPlannerProps) {
   const { spans: monthSpans, days } = useMemo(
     () => getMultiMonthDescriptors(monthYear, monthIndex0, monthsSpan),
@@ -98,7 +119,11 @@ export function MonthlyMatrixPlanner({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const todayHeaderRef = useRef<HTMLTableCellElement | null>(null);
   const hasAutoScrolledRef = useRef<string>('');
-  const dragSourceRef = useRef<{ groupId: string; rowId: string } | null>(null);
+  const dragSourceRef = useRef<
+    | ({ kind: 'row'; groupId: string; rowId: string })
+    | ({ kind: 'cell' } & MatrixCellCoords)
+    | null
+  >(null);
 
   const [editingCell, setEditingCell] = useState<{
     groupId: string;
@@ -106,6 +131,22 @@ export function MonthlyMatrixPlanner({
     cellKey: string;
   } | null>(null);
   const [cellDraft, setCellDraft] = useState('');
+  const [editingObjectiveDate, setEditingObjectiveDate] = useState<string | null>(null);
+  const [objectiveDraft, setObjectiveDraft] = useState('');
+  const [editingCellMode, setEditingCellMode] = useState<PlannerEnergyMode | undefined>(undefined);
+
+  // Flat list of active rows across all groups for instant ↑ / ↓ reordering
+  const flatActiveRows = useMemo(() => {
+    const list: Array<{ groupId: string; rowId: string }> = [];
+    for (const g of matrix.groups) {
+      for (const r of g.rows) {
+        if (!isMatrixRowEmpty(r)) {
+          list.push({ groupId: g.id, rowId: r.id });
+        }
+      }
+    }
+    return list;
+  }, [matrix.groups]);
 
   const [dragSource, setDragSource] = useState<{
     groupId: string;
@@ -115,6 +156,28 @@ export function MonthlyMatrixPlanner({
     groupId: string;
     rowId: string;
   } | null>(null);
+  const [dragCellSource, setDragCellSource] = useState<MatrixCellCoords | null>(null);
+  const [dragCellTarget, setDragCellTarget] = useState<MatrixCellCoords | null>(null);
+
+  const clearDragState = () => {
+    dragSourceRef.current = null;
+    setDragSource(null);
+    setDragOverTarget(null);
+    setDragCellSource(null);
+    setDragCellTarget(null);
+  };
+
+  const maybeAutoScrollHorizontal = (clientX: number) => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const edge = 64;
+    if (clientX > rect.right - edge) {
+      container.scrollLeft += 18;
+    } else if (clientX < rect.left + (window.innerWidth >= 640 ? 420 : 170)) {
+      container.scrollLeft = Math.max(0, container.scrollLeft - 18);
+    }
+  };
 
   const [addingGroup, setAddingGroup] = useState(false);
   const [newGroupEmoji, setNewGroupEmoji] = useState('✨');
@@ -171,21 +234,30 @@ export function MonthlyMatrixPlanner({
     groupId: string,
     rowId: string,
     cellKey: string,
-    currentVal: string
+    currentVal: string,
+    currentMode?: PlannerEnergyMode
   ) => {
+    setEditingObjectiveDate(null);
     setEditingCell({ groupId, rowId, cellKey });
     setCellDraft(currentVal);
+    setEditingCellMode(currentMode);
   };
 
   const commitCellEdit = () => {
     if (!editingCell) return;
-    onSetCell(
-      editingCell.groupId,
-      editingCell.rowId,
-      editingCell.cellKey,
-      cellDraft
-    );
+    const { groupId, rowId, cellKey } = editingCell;
+    const trimmed = cellDraft.trim();
+    onSetCell(groupId, rowId, cellKey, cellDraft);
+    if (onSetCellMode && trimmed) {
+      onSetCellMode(groupId, rowId, cellKey, editingCellMode);
+    }
     setEditingCell(null);
+  };
+
+  const commitObjectiveEdit = () => {
+    if (!editingObjectiveDate) return;
+    onSetDailyObjective?.(editingObjectiveDate, objectiveDraft);
+    setEditingObjectiveDate(null);
   };
 
   const handleCreateGroup = (e: FormEvent) => {
@@ -204,7 +276,7 @@ export function MonthlyMatrixPlanner({
       {/* Compact toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-[#656C67]">
-          Vista corrida de {monthSpans.length} meses. Toca cualquier celda para escribir; siempre queda una fila vacía entre actividades y puedes arrastrar filas desde los puntos.
+          Vista corrida de {monthSpans.length} meses. Toca cualquier celda para escribir, arrastra el contenido hacia los lados, arriba o abajo para moverlo (o intercambiarlo), o arrastra filas desde los puntos.
         </p>
 
         <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
@@ -411,6 +483,88 @@ export function MonthlyMatrixPlanner({
           </thead>
 
           <tbody>
+            {/* Pinned, non-movable first row: Objetivos principales por día */}
+            <tr
+              data-testid="matrix-pinned-objectives-row"
+              data-matrix-pinned="true"
+              className="bg-[#ECF2EE]"
+            >
+              <td className="sticky left-0 z-20 bg-[#ECF2EE] border-r border-b-2 border-[#6B8E78]/45 px-2.5 py-2 align-middle w-[148px] max-w-[148px] min-w-[148px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px]">
+                <div className="flex items-center gap-1.5">
+                  <Target className="w-3.5 h-3.5 text-[#2F4A39] shrink-0" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-[#2F4A39] leading-tight truncate">
+                      Objetivos principales
+                    </p>
+                    <p className="text-[9.5px] text-[#466351] leading-tight">
+                      Fija · por día
+                    </p>
+                  </div>
+                </div>
+              </td>
+              <td
+                colSpan={2}
+                className="sm:sticky sm:left-[172px] sm:z-10 bg-[#ECF2EE]/90 border-r border-b-2 border-[#6B8E78]/45 px-2.5 py-2 align-middle text-[10px] text-[#466351] italic"
+              >
+                Sincroniza objetivo y tareas de hoy
+              </td>
+              {days.map((day, dayIdx) => {
+                const isToday = day.dateKey === todayKey;
+                const isNewMonthBoundary = dayIdx > 0 && Boolean(day.isMonthStart);
+                const val =
+                  dailyObjectives[day.dateKey] ??
+                  (isToday ? todayObjectiveFallback : '');
+                const isEditingObj = editingObjectiveDate === day.dateKey;
+                return (
+                  <td
+                    key={`obj-${day.dateKey}`}
+                    data-matrix-objective-cell={day.dateKey}
+                    onClick={() => {
+                      if (!isEditingObj && onSetDailyObjective) {
+                        setEditingCell(null);
+                        setEditingObjectiveDate(day.dateKey);
+                        setObjectiveDraft(val);
+                      }
+                    }}
+                    className={`align-top border-r border-b-2 border-[#6B8E78]/45 p-0 cursor-text transition-colors w-[92px] max-w-[92px] min-w-[92px] ${
+                      isNewMonthBoundary ? 'border-l-2 border-l-[#6B8E78]/60' : ''
+                    } ${isToday ? 'bg-[#DCE8DF]' : 'bg-[#F3F7F4] hover:bg-[#E7F0EA]'}`}
+                  >
+                    {isEditingObj ? (
+                      <textarea
+                        autoFocus
+                        rows={2}
+                        aria-label={`Objetivo principal para ${day.dateKey}`}
+                        data-testid={`matrix-objective-input-${day.dateKey}`}
+                        value={objectiveDraft}
+                        onChange={(e) => setObjectiveDraft(e.target.value)}
+                        onBlur={commitObjectiveEdit}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            setEditingObjectiveDate(null);
+                          } else if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            commitObjectiveEdit();
+                          }
+                        }}
+                        className="w-full h-full min-h-[42px] resize-none bg-white px-2 py-1.5 text-[11.5px] font-medium leading-snug text-[#2D312E] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#6B8E78]"
+                      />
+                    ) : (
+                      <div className="min-h-[42px] px-2 py-1.5 text-[11.5px] font-medium leading-snug text-[#2F4A39] whitespace-pre-wrap break-words">
+                        {val ? (
+                          val
+                        ) : (
+                          <span className="text-[10px] font-normal text-[#6B8E78]/70">
+                            {isToday ? '+ Objetivo' : ''}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </td>
+                );
+              })}
+            </tr>
+
             {matrix.groups.flatMap((group) => {
               const accent = ACCENT_STYLES[group.color] ?? ACCENT_STYLES.sage;
               const colCount = 3 + days.length;
@@ -425,56 +579,230 @@ export function MonthlyMatrixPlanner({
                   dragOverTarget.rowId === row.id &&
                   !(dragSource?.groupId === group.id && dragSource.rowId === row.id);
                 const rowMinHeight = isEmptyRow ? 'min-h-[34px]' : 'min-h-[44px]';
+                const activeIdx = !isEmptyRow
+                  ? flatActiveRows.findIndex(
+                      (item) => item.groupId === group.id && item.rowId === row.id
+                    )
+                  : -1;
+                const prevActive = activeIdx > 0 ? flatActiveRows[activeIdx - 1] : null;
+                const nextActive =
+                  activeIdx >= 0 && activeIdx < flatActiveRows.length - 1
+                    ? flatActiveRows[activeIdx + 1]
+                    : null;
 
                 const renderCell = (cellKey: string, extraClass = '') => {
                   const value = row.cells[cellKey] ?? '';
+                  const cellMode = row.cellModes?.[cellKey];
+                  const modeMeta = cellMode ? PLANNER_MODE_META[cellMode] : null;
                   const isEditing =
                     editingCell?.groupId === group.id &&
                     editingCell.rowId === row.id &&
                     editingCell.cellKey === cellKey;
                   const isToday = cellKey === todayKey;
+                  const hasText = Boolean(value.trim());
+                  const canDragCell = hasText && !isEditing && Boolean(onMoveCell);
+                  const isCellBeingDragged =
+                    dragCellSource?.groupId === group.id &&
+                    dragCellSource.rowId === row.id &&
+                    dragCellSource.cellKey === cellKey;
+                  const isCellDropTarget =
+                    dragCellTarget?.groupId === group.id &&
+                    dragCellTarget.rowId === row.id &&
+                    dragCellTarget.cellKey === cellKey &&
+                    !isCellBeingDragged;
 
                   return (
                     <td
                       key={cellKey}
                       data-matrix-cell={`${group.id}:${row.id}:${cellKey}`}
+                      data-cell-mode={cellMode ?? undefined}
                       onClick={() => {
                         if (!isEditing) {
-                          startEditingCell(group.id, row.id, cellKey, value);
+                          startEditingCell(group.id, row.id, cellKey, value, cellMode);
                         }
                       }}
+                      onDragOver={(e) => {
+                        if (dragSourceRef.current?.kind !== 'cell' || !onMoveCell) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        e.dataTransfer.dropEffect = 'move';
+                        maybeAutoScrollHorizontal(e.clientX);
+                        if (
+                          dragCellTarget?.groupId !== group.id ||
+                          dragCellTarget.rowId !== row.id ||
+                          dragCellTarget.cellKey !== cellKey
+                        ) {
+                          setDragCellTarget({ groupId: group.id, rowId: row.id, cellKey });
+                        }
+                      }}
+                      onDrop={(e) => {
+                        if (!onMoveCell) return;
+                        let activeCell: MatrixCellCoords | null =
+                          dragSourceRef.current?.kind === 'cell'
+                            ? {
+                                groupId: dragSourceRef.current.groupId,
+                                rowId: dragSourceRef.current.rowId,
+                                cellKey: dragSourceRef.current.cellKey,
+                              }
+                            : null;
+                        if (!activeCell) {
+                          const rawCell = e.dataTransfer.getData('application/x-ancla-cell');
+                          if (rawCell) {
+                            try {
+                              const parsed = JSON.parse(rawCell) as Partial<MatrixCellCoords>;
+                              if (
+                                typeof parsed.groupId === 'string' &&
+                                typeof parsed.rowId === 'string' &&
+                                typeof parsed.cellKey === 'string'
+                              ) {
+                                activeCell = {
+                                  groupId: parsed.groupId,
+                                  rowId: parsed.rowId,
+                                  cellKey: parsed.cellKey,
+                                };
+                              }
+                            } catch {
+                              activeCell = null;
+                            }
+                          }
+                        }
+                        if (!activeCell) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onMoveCell(activeCell, { groupId: group.id, rowId: row.id, cellKey });
+                        clearDragState();
+                      }}
+                      style={
+                        modeMeta && hasText && !isCellDropTarget
+                          ? { borderLeft: `3px solid ${modeMeta.dotColor}` }
+                          : undefined
+                      }
                       className={`align-top border-r border-b border-[#EDE9DF] p-0 cursor-text transition-colors ${
-                        isToday
-                          ? isEmptyRow
-                            ? 'bg-[#F5F8F6]/70'
-                            : 'bg-[#F5F8F6]'
-                          : ''
-                      } ${extraClass}`}
+                        isCellDropTarget
+                          ? 'bg-[#ECF2EE] ring-2 ring-inset ring-[#6B8E78]'
+                          : isToday
+                            ? isEmptyRow
+                              ? 'bg-[#F5F8F6]/70'
+                              : 'bg-[#F5F8F6]'
+                            : ''
+                      } ${isCellBeingDragged ? 'opacity-45' : ''} ${extraClass}`}
                     >
                       {isEditing ? (
-                        <textarea
-                          autoFocus
-                          rows={isEmptyRow ? 1 : 2}
-                          value={cellDraft}
-                          onChange={(e) => setCellDraft(e.target.value)}
-                          onBlur={commitCellEdit}
-                          onDragStart={(e) => e.stopPropagation()}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Escape') {
-                              setEditingCell(null);
-                            } else if (e.key === 'Enter' && !e.shiftKey) {
-                              e.preventDefault();
-                              commitCellEdit();
-                            }
-                          }}
-                          className={`w-full h-full ${rowMinHeight} resize-none bg-white px-2 py-1.5 text-[11.5px] leading-snug text-[#2D312E] focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#6B8E78]`}
-                        />
+                        <div className="bg-white ring-2 ring-inset ring-[#6B8E78]">
+                          <textarea
+                            autoFocus
+                            rows={isEmptyRow ? 1 : 2}
+                            value={cellDraft}
+                            onChange={(e) => setCellDraft(e.target.value)}
+                            onBlur={commitCellEdit}
+                            onDragStart={(e) => e.stopPropagation()}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                setEditingCell(null);
+                              } else if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                commitCellEdit();
+                              }
+                            }}
+                            className={`w-full ${rowMinHeight} resize-none bg-transparent px-2 py-1.5 text-[11.5px] leading-snug text-[#2D312E] focus:outline-none`}
+                          />
+                          {onSetCellMode ? (
+                            <div
+                              role="group"
+                              aria-label="Etiqueta de modo"
+                              data-testid="matrix-cell-mode-picker"
+                              onMouseDown={(e) => e.preventDefault()}
+                              className="flex flex-wrap items-center gap-1 px-1.5 pb-1.5 pt-0.5 border-t border-[#F0ECE3]"
+                            >
+                              {PLANNER_MODE_ORDER.map((modeKey) => {
+                                const m = PLANNER_MODE_META[modeKey];
+                                const active = editingCellMode === modeKey;
+                                return (
+                                  <button
+                                    key={modeKey}
+                                    type="button"
+                                    title={m.label}
+                                    aria-label={`Etiqueta ${m.label}`}
+                                    aria-pressed={active}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const next = active ? undefined : modeKey;
+                                      setEditingCellMode(next);
+                                      if (cellDraft.trim()) {
+                                        onSetCellMode(group.id, row.id, cellKey, next);
+                                      }
+                                    }}
+                                    className={`w-4 h-4 rounded-full inline-flex items-center justify-center cursor-pointer transition-transform ${
+                                      active
+                                        ? 'ring-2 ring-offset-1 ring-[#2D312E]/50 scale-110'
+                                        : 'opacity-70 hover:opacity-100 hover:scale-110'
+                                    }`}
+                                  >
+                                    <span
+                                      className="w-2.5 h-2.5 rounded-full"
+                                      style={{ backgroundColor: m.dotColor }}
+                                      aria-hidden="true"
+                                    />
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : null}
+                        </div>
                       ) : (
                         <div
-                          className={`${rowMinHeight} px-2 py-1.5 text-[11.5px] leading-snug text-[#2D312E] whitespace-pre-wrap break-words hover:bg-[#FAF8F4]/90`}
+                          draggable={canDragCell}
+                          title={
+                            canDragCell
+                              ? 'Arrastra a otra celda (lados, arriba o abajo) o haz clic para editar'
+                              : undefined
+                          }
+                          data-testid={
+                            canDragCell
+                              ? `matrix-cell-drag-${group.id}-${row.id}-${cellKey}`
+                              : undefined
+                          }
+                          onDragStart={(e) => {
+                            if (!canDragCell) return;
+                            e.stopPropagation();
+                            const coords: MatrixCellCoords = {
+                              groupId: group.id,
+                              rowId: row.id,
+                              cellKey,
+                            };
+                            dragSourceRef.current = { kind: 'cell', ...coords };
+                            setDragCellSource(coords);
+                            setDragSource(null);
+                            setDragOverTarget(null);
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData(
+                              'application/x-ancla-cell',
+                              JSON.stringify(coords)
+                            );
+                            e.dataTransfer.setData('text/plain', value);
+                          }}
+                          onDragEnd={() => clearDragState()}
+                          className={`${rowMinHeight} px-2 py-1.5 text-[11.5px] leading-snug text-[#2D312E] whitespace-pre-wrap break-words hover:bg-[#FAF8F4]/90 ${
+                            canDragCell ? 'cursor-grab active:cursor-grabbing' : ''
+                          }`}
                         >
                           {value ? (
-                            value
+                            <div className="space-y-0.5">
+                              {modeMeta ? (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[9px] font-semibold leading-none opacity-90"
+                                  style={{ color: modeMeta.dotColor }}
+                                >
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: modeMeta.dotColor }}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{modeMeta.shortLabel}</span>
+                                </span>
+                              ) : null}
+                              <span className="block">{value}</span>
+                            </div>
                           ) : (
                             <span className="sr-only">Fila vacía</span>
                           )}
@@ -507,13 +835,13 @@ export function MonthlyMatrixPlanner({
                         return;
                       }
                       const payload = { groupId: group.id, rowId: row.id };
-                      dragSourceRef.current = payload;
+                      dragSourceRef.current = { kind: 'row', ...payload };
                       setDragSource(payload);
                       e.dataTransfer.effectAllowed = 'move';
                       e.dataTransfer.setData('text/plain', `${group.id}::${row.id}`);
                     }}
                     onDragOver={(e) => {
-                      if (!dragSourceRef.current || !onMoveRow) return;
+                      if (dragSourceRef.current?.kind !== 'row' || !onMoveRow) return;
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
                       if (
@@ -525,8 +853,16 @@ export function MonthlyMatrixPlanner({
                     }}
                     onDrop={(e) => {
                       if (!onMoveRow) return;
-                      let activeSource = dragSourceRef.current;
+                      if (dragSourceRef.current?.kind === 'cell') return;
+                      let activeSource: { groupId: string; rowId: string } | null =
+                        dragSourceRef.current?.kind === 'row'
+                          ? {
+                              groupId: dragSourceRef.current.groupId,
+                              rowId: dragSourceRef.current.rowId,
+                            }
+                          : null;
                       if (!activeSource) {
+                        if (e.dataTransfer.getData('application/x-ancla-cell')) return;
                         const raw = e.dataTransfer.getData('text/plain');
                         const sep = raw.indexOf('::');
                         if (sep > 0) {
@@ -544,14 +880,10 @@ export function MonthlyMatrixPlanner({
                         group.id,
                         row.id
                       );
-                      dragSourceRef.current = null;
-                      setDragSource(null);
-                      setDragOverTarget(null);
+                      clearDragState();
                     }}
                     onDragEnd={() => {
-                      dragSourceRef.current = null;
-                      setDragSource(null);
-                      setDragOverTarget(null);
+                      clearDragState();
                     }}
                     className={`${isDragging ? 'opacity-45' : ''} ${
                       isDragOver ? 'outline-2 outline-dashed -outline-offset-2 outline-[#6B8E78]' : ''
@@ -561,7 +893,7 @@ export function MonthlyMatrixPlanner({
                     <td
                       className={`sticky left-0 z-10 border-r border-b border-[#E5E1D8] px-2 py-1.5 align-top w-[148px] max-w-[148px] min-w-[148px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px] ${
                         isDragOver
-                          ? 'bg-[#ECF2EE]'
+                          ? 'bg-[#ECF2EE] border-t-2 border-t-[#6B8E78]'
                           : isEmptyRow
                             ? 'bg-[#FAF8F4]'
                             : 'bg-white'
@@ -572,9 +904,20 @@ export function MonthlyMatrixPlanner({
                           <div className="flex items-center gap-1">
                             {!isEmptyRow && onMoveRow ? (
                               <span
-                                title="Arrastra para mover fila"
+                                draggable
+                                onDragStart={(e) => {
+                                  e.stopPropagation();
+                                  const payload = { groupId: group.id, rowId: row.id };
+                                  dragSourceRef.current = { kind: 'row', ...payload };
+                                  setDragSource(payload);
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  e.dataTransfer.setData('text/plain', `${group.id}::${row.id}`);
+                                }}
+                                onDragEnd={() => clearDragState()}
+                                title="Arrastra para mover hilera"
+                                aria-label={`Mover hilera de ${group.label}`}
                                 data-testid={`matrix-drag-${group.id}-${row.id}`}
-                                className="inline-flex items-center justify-center w-3.5 h-5 text-[#A39E93] hover:text-[#587864] cursor-grab active:cursor-grabbing shrink-0"
+                                className="inline-flex items-center justify-center w-5 h-6 -ml-1 rounded-md text-[#8A8F8B] hover:text-[#2F4A39] hover:bg-[#ECF2EE] cursor-grab active:cursor-grabbing shrink-0"
                               >
                                 <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
                               </span>
@@ -593,7 +936,7 @@ export function MonthlyMatrixPlanner({
                               className="flex-1 min-w-0 bg-transparent text-xs font-semibold text-[#2D312E] focus:outline-none focus:underline underline-offset-2"
                             />
                           </div>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1">
                             <button
                               type="button"
                               onClick={handleFocusAddRow}
@@ -603,6 +946,46 @@ export function MonthlyMatrixPlanner({
                               <Plus className="w-2.5 h-2.5" aria-hidden="true" />
                               <span>Nueva</span>
                             </button>
+                            {!isEmptyRow && onMoveRow ? (
+                              <div className="inline-flex items-center gap-0.5 ml-1">
+                                <button
+                                  type="button"
+                                  disabled={!prevActive}
+                                  data-testid={`matrix-row-up-${group.id}-${row.id}`}
+                                  aria-label={`Subir hilera de ${group.label}`}
+                                  onClick={() =>
+                                    prevActive &&
+                                    onMoveRow(
+                                      group.id,
+                                      row.id,
+                                      prevActive.groupId,
+                                      prevActive.rowId
+                                    )
+                                  }
+                                  className="p-0.5 rounded text-[#8A8F8B] hover:text-[#2F4A39] hover:bg-[#ECF2EE] disabled:opacity-25 cursor-pointer"
+                                >
+                                  <ArrowUp className="w-3 h-3" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!nextActive}
+                                  data-testid={`matrix-row-down-${group.id}-${row.id}`}
+                                  aria-label={`Bajar hilera de ${group.label}`}
+                                  onClick={() =>
+                                    nextActive &&
+                                    onMoveRow(
+                                      group.id,
+                                      row.id,
+                                      nextActive.groupId,
+                                      nextActive.rowId
+                                    )
+                                  }
+                                  className="p-0.5 rounded text-[#8A8F8B] hover:text-[#2F4A39] hover:bg-[#ECF2EE] disabled:opacity-25 cursor-pointer"
+                                >
+                                  <ArrowDown className="w-3 h-3" aria-hidden="true" />
+                                </button>
+                              </div>
+                            ) : null}
                             {matrix.groups.length > 1 ? (
                               <button
                                 type="button"
@@ -619,13 +1002,62 @@ export function MonthlyMatrixPlanner({
                       ) : (
                         <div className={`flex items-center justify-between gap-1 ${isEmptyRow ? 'min-h-[22px]' : 'min-h-[30px]'}`}>
                           {!isEmptyRow && onMoveRow ? (
-                            <span
-                              title="Arrastra para mover fila"
-                              data-testid={`matrix-drag-${group.id}-${row.id}`}
-                              className="inline-flex items-center gap-1 text-[10px] text-[#8A8F8B] hover:text-[#587864] cursor-grab active:cursor-grabbing"
-                            >
-                              <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
-                            </span>
+                            <div className="inline-flex items-center gap-0.5">
+                              <span
+                                draggable
+                                onDragStart={(e) => {
+                                  e.stopPropagation();
+                                  const payload = { groupId: group.id, rowId: row.id };
+                                  dragSourceRef.current = { kind: 'row', ...payload };
+                                  setDragSource(payload);
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  e.dataTransfer.setData('text/plain', `${group.id}::${row.id}`);
+                                }}
+                                onDragEnd={() => clearDragState()}
+                                title="Arrastra para mover hilera"
+                                aria-label={`Mover hilera ${rowIdx + 1} de ${group.label}`}
+                                data-testid={`matrix-drag-${group.id}-${row.id}`}
+                                className="inline-flex items-center justify-center w-5 h-6 -ml-1 rounded-md text-[#8A8F8B] hover:text-[#2F4A39] hover:bg-[#ECF2EE] cursor-grab active:cursor-grabbing"
+                              >
+                                <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
+                              </span>
+                              <button
+                                type="button"
+                                disabled={!prevActive}
+                                data-testid={`matrix-row-up-${group.id}-${row.id}`}
+                                aria-label={`Subir hilera ${rowIdx + 1} de ${group.label}`}
+                                onClick={() =>
+                                  prevActive &&
+                                  onMoveRow(
+                                    group.id,
+                                    row.id,
+                                    prevActive.groupId,
+                                    prevActive.rowId
+                                  )
+                                }
+                                className="p-0.5 rounded text-[#8A8F8B] hover:text-[#2F4A39] hover:bg-[#ECF2EE] disabled:opacity-25 cursor-pointer"
+                              >
+                                <ArrowUp className="w-3 h-3" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!nextActive}
+                                data-testid={`matrix-row-down-${group.id}-${row.id}`}
+                                aria-label={`Bajar hilera ${rowIdx + 1} de ${group.label}`}
+                                onClick={() =>
+                                  nextActive &&
+                                  onMoveRow(
+                                    group.id,
+                                    row.id,
+                                    nextActive.groupId,
+                                    nextActive.rowId
+                                  )
+                                }
+                                className="p-0.5 rounded text-[#8A8F8B] hover:text-[#2F4A39] hover:bg-[#ECF2EE] disabled:opacity-25 cursor-pointer"
+                              >
+                                <ArrowDown className="w-3 h-3" aria-hidden="true" />
+                              </button>
+                            </div>
                           ) : (
                             <span className="text-[9.5px] text-[#A39E93] pl-0.5 select-none">
                               espacio

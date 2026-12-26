@@ -7,12 +7,14 @@ import {
   computePlannerEnergySummary,
   countPlannerEntries,
   duplicatePlannerSlotAndPush,
+  ensureExtraTodayPlannerSlot,
   formatDurationEs,
   formatPlannerEntriesForExport,
   generateHalfHourSlots,
   getActivePlannerBlock,
   getCurrentHalfHourKey,
   getTimeOverrideMinutesFromSearch,
+  getTodayPlannerKeys,
   getYesterdayPlannerKeys,
   isSpecialPlannerKey,
   isYesterdayPlannerKey,
@@ -22,6 +24,7 @@ import {
   reorderPlannerRows,
   rolloverPlannerForNewDay,
   shouldShowEveningReminder,
+  syncScheduledTasksIntoToday,
 } from './dayPlanner';
 
 test('generateHalfHourSlots generates 6 AM to 10 PM inclusive and full 24h cleanly', () => {
@@ -140,6 +143,33 @@ test('rolloverPlannerForNewDay moves Mañana to Para hoy and carries unfinished 
 
   // Completed-only day clears cleanly with no Ayer rows
   assert.deepEqual(rolloverPlannerForNewDay({ '10:00': { text: 'Solo hoy', done: true } }), {});
+
+  // Recurring entries never carry over into Ayer (by flag or matching recurring task text)
+  const withoutRecurring = rolloverPlannerForNewDay(
+    {
+      '08:00': { text: 'Lectura diaria', done: false, recurring: true },
+      '09:00': { text: 'Caminar 20 min', done: false },
+      '10:00': { text: 'Pendiente único', done: false },
+      [PLANNER_TOMORROW_KEY]: { text: 'Rutina nocturna', done: false, recurring: true },
+    },
+    ['Caminar 20 min']
+  );
+  assert.deepEqual(withoutRecurring, {
+    ayer_1: { text: 'Pendiente único', done: false },
+  });
+
+  // Recurring entry at last visible slot does not overflow into Mañana on +30 min
+  const pushWithRecurring = pushPlannerForward30Min(
+    {
+      '19:30': { text: 'Tarea normal', done: false },
+      '20:00': { text: 'Ritual recurrente', done: false, recurring: true },
+    },
+    ['19:00', '19:30', '20:00'],
+    '19:00'
+  );
+  assert.equal(pushWithRecurring.overflowedToTomorrow, false);
+  assert.equal(pushWithRecurring.entries[PLANNER_TOMORROW_KEY], undefined);
+  assert.equal(pushWithRecurring.entries['20:00'].text, 'Tarea normal');
 });
 
 test('reorderPlannerRows reorders entries cleanly on drag-and-drop without losing tasks', () => {
@@ -341,3 +371,49 @@ test('pickNextEasyPlannerTask returns earliest pending fácil task excluding Ma�
   );
 });
 
+test('multiple Para hoy rows sync cleanly, preserve tags, and compact back to one when moved to a timed slot', () => {
+  let entries = syncScheduledTasksIntoToday(
+    {},
+    [
+      { text: 'Objetivo principal', mode: 'focus' },
+      { text: 'Llamar a Ana', mode: 'personas' },
+      { text: 'objetivo principal', mode: 'facil' }, // duplicate ignored
+    ]
+  ).entries;
+
+  assert.deepEqual(getTodayPlannerKeys(entries), ['para_hoy', 'para_hoy_2']);
+  assert.equal(entries['para_hoy'].text, 'Objetivo principal');
+  assert.equal(entries['para_hoy_2'].text, 'Llamar a Ana');
+  assert.equal(entries['para_hoy_2'].mode, 'personas');
+
+  // Add an extra manual blank row
+  const extra = ensureExtraTodayPlannerSlot(entries);
+  entries = extra.entries;
+  assert.deepEqual(getTodayPlannerKeys(entries), ['para_hoy', 'para_hoy_2', 'para_hoy_3']);
+
+  const orderedKeys = [...getTodayPlannerKeys(entries), '09:00', '09:30', PLANNER_TOMORROW_KEY];
+
+  // Move para_hoy_2 down to 09:00 -> compacts remaining Para hoy rows to just 1
+  entries = reorderPlannerRows(entries, orderedKeys, 'para_hoy_2', '09:00');
+  assert.equal(entries['09:00'].text, 'Llamar a Ana');
+  assert.equal(entries['09:00'].mode, 'personas');
+  assert.deepEqual(getTodayPlannerKeys(entries), ['para_hoy']);
+  assert.equal(entries['para_hoy'].text, 'Objetivo principal');
+
+  // Moving the last Para hoy item down to 09:30 leaves only one empty para_hoy row
+  entries = reorderPlannerRows(entries, [...getTodayPlannerKeys(entries), '09:00', '09:30', PLANNER_TOMORROW_KEY], 'para_hoy', '09:30');
+  assert.equal(entries['09:30'].text, 'Objetivo principal');
+  assert.deepEqual(getTodayPlannerKeys(entries), ['para_hoy']);
+  assert.equal(entries['para_hoy'], undefined);
+
+  // Rollover preserves unfinished tasks from ALL Para hoy slots
+  const rolled = rolloverPlannerForNewDay({
+    para_hoy: { text: 'Uno', done: false },
+    para_hoy_2: { text: 'Dos', done: false, mode: 'facil' },
+    para_hoy_3: { text: 'Ya hecho', done: true },
+  });
+  assert.equal(rolled['ayer_1'].text, 'Uno');
+  assert.equal(rolled['ayer_2'].text, 'Dos');
+  assert.equal(rolled['ayer_2'].mode, 'facil');
+  assert.equal(rolled['ayer_3'], undefined);
+});

@@ -179,6 +179,61 @@ export function addRecurringTask(
   ];
 }
 
+export function updateRecurringTask(
+  tasks: ReadonlyArray<RecurringTask>,
+  id: string,
+  patch: {
+    text?: string;
+    timeSlot?: string;
+    mode?: PlannerEnergyMode | undefined;
+    hasModePatch?: boolean;
+    daysOfWeek?: number[];
+    startDate?: string;
+    endDate?: string;
+  }
+): RecurringTask[] {
+  return tasks.map((task) => {
+    if (task.id !== id) return task;
+    const nextText =
+      typeof patch.text === 'string' && patch.text.trim()
+        ? patch.text.trim()
+        : task.text;
+    const nextDays =
+      patch.daysOfWeek !== undefined
+        ? normalizeDaysOfWeek(patch.daysOfWeek)
+        : task.daysOfWeek;
+    const safeDays = nextDays.length > 0 ? nextDays : task.daysOfWeek;
+    const nextSlot =
+      typeof patch.timeSlot === 'string' && isValidSlot(patch.timeSlot)
+        ? patch.timeSlot.trim()
+        : task.timeSlot;
+    const nextMode = patch.hasModePatch ? patch.mode : task.mode;
+    const nextStart =
+      patch.startDate !== undefined
+        ? isValidDateKey(patch.startDate)
+          ? patch.startDate.trim()
+          : undefined
+        : task.startDate;
+    const nextEnd =
+      patch.endDate !== undefined
+        ? isValidDateKey(patch.endDate)
+          ? patch.endDate.trim()
+          : undefined
+        : task.endDate;
+
+    return {
+      id: task.id,
+      text: nextText,
+      timeSlot: nextSlot,
+      ...(nextMode ? { mode: nextMode } : {}),
+      daysOfWeek: safeDays,
+      ...(nextStart ? { startDate: nextStart } : {}),
+      ...(nextEnd ? { endDate: nextEnd } : {}),
+      active: task.active,
+    };
+  });
+}
+
 export function toggleRecurringTaskActive(
   tasks: ReadonlyArray<RecurringTask>,
   id: string
@@ -239,6 +294,7 @@ export function applyRecurringTasksToPlanner(
     next[targetSlot] = {
       text: task.text.trim(),
       done: false,
+      recurring: true,
       ...(task.mode ? { mode: task.mode } : {}),
     };
     existingTexts.add(normalizedText);

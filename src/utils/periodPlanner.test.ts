@@ -5,6 +5,7 @@ import {
   addMatrixRow,
   addMonthPriority,
   addTaskForDate,
+  collectTasksForDate,
   createEmptyPeriodPlannerState,
   formatMonthSpanTitle,
   formatWeekRangeTitle,
@@ -14,6 +15,7 @@ import {
   getMultiMonthDescriptors,
   getWeekDays,
   isMatrixRowEmpty,
+  moveMatrixCell,
   moveMatrixRow,
   normalizeMatrixGroupRows,
   removeMatrixGroup,
@@ -21,8 +23,11 @@ import {
   removeMonthPriority,
   removeTaskForDate,
   sanitizePeriodPlannerState,
+  setDailyObjective,
+  setMatrixCellMode,
   setMatrixCellValue,
   setPreferredMonthlyView,
+  setTaskModeForDate,
   toggleMonthPriority,
   toggleTaskForDate,
   updateMatrixGroup,
@@ -244,4 +249,93 @@ test('getMultiMonthDescriptors spans 3 rolling months across year rollover and l
   assert.equal(formatMonthSpanTitle(leapYear.spans), 'Enero – Marzo 2028');
 });
 
+test('moveMatrixCell mueve contenido hacia los lados, arriba/abajo, entre grupos e intercambia si la celda destino está ocupada', () => {
+  let state = createEmptyPeriodPlannerState();
+  state = setMatrixCellValue(state, 'grp-focus', 'row-focus-1', 'asap', 'Planear mes');
+  state = setMatrixCellValue(state, 'grp-focus', 'row-focus-1', '2026-12-25', 'Navidad');
+
+  // Move horizontally right within same row (asap -> relax)
+  state = moveMatrixCell(
+    state,
+    { groupId: 'grp-focus', rowId: 'row-focus-1', cellKey: 'asap' },
+    { groupId: 'grp-focus', rowId: 'row-focus-1', cellKey: 'relax' }
+  );
+  const focusRow = state.matrix!.groups[0].rows[0];
+  assert.equal(focusRow.cells['asap'], undefined);
+  assert.equal(focusRow.cells['relax'], 'Planear mes');
+
+  // Swap horizontally (relax <-> 2026-12-25)
+  state = moveMatrixCell(
+    state,
+    { groupId: 'grp-focus', rowId: 'row-focus-1', cellKey: 'relax' },
+    { groupId: 'grp-focus', rowId: 'row-focus-1', cellKey: '2026-12-25' }
+  );
+  const focusRowSwapped = state.matrix!.groups[0].rows[0];
+  assert.equal(focusRowSwapped.cells['relax'], 'Navidad');
+  assert.equal(focusRowSwapped.cells['2026-12-25'], 'Planear mes');
+
+  // Move down across groups to another cell (grp-focus -> grp-key)
+  state = moveMatrixCell(
+    state,
+    { groupId: 'grp-focus', rowId: 'row-focus-1', cellKey: '2026-12-25' },
+    { groupId: 'grp-key', rowId: 'row-key-1', cellKey: '2026-12-26' }
+  );
+  assert.equal(state.matrix!.groups[0].rows[0].cells['2026-12-25'], undefined);
+  assert.equal(state.matrix!.groups[1].rows[0].cells['2026-12-26'], 'Planear mes');
+
+  // Spacer row invariant still holds (empty row after populated row)
+  assert.equal(isMatrixRowEmpty(state.matrix!.groups[1].rows.at(-1)!), true);
+
+  // Moving an empty cell is a no-op
+  const unchanged = moveMatrixCell(
+    state,
+    { groupId: 'grp-home', rowId: 'row-home-1', cellKey: 'asap' },
+    { groupId: 'grp-key', rowId: 'row-key-1', cellKey: '2026-12-26' }
+  );
+  assert.equal(unchanged, state);
+});
+
+test('dailyObjectives, cellModes y collectTasksForDate mantienen etiquetas y tareas sincronizadas', () => {
+  let state = createEmptyPeriodPlannerState();
+  state = setDailyObjective(state, '2026-12-26', 'Lanzar versión 2');
+  assert.equal(state.dailyObjectives?.['2026-12-26'], 'Lanzar versión 2');
+  assert.equal(state.byDate['2026-12-26']?.[0].text, 'Lanzar versión 2');
+  assert.equal(state.byDate['2026-12-26']?.[0].mode, 'focus');
+
+  // Updating the objective replaces the synced task instead of duplicating
+  state = setDailyObjective(state, '2026-12-26', 'Lanzar versión 2 final');
+  assert.equal(state.byDate['2026-12-26']?.length, 1);
+  assert.equal(state.byDate['2026-12-26']?.[0].text, 'Lanzar versión 2 final');
+
+  // Add a calendar task and set its energy tag
+  state = addTaskForDate(state, '2026-12-26', 'Responder correo', 'cal-1');
+  state = setTaskModeForDate(state, '2026-12-26', 'cal-1', 'facil');
+
+  // Add a matrix cell with energy tag and move it -> tag follows!
+  state = setMatrixCellValue(state, 'grp-focus', 'row-focus-1', '2026-12-25', 'Revisar métricas');
+  state = setMatrixCellMode(state, 'grp-focus', 'row-focus-1', '2026-12-25', 'urgente');
+  state = moveMatrixCell(
+    state,
+    { groupId: 'grp-focus', rowId: 'row-focus-1', cellKey: '2026-12-25' },
+    { groupId: 'grp-key', rowId: 'row-key-1', cellKey: '2026-12-26' }
+  );
+  assert.equal(state.matrix!.groups[1].rows[0].cellModes?.['2026-12-26'], 'urgente');
+
+  // Sanitization keeps cellModes and dailyObjectives intact
+  const clean = sanitizePeriodPlannerState(state);
+  assert.equal(clean.dailyObjectives?.['2026-12-26'], 'Lanzar versión 2 final');
+  assert.equal(clean.matrix!.groups[1].rows[0].cellModes?.['2026-12-26'], 'urgente');
+
+  // collectTasksForDate returns objective task + calendar task + matrix task with modes
+  const collected = collectTasksForDate(clean, '2026-12-26');
+  assert.equal(collected.length, 3);
+  assert.deepEqual(
+    collected.map((i) => ({ text: i.text, mode: i.mode })),
+    [
+      { text: 'Lanzar versión 2 final', mode: 'focus' },
+      { text: 'Responder correo', mode: 'facil' },
+      { text: 'Revisar métricas', mode: 'urgente' },
+    ]
+  );
+});
 

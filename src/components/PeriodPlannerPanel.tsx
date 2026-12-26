@@ -13,6 +13,7 @@ import {
   MATRIX_DEFAULT_MONTHS_SPAN,
   MONTH_LABELS_ES,
   MatrixAccentColor,
+  MatrixCellCoords,
   MonthlyViewMode,
   PeriodPlannerState,
   WEEKDAY_LABELS_SHORT_ES,
@@ -27,12 +28,18 @@ import {
   getWeekDays,
   parseLocalDateKey,
 } from '../utils/periodPlanner';
+import {
+  PLANNER_MODE_META,
+  PLANNER_MODE_ORDER,
+  PlannerEnergyMode,
+} from '../utils/dayPlanner';
 import { MonthlyMatrixPlanner } from './MonthlyMatrixPlanner';
 
 interface PeriodPlannerPanelProps {
   state: PeriodPlannerState;
   yearlyGoals: YearlyGoals;
   todayKey: string;
+  todayObjectiveFallback?: string;
   onUpdateWeeklyGoal: (
     year: number,
     weekNum: number,
@@ -45,16 +52,28 @@ interface PeriodPlannerPanelProps {
   ) => void;
   onAddDayTask: (dateKey: string, text: string) => void;
   onToggleDayTask: (dateKey: string, id: string) => void;
+  onSetDayTaskMode?: (
+    dateKey: string,
+    id: string,
+    mode: PlannerEnergyMode | undefined
+  ) => void;
   onRemoveDayTask: (dateKey: string, id: string) => void;
   onAddMonthPriority: (monthKey: string, text: string) => void;
   onToggleMonthPriority: (monthKey: string, id: string) => void;
   onRemoveMonthPriority: (monthKey: string, id: string) => void;
   onSetMonthlyViewMode?: (mode: MonthlyViewMode) => void;
+  onSetDailyObjective?: (dateKey: string, value: string) => void;
   onSetMatrixCell?: (
     groupId: string,
     rowId: string,
     cellKey: string,
     value: string
+  ) => void;
+  onSetMatrixCellMode?: (
+    groupId: string,
+    rowId: string,
+    cellKey: string,
+    mode: PlannerEnergyMode | undefined
   ) => void;
   onAddMatrixGroup?: (emoji: string, label: string, color: MatrixAccentColor) => void;
   onUpdateMatrixGroup?: (
@@ -70,6 +89,7 @@ interface PeriodPlannerPanelProps {
     targetGroupId: string,
     targetRowId: string
   ) => void;
+  onMoveMatrixCell?: (source: MatrixCellCoords, target: MatrixCellCoords) => void;
   onSetAsMainGoal?: (text: string) => void;
   onSetAsSecondaryGoal?: (text: string, targetIndex: 0 | 1 | 2) => void;
 }
@@ -80,22 +100,27 @@ export function PeriodPlannerPanel({
   state,
   yearlyGoals,
   todayKey,
+  todayObjectiveFallback = '',
   onUpdateWeeklyGoal,
   onUpdateMonthlyGoal,
   onAddDayTask,
   onToggleDayTask,
+  onSetDayTaskMode,
   onRemoveDayTask,
   onAddMonthPriority,
   onToggleMonthPriority,
   onRemoveMonthPriority,
   onSetMonthlyViewMode,
+  onSetDailyObjective,
   onSetMatrixCell,
+  onSetMatrixCellMode,
   onAddMatrixGroup,
   onUpdateMatrixGroup,
   onRemoveMatrixGroup,
   onAddMatrixRow,
   onRemoveMatrixRow,
   onMoveMatrixRow,
+  onMoveMatrixCell,
   onSetAsMainGoal,
   onSetAsSecondaryGoal,
 }: PeriodPlannerPanelProps) {
@@ -424,9 +449,16 @@ export function PeriodPlannerPanel({
                 </div>
 
                 <ul className="flex-1 space-y-1.5">
-                  {tasks.map((task) => (
+                  {tasks.map((task) => {
+                    const taskMeta = task.mode ? PLANNER_MODE_META[task.mode] : null;
+                    return (
                     <li
                       key={task.id}
+                      style={
+                        taskMeta
+                          ? { borderLeft: `3px solid ${taskMeta.dotColor}` }
+                          : undefined
+                      }
                       className="group rounded-xl bg-white border border-[#EDE9DF] px-2 py-1.5 text-xs space-y-1.5"
                     >
                       <div className="flex items-start gap-1.5">
@@ -462,7 +494,7 @@ export function PeriodPlannerPanel({
                         >
                           {task.text}
                         </span>
-                        {onSetAsMainGoal || onSetAsSecondaryGoal ? (
+                        {onSetDayTaskMode || onSetAsMainGoal || onSetAsSecondaryGoal ? (
                           <button
                             type="button"
                             onClick={() =>
@@ -488,6 +520,41 @@ export function PeriodPlannerPanel({
 
                       {openTaskMenuId === task.id ? (
                         <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-[#F0ECE3]">
+                          {onSetDayTaskMode ? (
+                            <div className="inline-flex items-center gap-0.5 mr-1">
+                              {PLANNER_MODE_ORDER.map((modeKey) => {
+                                const m = PLANNER_MODE_META[modeKey];
+                                const active = task.mode === modeKey;
+                                return (
+                                  <button
+                                    key={modeKey}
+                                    type="button"
+                                    title={m.label}
+                                    aria-label={`Etiqueta ${m.label}`}
+                                    aria-pressed={active}
+                                    onClick={() =>
+                                      onSetDayTaskMode(
+                                        day.dateKey,
+                                        task.id,
+                                        active ? undefined : modeKey
+                                      )
+                                    }
+                                    className={`w-4 h-4 rounded-full inline-flex items-center justify-center cursor-pointer ${
+                                      active
+                                        ? 'ring-2 ring-offset-1 ring-[#2D312E]/40 scale-110'
+                                        : 'opacity-70 hover:opacity-100'
+                                    }`}
+                                  >
+                                    <span
+                                      className="w-2.5 h-2.5 rounded-full"
+                                      style={{ backgroundColor: m.dotColor }}
+                                      aria-hidden="true"
+                                    />
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : null}
                           {onSetAsMainGoal ? (
                             <button
                               type="button"
@@ -519,7 +586,8 @@ export function PeriodPlannerPanel({
                         </div>
                       ) : null}
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
 
                 <form
@@ -599,9 +667,13 @@ export function PeriodPlannerPanel({
               monthIndex0={monthIndex0}
               monthsSpan={MATRIX_DEFAULT_MONTHS_SPAN}
               todayKey={todayKey}
+              dailyObjectives={state.dailyObjectives}
+              todayObjectiveFallback={todayObjectiveFallback}
+              onSetDailyObjective={onSetDailyObjective}
               onSetCell={(groupId, rowId, cellKey, value) =>
                 onSetMatrixCell?.(groupId, rowId, cellKey, value)
               }
+              onSetCellMode={onSetMatrixCellMode}
               onAddGroup={(emoji, label, color) =>
                 onAddMatrixGroup?.(emoji, label, color)
               }
@@ -612,6 +684,7 @@ export function PeriodPlannerPanel({
               onAddRow={(groupId) => onAddMatrixRow?.(groupId)}
               onRemoveRow={(groupId, rowId) => onRemoveMatrixRow?.(groupId, rowId)}
               onMoveRow={onMoveMatrixRow}
+              onMoveCell={onMoveMatrixCell}
             />
           ) : (
         <div className="grid grid-cols-1 lg:grid-cols-[1.5fr_0.9fr] gap-4 items-start">
@@ -685,52 +758,97 @@ export function PeriodPlannerPanel({
 
               {selectedDayTasks.length > 0 ? (
                 <ul className="space-y-1.5">
-                  {selectedDayTasks.map((task) => (
+                  {selectedDayTasks.map((task) => {
+                    const taskMeta = task.mode ? PLANNER_MODE_META[task.mode] : null;
+                    return (
                     <li
                       key={task.id}
-                      className="flex items-center gap-2 rounded-xl bg-white border border-[#EDE9DF] px-2.5 py-1.5 text-xs"
+                      style={
+                        taskMeta
+                          ? { borderLeft: `3px solid ${taskMeta.dotColor}` }
+                          : undefined
+                      }
+                      className="rounded-xl bg-white border border-[#EDE9DF] px-2.5 py-1.5 text-xs space-y-1"
                     >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onToggleDayTask(selectedMonthDateKey, task.id)
-                        }
-                        aria-pressed={task.done}
-                        className="shrink-0 cursor-pointer"
-                      >
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleDayTask(selectedMonthDateKey, task.id)
+                          }
+                          aria-pressed={task.done}
+                          className="shrink-0 cursor-pointer"
+                        >
+                          <span
+                            className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                              task.done
+                                ? 'bg-[#6B8E78] border-[#6B8E78] text-white'
+                                : 'border-[#CFCAC0] bg-[#FAF8F4]'
+                            }`}
+                          >
+                            {task.done ? (
+                              <Check className="w-2.5 h-2.5" strokeWidth={2.75} />
+                            ) : null}
+                          </span>
+                        </button>
                         <span
-                          className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                          className={`flex-1 min-w-0 break-words ${
                             task.done
-                              ? 'bg-[#6B8E78] border-[#6B8E78] text-white'
-                              : 'border-[#CFCAC0] bg-[#FAF8F4]'
+                              ? 'line-through text-[#8A8F8B]'
+                              : 'text-[#2D312E]'
                           }`}
                         >
-                          {task.done ? (
-                            <Check className="w-2.5 h-2.5" strokeWidth={2.75} />
-                          ) : null}
+                          {task.text}
                         </span>
-                      </button>
-                      <span
-                        className={`flex-1 min-w-0 break-words ${
-                          task.done
-                            ? 'line-through text-[#8A8F8B]'
-                            : 'text-[#2D312E]'
-                        }`}
-                      >
-                        {task.text}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onRemoveDayTask(selectedMonthDateKey, task.id)
-                        }
-                        aria-label={`Eliminar "${task.text}"`}
-                        className="p-1 rounded-full text-[#8A8F8B] hover:text-[#9A422B] cursor-pointer shrink-0"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onRemoveDayTask(selectedMonthDateKey, task.id)
+                          }
+                          aria-label={`Eliminar "${task.text}"`}
+                          className="p-1 rounded-full text-[#8A8F8B] hover:text-[#9A422B] cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                      {onSetDayTaskMode ? (
+                        <div className="flex items-center gap-1 pl-6">
+                          {PLANNER_MODE_ORDER.map((modeKey) => {
+                            const m = PLANNER_MODE_META[modeKey];
+                            const active = task.mode === modeKey;
+                            return (
+                              <button
+                                key={modeKey}
+                                type="button"
+                                title={m.label}
+                                aria-label={`Etiqueta ${m.label}`}
+                                aria-pressed={active}
+                                onClick={() =>
+                                  onSetDayTaskMode(
+                                    selectedMonthDateKey,
+                                    task.id,
+                                    active ? undefined : modeKey
+                                  )
+                                }
+                                className={`w-3.5 h-3.5 rounded-full inline-flex items-center justify-center cursor-pointer ${
+                                  active
+                                    ? 'ring-2 ring-offset-1 ring-[#2D312E]/40 scale-110'
+                                    : 'opacity-55 hover:opacity-100'
+                                }`}
+                              >
+                                <span
+                                  className="w-2 h-2 rounded-full"
+                                  style={{ backgroundColor: m.dotColor }}
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               ) : (
                 <p className="text-xs text-[#757C77]">

@@ -263,4 +263,27 @@ test('sanitizeSheetsSyncConfig and sanitizeImportedSyncState clean invalid entri
     dateKey: '2026-12-22',
     checkedIds: ['tip-1'],
   });
+
+  const code = buildAppsScriptCode('TOKEN_TEST_12345');
+  assert.ok(code.includes("action === 'pullDayClosing'"));
+  assert.ok(code.includes("action === 'saveDayClosing'"));
+  assert.ok(code.includes("getSheetByName('Cierre_Dia')"));
+  assert.ok(code.includes('syncDayClosingChecksToSheet_'));
+
+  const withDayClosing = sanitizeImportedSyncState(
+    {
+      dayClosingItems: [{ id: 'close-1', text: 'Tener audios mañana', note: 'Listos' }],
+      dayClosingChecks: { dateKey: '2026-12-22', checkedIds: ['close-1'] },
+      plannerEntries: {
+        '09:00': { text: 'Hábito diario', done: false, recurring: true },
+      },
+    },
+    '2026-12-22'
+  );
+  assert.equal(withDayClosing?.dayClosingItems?.[0].text, 'Tener audios mañana');
+  assert.deepEqual(withDayClosing?.dayClosingChecks, {
+    dateKey: '2026-12-22',
+    checkedIds: ['close-1'],
+  });
+  assert.equal(withDayClosing?.plannerEntries['09:00'].recurring, true);
 });

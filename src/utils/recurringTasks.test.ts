@@ -11,6 +11,7 @@ import {
   removeRecurringTask,
   sanitizeRecurringTasks,
   toggleRecurringTaskActive,
+  updateRecurringTask,
 } from './recurringTasks';
 
 test('getWeekdayFromDateKey and formatRecurringDaysLabel handle local dates cleanly', () => {
@@ -110,3 +111,40 @@ test('applyRecurringTasksToPlanner fills open slots, avoids duplicates, and neve
   const second = applyRecurringTasksToPlanner(applied.entries, tasks, '2026-12-24', slots);
   assert.equal(second.addedCount, 0);
 });
+
+test('updateRecurringTask edits text, slot, mode, weekdays, and dates cleanly', () => {
+  let tasks = addRecurringTask(
+    [],
+    {
+      text: 'Leer',
+      timeSlot: '08:00',
+      mode: 'habitos',
+      daysOfWeek: [1, 2, 3],
+      endDate: '2026-12-31',
+    },
+    'rec-edit'
+  );
+  tasks = updateRecurringTask(tasks, 'rec-edit', {
+    text: 'Leer 20 minutos',
+    timeSlot: '21:00',
+    mode: 're',
+    hasModePatch: true,
+    daysOfWeek: [1, 3, 5],
+    startDate: '2026-12-26',
+    endDate: '',
+  });
+  assert.equal(tasks[0].text, 'Leer 20 minutos');
+  assert.equal(tasks[0].timeSlot, '21:00');
+  assert.equal(tasks[0].mode, 're');
+  assert.deepEqual(tasks[0].daysOfWeek, [1, 3, 5]);
+  assert.equal(tasks[0].startDate, '2026-12-26');
+  assert.equal(tasks[0].endDate, undefined);
+
+  // Clearing mode works when hasModePatch is true
+  tasks = updateRecurringTask(tasks, 'rec-edit', {
+    mode: undefined,
+    hasModePatch: true,
+  });
+  assert.equal(tasks[0].mode, undefined);
+});
+

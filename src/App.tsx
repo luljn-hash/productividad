@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HabitListTab } from './components/ActiveHabitsStrip';
 import { DashboardPanel } from './components/DashboardPanel';
+import { DayClosingPanel } from './components/DayClosingPanel';
 import { DayPlanner } from './components/DayPlanner';
 import { DayReviewBar } from './components/DayReviewBar';
 import { DialogueTablePanel } from './components/DialogueTablePanel';
@@ -16,6 +17,7 @@ import {
 } from './components/PomodoroCard';
 import { PomodoroTopStrip } from './components/PomodoroTopStrip';
 import { CalmSliderStrip } from './components/CalmSliderStrip';
+import { PointsBar } from './components/PointsBar';
 import { RoutineStepCard } from './components/RoutineStepCard';
 import { SettingsModal } from './components/SettingsModal';
 import { SundayChecklistPanel } from './components/SundayChecklistPanel';
@@ -68,6 +70,7 @@ import {
   PlannerEntries,
   computePlannerEnergySummary,
   duplicatePlannerSlotAndPush,
+  ensureExtraTodayPlannerSlot,
   generateHalfHourSlots,
   getActivePlannerBlock,
   getTimeOverrideMinutesFromSearch,
@@ -78,6 +81,7 @@ import {
   reorderPlannerRows,
   rolloverPlannerForNewDay,
   shouldShowEveningReminder,
+  syncScheduledTasksIntoToday,
 } from './utils/dayPlanner';
 import {
   SundayChecklistItem,
@@ -129,12 +133,21 @@ import {
   SheetsSyncConfig,
   createDefaultSheetsSyncConfig,
   isSheetsSyncConfigured,
+  pullDayClosingFromSheets,
   pullSnapshotFromSheets,
   pullTipsFromSheets,
   pushSnapshotToSheets,
   sanitizeSheetsSyncConfig,
+  saveDayClosingToSheets,
   saveTipsToSheets,
 } from './utils/sheetsSync';
+import {
+  DayClosingItem,
+  cloneDefaultDayClosingItems,
+  sanitizeDayClosingChecks,
+  sanitizeDayClosingItems,
+  toggleDayClosingCheck,
+} from './utils/dayClosingChecklist';
 import {
   DialogueRow,
   addDialogueRow,
@@ -151,15 +164,20 @@ import {
   addMatrixRow,
   addMonthPriority,
   addTaskForDate,
+  collectTasksForDate,
   createEmptyPeriodPlannerState,
+  moveMatrixCell,
   moveMatrixRow,
   removeMatrixGroup,
   removeMatrixRow,
   removeMonthPriority,
   removeTaskForDate,
   sanitizePeriodPlannerState,
+  setDailyObjective,
+  setMatrixCellMode,
   setMatrixCellValue,
   setPreferredMonthlyView,
+  setTaskModeForDate,
   toggleMonthPriority,
   toggleTaskForDate,
   updateMatrixGroup,
@@ -184,12 +202,32 @@ import {
   sanitizeCalmSliderState,
 } from './utils/calmSlider';
 import {
+  GamificationState,
+  answerEarlySleep,
+  answerPreClose,
+  computeGamificationBreakdown,
+  createDefaultGamificationState,
+  formatSignedPoints,
+  isEarlySleepPromptActive,
+  recordClosingChecklistCompleted,
+  recordPomodoroCompleted,
+  resetClosingChecklistCycle,
+  resetGamificationRulesToDefault,
+  rolloverGamificationForNewDay,
+  sanitizeGamificationState,
+  updateGamificationDailyGoal,
+  updateGamificationPreCloseHour,
+  updateGamificationRule,
+  upsertHourlyCheckIn,
+} from './utils/gamification';
+import {
   RecurringTask,
   addRecurringTask,
   applyRecurringTasksToPlanner,
   removeRecurringTask,
   sanitizeRecurringTasks,
   toggleRecurringTaskActive,
+  updateRecurringTask,
 } from './utils/recurringTasks';
 import {
   LearningObjective,
@@ -232,8 +270,11 @@ const STORAGE_KEYS = {
   recurringAppliedDate: 'ancla_recurring_applied_date_v1',
   planningTips: 'ancla_planning_tips_v1',
   planningTipsChecks: 'ancla_planning_tips_checks_v1',
+  dayClosingItems: 'ancla_day_closing_items_v1',
+  dayClosingChecks: 'ancla_day_closing_checks_v1',
   routineProgress: 'ancla_routine_progress_v1',
   calmSlider: 'ancla_calm_slider_v1',
+  gamification: 'ancla_gamification_v1',
 } as const;
 
 interface PomodoroSession {
@@ -264,6 +305,7 @@ type MainViewMode =
   | 'pomodoro'
   | 'habits'
   | 'dashboard'
+  | 'closing'
   | 'sunday'
   | 'dialogue'
   | 'script';
@@ -747,6 +789,26 @@ function readStoredPlanningTipsCheckedIds(todayKey: string): string[] {
   }
 }
 
+function readStoredDayClosingItems(): DayClosingItem[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.dayClosingItems);
+    if (!raw) return cloneDefaultDayClosingItems();
+    return sanitizeDayClosingItems(JSON.parse(raw));
+  } catch {
+    return cloneDefaultDayClosingItems();
+  }
+}
+
+function readStoredDayClosingCheckedIds(todayKey: string): string[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.dayClosingChecks);
+    if (!raw) return [];
+    return sanitizeDayClosingChecks(JSON.parse(raw), todayKey).checkedIds;
+  } catch {
+    return [];
+  }
+}
+
 function readStoredRoutineProgress() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.routineProgress);
@@ -764,6 +826,16 @@ function readStoredCalmSlider(todayKey: string): CalmSliderState {
     return sanitizeCalmSliderState(JSON.parse(raw), todayKey);
   } catch {
     return createDefaultCalmSliderState(todayKey);
+  }
+}
+
+function readStoredGamification(todayKey: string): GamificationState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.gamification);
+    if (!raw) return createDefaultGamificationState(todayKey);
+    return sanitizeGamificationState(JSON.parse(raw), todayKey);
+  } catch {
+    return createDefaultGamificationState(todayKey);
   }
 }
 
@@ -794,6 +866,7 @@ function getInitialViewMode(): MainViewMode {
   if (mode === 'pomodoro') return 'pomodoro';
   if (mode === 'habits') return 'habits';
   if (mode === 'dashboard') return 'dashboard';
+  if (mode === 'closing') return 'closing';
   if (mode === 'dialogue') return 'dialogue';
   if (mode === 'script') return 'script';
   if (mode === 'routine') return 'routine';
@@ -930,8 +1003,19 @@ export default function App() {
   );
   const [isRefreshingTips, setIsRefreshingTips] = useState<boolean>(false);
   const [isSavingTips, setIsSavingTips] = useState<boolean>(false);
+  const [dayClosingItems, setDayClosingItems] = useState<DayClosingItem[]>(() =>
+    readStoredDayClosingItems()
+  );
+  const [dayClosingCheckedIds, setDayClosingCheckedIds] = useState<string[]>(() =>
+    readStoredDayClosingCheckedIds(getLocalDateKey())
+  );
+  const [isRefreshingDayClosing, setIsRefreshingDayClosing] = useState<boolean>(false);
+  const [isSavingDayClosing, setIsSavingDayClosing] = useState<boolean>(false);
   const [calmSlider, setCalmSlider] = useState<CalmSliderState>(() =>
     readStoredCalmSlider(getLocalDateKey())
+  );
+  const [gamification, setGamification] = useState<GamificationState>(() =>
+    readStoredGamification(getLocalDateKey())
   );
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
   const [isSheetsSyncing, setIsSheetsSyncing] = useState<boolean>(false);
@@ -1068,7 +1152,10 @@ export default function App() {
       setCompass(createDefaultCompass());
       setPlan({ priority: '', optional1: '', optional2: '' });
       setPlannerEntries((prev) => {
-        const rolled = rolloverPlannerForNewDay(prev);
+        const rolled = rolloverPlannerForNewDay(
+          prev,
+          recurringTasks.map((t) => t.text)
+        );
         const applied = applyRecurringTasksToPlanner(
           rolled,
           recurringTasks,
@@ -1092,7 +1179,20 @@ export default function App() {
       setSundayChecklist((prev) => prev.map((item) => ({ ...item, done: false })));
       setHabitColumns((prev) => resetHabitColumnsChecks(prev));
       setDayReview((prev) => rolloverDayReviewState(prev, todayKey));
+      setGamification((prev) =>
+        rolloverGamificationForNewDay(
+          prev,
+          todayKey,
+          computeGamificationBreakdown(prev, {
+            compass,
+            priorityHabits,
+            hourlyHabits,
+            habitColumns,
+          })
+        )
+      );
       setPlanningTipsCheckedIds([]);
+      setDayClosingCheckedIds([]);
       setEnergy('normal');
       setStep(0);
       try {
@@ -1102,6 +1202,10 @@ export default function App() {
         );
         window.localStorage.setItem(
           STORAGE_KEYS.planningTipsChecks,
+          JSON.stringify({ dateKey: todayKey, checkedIds: [] })
+        );
+        window.localStorage.setItem(
+          STORAGE_KEYS.dayClosingChecks,
           JSON.stringify({ dateKey: todayKey, checkedIds: [] })
         );
       } catch {
@@ -1379,6 +1483,7 @@ export default function App() {
           pomodoroCount: m.pomodoroCount + 1,
           todayPomodoros: m.todayPomodoros + 1,
         }));
+        setGamification((g) => recordPomodoroCompleted(g));
       }
     }
 
@@ -1592,6 +1697,26 @@ export default function App() {
     }
   }, [periodPlanner]);
 
+  // Automatically pull new/updated tasks & daily objective scheduled for today
+  // from Matriz mensual / Calendario / Semanal into "Para hoy" (preserving tags).
+  const lastSyncedTodaySigRef = useRef<string>('');
+  useEffect(() => {
+    const todayKey = getLocalDateKey();
+    const scheduled = collectTasksForDate(periodPlanner, todayKey);
+    const sig = JSON.stringify({
+      todayKey,
+      items: scheduled.map((i) => ({ text: i.text.toLowerCase(), mode: i.mode ?? '' })),
+    });
+    if (sig === lastSyncedTodaySigRef.current) return;
+    lastSyncedTodaySigRef.current = sig;
+    if (scheduled.length === 0) return;
+
+    setPlannerEntries((prev) => {
+      const res = syncScheduledTasksIntoToday(prev, scheduled);
+      return res.addedCount > 0 ? res.entries : prev;
+    });
+  }, [periodPlanner]);
+
   useEffect(() => {
     try {
       window.localStorage.setItem(
@@ -1642,6 +1767,31 @@ export default function App() {
   useEffect(() => {
     try {
       window.localStorage.setItem(
+        STORAGE_KEYS.dayClosingItems,
+        JSON.stringify(dayClosingItems)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [dayClosingItems]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.dayClosingChecks,
+        JSON.stringify({
+          dateKey: getLocalDateKey(),
+          checkedIds: dayClosingCheckedIds,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [dayClosingCheckedIds]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
         STORAGE_KEYS.calmSlider,
         JSON.stringify(calmSlider)
       );
@@ -1649,6 +1799,28 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [calmSlider]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.gamification,
+        JSON.stringify(gamification)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [gamification]);
+
+  const gamificationBreakdown = useMemo(
+    () =>
+      computeGamificationBreakdown(gamification, {
+        compass,
+        priorityHabits,
+        hourlyHabits,
+        habitColumns,
+      }),
+    [gamification, compass, priorityHabits, hourlyHabits, habitColumns]
+  );
 
   const buildCurrentSyncSnapshot = useCallback((): AnclaSyncSnapshot => {
     return {
@@ -1681,6 +1853,12 @@ export default function App() {
         dateKey: getLocalDateKey(),
         checkedIds: planningTipsCheckedIds,
       },
+      dayClosingItems,
+      dayClosingChecks: {
+        dateKey: getLocalDateKey(),
+        checkedIds: dayClosingCheckedIds,
+      },
+      gamification,
     };
   }, [
     theme,
@@ -1706,6 +1884,9 @@ export default function App() {
     focusTasks,
     planningTips,
     planningTipsCheckedIds,
+    dayClosingItems,
+    dayClosingCheckedIds,
+    gamification,
   ]);
 
   const syncDataFingerprint = useMemo(
@@ -1734,6 +1915,9 @@ export default function App() {
         focusTasks,
         planningTips,
         planningTipsCheckedIds,
+        dayClosingItems,
+        dayClosingCheckedIds,
+        gamification,
       }),
     [
       theme,
@@ -1759,6 +1943,9 @@ export default function App() {
       focusTasks,
       planningTips,
       planningTipsCheckedIds,
+      dayClosingItems,
+      dayClosingCheckedIds,
+      gamification,
     ]
   );
 
@@ -1872,6 +2059,13 @@ export default function App() {
       if (snap.planningTipsChecks) {
         setPlanningTipsCheckedIds(snap.planningTipsChecks.checkedIds);
       }
+      if (snap.dayClosingItems) setDayClosingItems(snap.dayClosingItems);
+      if (snap.dayClosingChecks) {
+        setDayClosingCheckedIds(snap.dayClosingChecks.checkedIds);
+      }
+      if (snap.gamification) {
+        setGamification(snap.gamification);
+      }
       setSheetsSyncConfig((prev) => ({
         ...prev,
         ...target,
@@ -1930,6 +2124,54 @@ export default function App() {
       showToast(res.message);
     },
     [sheetsSyncConfig, planningTipsCheckedIds, showToast]
+  );
+
+  const handleRefreshDayClosingFromSheets = useCallback(async () => {
+    setIsRefreshingDayClosing(true);
+    const res = await pullDayClosingFromSheets(sheetsSyncConfig);
+    setIsRefreshingDayClosing(false);
+    if (res.ok && res.items) {
+      skipNextAutoPushRef.current = true;
+      setDayClosingItems(res.items);
+      if (res.spreadsheetUrl) {
+        setSheetsSyncConfig((prev) => ({ ...prev, sheetUrl: res.spreadsheetUrl }));
+      }
+    }
+    showToast(res.message);
+  }, [sheetsSyncConfig, showToast]);
+
+  const handleToggleDayClosingItem = useCallback((itemId: string) => {
+    setDayClosingCheckedIds((prev) => toggleDayClosingCheck(prev, itemId));
+  }, []);
+
+  const handleSaveDayClosingItems = useCallback(
+    async (nextItems: DayClosingItem[]) => {
+      const clean = sanitizeDayClosingItems(nextItems);
+      const nextCheckedIds = dayClosingCheckedIds.filter((id) =>
+        clean.some((item) => item.id === id)
+      );
+      setDayClosingItems(clean);
+      setDayClosingCheckedIds(nextCheckedIds);
+      if (!isSheetsSyncConfigured(sheetsSyncConfig)) {
+        showToast('Checklist de cierre actualizado y guardado en este navegador.');
+        return;
+      }
+      setIsSavingDayClosing(true);
+      const res = await saveDayClosingToSheets(sheetsSyncConfig, clean, {
+        dateKey: getLocalDateKey(),
+        checkedIds: nextCheckedIds,
+      });
+      setIsSavingDayClosing(false);
+      if (res.ok && res.items) {
+        skipNextAutoPushRef.current = true;
+        setDayClosingItems(res.items);
+        if (res.spreadsheetUrl) {
+          setSheetsSyncConfig((prev) => ({ ...prev, sheetUrl: res.spreadsheetUrl }));
+        }
+      }
+      showToast(res.message);
+    },
+    [sheetsSyncConfig, dayClosingCheckedIds, showToast]
   );
 
   const handleExportFullBackup = useCallback(() => {
@@ -2080,7 +2322,13 @@ export default function App() {
     // Reset daily checkmarks & fields while keeping editable habits, notes archive, goals, metrics, TTS, and email
     setCompass(createDefaultCompass());
     setPlan({ priority: '', optional1: '', optional2: '' });
-    setPlannerEntries((prev) => rolloverPlannerForNewDay(prev));
+    setPlannerEntries((prev) =>
+      rolloverPlannerForNewDay(
+        prev,
+        recurringTasks.map((t) => t.text)
+      )
+    );
+    setDayClosingCheckedIds([]);
     setPomodoroSession(createEmptyPomodoroSession());
     setPomodoroCheckInOpen(false);
     setPomodoroKind('focus');
@@ -2164,6 +2412,7 @@ export default function App() {
       objective: 'Caminar y despejar la mente',
       closingChecklist: createEmptyClosingChecklist(),
     }));
+    setGamification((g) => resetClosingChecklistCycle(g));
     setPomodoroRunning(true);
     showToast('Caminemos 5 min para despejar la mente.');
   };
@@ -2184,6 +2433,7 @@ export default function App() {
       objective: easyTask ? easyTask.text : 'Bloque fácil y ligero',
       closingChecklist: createEmptyClosingChecklist(),
     }));
+    setGamification((g) => resetClosingChecklistCycle(g));
     setPomodoroRunning(false);
     showToast(
       easyTask
@@ -2213,6 +2463,7 @@ export default function App() {
       ...prev,
       closingChecklist: createEmptyClosingChecklist(),
     }));
+    setGamification((g) => resetClosingChecklistCycle(g));
     setPomodoroRunning(true);
     showToast(`Seguimos con un nuevo bloque de ${nextMinutes} min.`);
   };
@@ -2391,9 +2642,13 @@ export default function App() {
           setFasting((prev) => ({ ...prev, active: false, targetTimestampMs: null }))
         }
         compass={compass}
-        onChangeObjective={(value) =>
-          setCompass((prev) => ({ ...prev, objective: value }))
-        }
+        onChangeObjective={(value) => {
+          setCompass((prev) => ({ ...prev, objective: value }));
+          const todayKey = getLocalDateKey();
+          setPeriodPlanner((prev) =>
+            setDailyObjective(prev, todayKey, value, { syncToTasks: false })
+          );
+        }}
         onToggleObjectiveDone={() =>
           setCompass((prev) => ({ ...prev, objectiveDone: !prev.objectiveDone }))
         }
@@ -2447,7 +2702,42 @@ export default function App() {
         sheetUrl={sheetsSyncConfig.sheetUrl}
       />
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-28">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-28 space-y-3">
+        <PointsBar
+          state={gamification}
+          breakdown={gamificationBreakdown}
+          plannerEntries={plannerEntries}
+          minutesOfDay={effectiveMinutesOfDay}
+          onSaveHourlyCheckIn={(input) => {
+            setGamification((prev) => upsertHourlyCheckIn(prev, input));
+            showToast('Revisión de la hora guardada.');
+          }}
+          onAnswerEarlySleep={(answer) =>
+            setGamification((prev) => answerEarlySleep(prev, answer))
+          }
+          onAnswerPreClose={(answer) => {
+            setGamification((prev) => answerPreClose(prev, answer));
+            if (answer === 'yes') {
+              showToast(`Pre-cierre registrado (+${Math.abs(gamification.rules.noPreClose)} pt).`);
+            } else if (answer === 'no') {
+              showToast(`Pre-cierre registrado (${gamification.rules.noPreClose} pt).`);
+            }
+          }}
+          onUpdateRule={(key, value) =>
+            setGamification((prev) => updateGamificationRule(prev, key, value))
+          }
+          onUpdateDailyGoal={(goal) =>
+            setGamification((prev) => updateGamificationDailyGoal(prev, goal))
+          }
+          onUpdatePreCloseHour={(hour) =>
+            setGamification((prev) => updateGamificationPreCloseHour(prev, hour))
+          }
+          onResetRules={() => {
+            setGamification((prev) => resetGamificationRulesToDefault(prev));
+            showToast('Reglas de puntos restauradas a valores por defecto.');
+          }}
+        />
+
         <PomodoroTopStrip
           durationMinutes={pomodoroMinutes}
           secondsLeft={pomodoroSecondsLeft}
@@ -2570,6 +2860,19 @@ export default function App() {
             <button
               type="button"
               role="tab"
+              aria-selected={viewMode === 'closing'}
+              onClick={() => setViewMode('closing')}
+              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'closing'
+                  ? 'bg-white text-[#2D312E] shadow-xs'
+                  : 'text-[#656C67] hover:text-[#2D312E]'
+              }`}
+            >
+              Cierre de día
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={viewMode === 'sunday'}
               onClick={() => setViewMode('sunday')}
               className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
@@ -2621,6 +2924,7 @@ export default function App() {
             state={periodPlanner}
             yearlyGoals={yearlyGoals}
             todayKey={getLocalDateKey()}
+            todayObjectiveFallback={compass.objective}
             onUpdateWeeklyGoal={handleUpdateWeeklyGoal}
             onUpdateMonthlyGoal={handleUpdateMonthlyGoal}
             onAddDayTask={(dateKey, text) =>
@@ -2628,6 +2932,11 @@ export default function App() {
             }
             onToggleDayTask={(dateKey, id) =>
               setPeriodPlanner((prev) => toggleTaskForDate(prev, dateKey, id))
+            }
+            onSetDayTaskMode={(dateKey, id, mode) =>
+              setPeriodPlanner((prev) =>
+                setTaskModeForDate(prev, dateKey, id, mode)
+              )
             }
             onRemoveDayTask={(dateKey, id) =>
               setPeriodPlanner((prev) => removeTaskForDate(prev, dateKey, id))
@@ -2648,9 +2957,28 @@ export default function App() {
             onSetMonthlyViewMode={(mode) =>
               setPeriodPlanner((prev) => setPreferredMonthlyView(prev, mode))
             }
+            onSetDailyObjective={(dateKey, value) => {
+              const todayKey = getLocalDateKey();
+              setPeriodPlanner((prev) => setDailyObjective(prev, dateKey, value));
+              if (dateKey === todayKey) {
+                setCompass((prev) => ({
+                  ...prev,
+                  objective: value.trim(),
+                  ...(value.trim() ? {} : { objectiveDone: false }),
+                }));
+                if (value.trim()) {
+                  showToast('Objetivo principal y tareas de hoy actualizados.');
+                }
+              }
+            }}
             onSetMatrixCell={(groupId, rowId, cellKey, value) =>
               setPeriodPlanner((prev) =>
                 setMatrixCellValue(prev, groupId, rowId, cellKey, value)
+              )
+            }
+            onSetMatrixCellMode={(groupId, rowId, cellKey, mode) =>
+              setPeriodPlanner((prev) =>
+                setMatrixCellMode(prev, groupId, rowId, cellKey, mode)
               )
             }
             onAddMatrixGroup={(emoji, label, color) =>
@@ -2681,12 +3009,17 @@ export default function App() {
                 )
               )
             }
+            onMoveMatrixCell={(source, target) =>
+              setPeriodPlanner((prev) => moveMatrixCell(prev, source, target))
+            }
             onSetAsMainGoal={(text) => {
+              const todayKey = getLocalDateKey();
               setCompass((prev) => ({
                 ...prev,
                 objective: text,
                 objectiveDone: false,
               }));
+              setPeriodPlanner((prev) => setDailyObjective(prev, todayKey, text));
               showToast('Objetivo principal actualizado desde el Planeador.');
             }}
             onSetAsSecondaryGoal={(text, targetIndex) => {
@@ -2887,7 +3220,19 @@ export default function App() {
         <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-6 items-start">
           <div className="space-y-4">
 
-            {viewMode === 'sunday' ? (
+            {viewMode === 'closing' ? (
+              <DayClosingPanel
+                items={dayClosingItems}
+                checkedIds={dayClosingCheckedIds}
+                sheetsConfigured={isSheetsSyncConfigured(sheetsSyncConfig)}
+                isRefreshing={isRefreshingDayClosing}
+                isSaving={isSavingDayClosing}
+                onToggleItem={handleToggleDayClosingItem}
+                onSaveItems={handleSaveDayClosingItems}
+                onRefreshFromSheets={handleRefreshDayClosingFromSheets}
+                onResetChecks={() => setDayClosingCheckedIds([])}
+              />
+            ) : viewMode === 'sunday' ? (
               <SundayChecklistPanel
                 items={sundayChecklist}
                 isTodaySunday={isTodaySunday}
@@ -2938,6 +3283,8 @@ export default function App() {
                 yearlyGoals={yearlyGoals}
                 habitColumns={habitColumns}
                 calmSlider={calmSlider}
+                gamification={gamification}
+                gamificationBreakdown={gamificationBreakdown}
                 onUpdateMonthlyGoal={handleUpdateMonthlyGoal}
                 onUpdateWeeklyGoal={handleUpdateWeeklyGoal}
                 onAdjustPomodoroCount={(delta) =>
@@ -2967,6 +3314,17 @@ export default function App() {
                 energy={energy}
                 onSelectEnergy={setEnergy}
                 onStartMorning={() => goToStep(1)}
+                earlySleepPromptVisible={isEarlySleepPromptActive(gamification.today)}
+                earlySleepYesPoints={Math.abs(gamification.rules.lateSleep)}
+                earlySleepNoPoints={gamification.rules.lateSleep}
+                onAnswerEarlySleep={(answer) => {
+                  setGamification((prev) => answerEarlySleep(prev, answer));
+                  showToast(
+                    answer === 'yes'
+                      ? `Dormiste temprano (+${Math.abs(gamification.rules.lateSleep)} pt).`
+                      : `Registrado (${gamification.rules.lateSleep} pt).`
+                  );
+                }}
                 secondsLeft={secondsLeft}
                 totalSeconds={totalSeconds}
                 isRunning={isRunning}
@@ -3092,21 +3450,32 @@ export default function App() {
                 onChangeClosingNote={(value) =>
                   setPomodoroSession((prev) => ({ ...prev, closingNote: value }))
                 }
-                onToggleClosingCheck={(key) =>
+                onToggleClosingCheck={(key) => {
+                  const nextChecklist = {
+                    ...pomodoroSession.closingChecklist,
+                    [key]: !pomodoroSession.closingChecklist[key],
+                  };
                   setPomodoroSession((prev) => ({
                     ...prev,
-                    closingChecklist: {
-                      ...prev.closingChecklist,
-                      [key]: !prev.closingChecklist[key],
-                    },
-                  }))
-                }
-                onResetClosingChecklist={() =>
+                    closingChecklist: nextChecklist,
+                  }));
+                  if (Object.values(nextChecklist).every(Boolean)) {
+                    const result = recordClosingChecklistCompleted(gamification);
+                    if (result.awarded) {
+                      setGamification(result.state);
+                      showToast(
+                        `Checklist de cierre completado (${formatSignedPoints(gamification.rules.pomodoroChecklist)} pts).`
+                      );
+                    }
+                  }
+                }}
+                onResetClosingChecklist={() => {
                   setPomodoroSession((prev) => ({
                     ...prev,
                     closingChecklist: createEmptyClosingChecklist(),
-                  }))
-                }
+                  }));
+                  setGamification((g) => resetClosingChecklistCycle(g));
+                }}
                 onOpenCheckIn={() => {
                   setPomodoroRunning(false);
                   setPomodoroCheckInOpen(true);
@@ -3175,11 +3544,59 @@ export default function App() {
                   showToast('Tarea recurrente programada.');
                 }
               }}
+              onUpdateRecurringTask={(id, patch) => {
+                const previous = recurringTasks.find((t) => t.id === id);
+                setRecurringTasks((prev) =>
+                  updateRecurringTask(prev, id, {
+                    ...patch,
+                    hasModePatch: true,
+                  })
+                );
+                if (previous) {
+                  setPlannerEntries((prev) => {
+                    const prevLower = previous.text.trim().toLowerCase();
+                    const nextEntries = { ...prev };
+                    let updated = false;
+                    for (const [slotKey, entry] of Object.entries(nextEntries)) {
+                      if (
+                        entry &&
+                        (entry.recurring ||
+                          entry.text.trim().toLowerCase() === prevLower) &&
+                        entry.text.trim().toLowerCase() === prevLower
+                      ) {
+                        const updatedEntry = {
+                          ...entry,
+                          text: patch.text.trim(),
+                          recurring: true,
+                          ...(patch.mode ? { mode: patch.mode } : {}),
+                        };
+                        if (!patch.mode) delete updatedEntry.mode;
+                        if (
+                          patch.timeSlot !== slotKey &&
+                          !nextEntries[patch.timeSlot]?.text?.trim()
+                        ) {
+                          delete nextEntries[slotKey];
+                          nextEntries[patch.timeSlot] = updatedEntry;
+                        } else {
+                          nextEntries[slotKey] = updatedEntry;
+                        }
+                        updated = true;
+                        break;
+                      }
+                    }
+                    return updated ? nextEntries : prev;
+                  });
+                }
+                showToast('Tarea recurrente actualizada.');
+              }}
               onToggleRecurringTask={(id) =>
                 setRecurringTasks((prev) => toggleRecurringTaskActive(prev, id))
               }
               onRemoveRecurringTask={(id) =>
                 setRecurringTasks((prev) => removeRecurringTask(prev, id))
+              }
+              onAddTodaySlot={() =>
+                setPlannerEntries((prev) => ensureExtraTodayPlannerSlot(prev).entries)
               }
               onApplyRecurringToday={() => {
                 const res = applyRecurringTasksToPlanner(
@@ -3200,11 +3617,13 @@ export default function App() {
                 }
               }}
               onSetAsMainGoal={(_slotKey, text) => {
+                const todayKey = getLocalDateKey();
                 setCompass((prev) => ({
                   ...prev,
                   objective: text,
                   objectiveDone: false,
                 }));
+                setPeriodPlanner((prev) => setDailyObjective(prev, todayKey, text));
                 showToast('Marcada como objetivo principal de hoy.');
               }}
               onSetAsSecondaryGoal={(_slotKey, text, targetIndex) => {
@@ -3237,6 +3656,7 @@ export default function App() {
                     text,
                     done: prev[timeHHMM]?.done ?? false,
                     ...(prev[timeHHMM]?.mode ? { mode: prev[timeHHMM].mode } : {}),
+                    ...(prev[timeHHMM]?.recurring ? { recurring: true } : {}),
                   },
                 }))
               }
@@ -3262,11 +3682,13 @@ export default function App() {
                       text: existing.text,
                       done: existing.done,
                       mode,
+                      ...(existing.recurring ? { recurring: true } : {}),
                     };
                   } else if (existing.text.trim().length > 0 || existing.done) {
                     next[slotKey] = {
                       text: existing.text,
                       done: existing.done,
+                      ...(existing.recurring ? { recurring: true } : {}),
                     };
                   } else {
                     delete next[slotKey];
@@ -3276,7 +3698,12 @@ export default function App() {
               }
               onDuplicateAndPush={(slots, sourceKey) => {
                 setPlannerEntries((prev) => {
-                  const res = duplicatePlannerSlotAndPush(prev, slots, sourceKey);
+                  const res = duplicatePlannerSlotAndPush(
+                    prev,
+                    slots,
+                    sourceKey,
+                    recurringTasks.map((t) => t.text)
+                  );
                   if (!res.targetKey) {
                     showToast('Escribe una tarea o elige un modo antes de duplicar.');
                   } else if (res.overflowedToTomorrow) {
@@ -3293,7 +3720,12 @@ export default function App() {
               }}
               onPushForward30Min={(slots, currentSlotKey) => {
                 setPlannerEntries((prev) => {
-                  const res = pushPlannerForward30Min(prev, slots, currentSlotKey);
+                  const res = pushPlannerForward30Min(
+                    prev,
+                    slots,
+                    currentSlotKey,
+                    recurringTasks.map((t) => t.text)
+                  );
                   if (res.movedCount === 0) {
                     showToast('No hay tareas desde la hora actual para empujar.');
                   } else if (res.overflowedToTomorrow) {

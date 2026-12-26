@@ -12,6 +12,7 @@ export interface PlannerEntry {
   text: string;
   done: boolean;
   mode?: PlannerEnergyMode;
+  recurring?: boolean;
 }
 
 export type PlannerEntries = Record<string, PlannerEntry>;
@@ -160,8 +161,149 @@ export function getTimeOverrideMinutesFromSearch(search: string): number | null 
 }
 
 export const PLANNER_TODAY_KEY = 'para_hoy';
+export const PLANNER_TODAY_PREFIX = 'para_hoy_';
 export const PLANNER_TOMORROW_KEY = 'manana';
 export const PLANNER_YESTERDAY_PREFIX = 'ayer_';
+
+export function isTodayPlannerKey(key: string): boolean {
+  return key === PLANNER_TODAY_KEY || /^para_hoy_\d+$/i.test(key);
+}
+
+export function getTodayPlannerSlotIndex(key: string): number {
+  if (key === PLANNER_TODAY_KEY) return 1;
+  const suffix = Number(key.slice(PLANNER_TODAY_PREFIX.length));
+  return Number.isFinite(suffix) && suffix >= 2 ? suffix : 9999;
+}
+
+export function getTodayPlannerKeys(entries: PlannerEntries): string[] {
+  const extras = Object.keys(entries)
+    .filter((key) => key !== PLANNER_TODAY_KEY && isTodayPlannerKey(key))
+    .sort((a, b) => getTodayPlannerSlotIndex(a) - getTodayPlannerSlotIndex(b));
+  return [PLANNER_TODAY_KEY, ...extras];
+}
+
+export function getNextTodayPlannerKey(entries: PlannerEntries): string {
+  const existing = getTodayPlannerKeys(entries);
+  let maxIndex = 1;
+  for (const key of existing) {
+    const idx = getTodayPlannerSlotIndex(key);
+    if (idx < 9999 && idx > maxIndex) maxIndex = idx;
+  }
+  return `${PLANNER_TODAY_PREFIX}${maxIndex + 1}`;
+}
+
+export function ensureExtraTodayPlannerSlot(entries: PlannerEntries): {
+  entries: PlannerEntries;
+  newKey: string;
+} {
+  // First check if the single base row exists without empty trailing extras:
+  // adding a slot creates para_hoy_2 (or next index) with an empty entry object
+  // Wait — hasEntryData would be false, so keep a placeholder empty entry on the key.
+  const keys = getTodayPlannerKeys(entries);
+  const newKey = getNextTodayPlannerKey(entries);
+  const next: PlannerEntries = { ...entries };
+  if (!next[PLANNER_TODAY_KEY]) {
+    next[PLANNER_TODAY_KEY] = { text: '', done: false };
+  }
+  // Ensure existing keys stay present
+  for (const k of keys) {
+    if (!next[k]) next[k] = { text: '', done: false };
+  }
+  next[newKey] = { text: '', done: false };
+  return { entries: next, newKey };
+}
+
+/**
+ * Compacts all "Para hoy" rows:
+ * - Preserves every row that has text or mode starting from para_hoy, para_hoy_2, ...
+ * - Removes empty extra rows so when 0 or 1 active items remain, only para_hoy stays.
+ */
+export function compactTodayPlannerEntries(entries: PlannerEntries): PlannerEntries {
+  const existingKeys = getTodayPlannerKeys(entries);
+  const active: PlannerEntry[] = [];
+  for (const key of existingKeys) {
+    const item = entries[key];
+    if (hasEntryData(item)) {
+      active.push({ ...item });
+    }
+  }
+
+  const next: PlannerEntries = { ...entries };
+  for (const key of existingKeys) {
+    delete next[key];
+  }
+
+  if (active.length === 0) {
+    return next;
+  }
+
+  active.forEach((item, idx) => {
+    const key = idx === 0 ? PLANNER_TODAY_KEY : `${PLANNER_TODAY_PREFIX}${idx + 1}`;
+    next[key] = item;
+  });
+
+  return next;
+}
+
+export interface SyncableTodayTask {
+  text: string;
+  mode?: PlannerEnergyMode;
+  done?: boolean;
+}
+
+/**
+ * Pulls scheduled tasks for today into the "Para hoy" slots without duplicating
+ * tasks that already exist anywhere in today's planner (Para hoy, timed slots, or Ayer).
+ * Creates extra para_hoy_2, para_hoy_3... slots automatically when needed.
+ */
+export function syncScheduledTasksIntoToday(
+  entries: PlannerEntries,
+  items: ReadonlyArray<SyncableTodayTask>
+): { entries: PlannerEntries; addedCount: number; addedTexts: string[] } {
+  if (items.length === 0) {
+    return { entries, addedCount: 0, addedTexts: [] };
+  }
+
+  const existingTexts = new Set<string>();
+  for (const [key, entry] of Object.entries(entries)) {
+    if (key === PLANNER_TOMORROW_KEY) continue;
+    const clean = entry?.text?.trim().toLowerCase();
+    if (clean) existingTexts.add(clean);
+  }
+
+  const next: PlannerEntries = { ...entries };
+  let addedCount = 0;
+  const addedTexts: string[] = [];
+
+  for (const item of items) {
+    const trimmed = item.text.trim();
+    if (!trimmed) continue;
+    const normalized = trimmed.toLowerCase();
+    if (existingTexts.has(normalized)) continue;
+
+    // Try filling the first empty existing Para hoy slot first
+    const todayKeys = getTodayPlannerKeys(next);
+    let targetKey = todayKeys.find((k) => !next[k]?.text?.trim());
+    if (!targetKey) {
+      targetKey = getNextTodayPlannerKey(next);
+    }
+
+    next[targetKey] = {
+      text: trimmed,
+      done: Boolean(item.done),
+      ...(item.mode ? { mode: item.mode } : {}),
+    };
+    existingTexts.add(normalized);
+    addedCount += 1;
+    addedTexts.push(trimmed);
+  }
+
+  if (addedCount === 0) {
+    return { entries, addedCount: 0, addedTexts: [] };
+  }
+
+  return { entries: next, addedCount, addedTexts };
+}
 
 export function isYesterdayPlannerKey(key: string): boolean {
   return /^ayer_[a-z0-9_-]+$/i.test(key);
@@ -184,7 +326,7 @@ export function getYesterdayPlannerKeys(entries: PlannerEntries): string[] {
 
 export function isSpecialPlannerKey(key: string): boolean {
   return (
-    key === PLANNER_TODAY_KEY ||
+    isTodayPlannerKey(key) ||
     key === PLANNER_TOMORROW_KEY ||
     isYesterdayPlannerKey(key)
   );
@@ -218,11 +360,13 @@ export function countPlannerEntries(entries: PlannerEntries): {
 
 export function formatPlannerEntriesForExport(entries: PlannerEntries): string[] {
   const lines: string[] = [];
-  const todayEntry = entries[PLANNER_TODAY_KEY];
-  if (todayEntry && todayEntry.text.trim().length > 0) {
-    lines.push(
-      `[${todayEntry.done ? 'x' : ' '}] Para hoy · ${todayEntry.text.trim()}${formatModeSuffix(todayEntry.mode)}`
-    );
+  for (const key of getTodayPlannerKeys(entries)) {
+    const todayEntry = entries[key];
+    if (todayEntry && todayEntry.text.trim().length > 0) {
+      lines.push(
+        `[${todayEntry.done ? 'x' : ' '}] Para hoy · ${todayEntry.text.trim()}${formatModeSuffix(todayEntry.mode)}`
+      );
+    }
   }
 
   const slotLines = Object.entries(entries)
@@ -250,11 +394,36 @@ export function formatPlannerEntriesForExport(entries: PlannerEntries): string[]
   return lines;
 }
 
+function isRecurringEntry(
+  entry: PlannerEntry | undefined,
+  recurringTexts?: ReadonlySet<string>
+): boolean {
+  if (!entry) return false;
+  if (entry.recurring) return true;
+  if (!recurringTexts || recurringTexts.size === 0) return false;
+  const trimmed = entry.text.trim().toLowerCase();
+  return trimmed.length > 0 && recurringTexts.has(trimmed);
+}
+
+function normalizeRecurringTextSet(
+  texts?: ReadonlyArray<string>
+): ReadonlySet<string> | undefined {
+  if (!texts || texts.length === 0) return undefined;
+  const set = new Set<string>();
+  for (const t of texts) {
+    const clean = t.trim().toLowerCase();
+    if (clean) set.add(clean);
+  }
+  return set.size > 0 ? set : undefined;
+}
+
 function appendOverflowToTomorrow(
   next: PlannerEntries,
-  lastEntry: PlannerEntry | undefined
+  lastEntry: PlannerEntry | undefined,
+  recurringTexts?: ReadonlySet<string>
 ): boolean {
   if (!lastEntry || lastEntry.text.trim().length === 0) return false;
+  if (isRecurringEntry(lastEntry, recurringTexts)) return false;
   const existingTomorrow = next[PLANNER_TOMORROW_KEY]?.text.trim() ?? '';
   const overflowText = lastEntry.text.trim();
   const combinedText = existingTomorrow
@@ -274,7 +443,8 @@ function appendOverflowToTomorrow(
 export function pushPlannerForward30Min(
   entries: PlannerEntries,
   slots: string[],
-  currentSlotKey: string
+  currentSlotKey: string,
+  recurringTaskTexts?: ReadonlyArray<string>
 ): {
   entries: PlannerEntries;
   movedCount: number;
@@ -283,6 +453,7 @@ export function pushPlannerForward30Min(
   if (slots.length === 0) {
     return { entries, movedCount: 0, overflowedToTomorrow: false };
   }
+  const recurringSet = normalizeRecurringTextSet(recurringTaskTexts);
 
   let startIdx = slots.indexOf(currentSlotKey);
   if (startIdx === -1) {
@@ -300,7 +471,7 @@ export function pushPlannerForward30Min(
   // Handle overflow from the last visible slot into "Mañana"
   const lastSlotKey = slots[slots.length - 1];
   const lastEntry = entries[lastSlotKey];
-  if (appendOverflowToTomorrow(next, lastEntry)) {
+  if (appendOverflowToTomorrow(next, lastEntry, recurringSet)) {
     overflowedToTomorrow = true;
     movedCount += 1;
   }
@@ -329,7 +500,8 @@ export function pushPlannerForward30Min(
 export function duplicatePlannerSlotAndPush(
   entries: PlannerEntries,
   slots: string[],
-  sourceKey: string
+  sourceKey: string,
+  recurringTaskTexts?: ReadonlyArray<string>
 ): {
   entries: PlannerEntries;
   targetKey: string | null;
@@ -338,6 +510,7 @@ export function duplicatePlannerSlotAndPush(
   if (slots.length === 0 || sourceKey === PLANNER_TOMORROW_KEY) {
     return { entries, targetKey: null, overflowedToTomorrow: false };
   }
+  const recurringSet = normalizeRecurringTextSet(recurringTaskTexts);
 
   const sourceEntry = entries[sourceKey];
   if (!hasEntryData(sourceEntry)) {
@@ -345,7 +518,7 @@ export function duplicatePlannerSlotAndPush(
   }
 
   const insertIdx =
-    sourceKey === PLANNER_TODAY_KEY ? 0 : slots.indexOf(sourceKey) + 1;
+    isTodayPlannerKey(sourceKey) ? 0 : slots.indexOf(sourceKey) + 1;
 
   if (insertIdx < 0) {
     return { entries, targetKey: null, overflowedToTomorrow: false };
@@ -355,7 +528,7 @@ export function duplicatePlannerSlotAndPush(
 
   // If duplicating the very last visible slot, send the copy to "Mañana"
   if (insertIdx >= slots.length) {
-    const overflowed = appendOverflowToTomorrow(next, sourceEntry);
+    const overflowed = appendOverflowToTomorrow(next, sourceEntry, recurringSet);
     return {
       entries: next,
       targetKey: overflowed ? PLANNER_TOMORROW_KEY : null,
@@ -365,7 +538,11 @@ export function duplicatePlannerSlotAndPush(
 
   // Overflow the last visible slot into "Mañana" before shifting down
   const lastSlotKey = slots[slots.length - 1];
-  const overflowedToTomorrow = appendOverflowToTomorrow(next, entries[lastSlotKey]);
+  const overflowedToTomorrow = appendOverflowToTomorrow(
+    next,
+    entries[lastSlotKey],
+    recurringSet
+  );
 
   // Shift slots from end down to insertIdx forward by 1 half-hour step
   for (let i = slots.length - 2; i >= insertIdx; i -= 1) {
@@ -393,11 +570,15 @@ export function duplicatePlannerSlotAndPush(
   };
 }
 
-export function rolloverPlannerForNewDay(entries: PlannerEntries): PlannerEntries {
+export function rolloverPlannerForNewDay(
+  entries: PlannerEntries,
+  recurringTaskTexts?: ReadonlyArray<string>
+): PlannerEntries {
   const next: PlannerEntries = {};
+  const recurringSet = normalizeRecurringTextSet(recurringTaskTexts);
 
   const tomorrow = entries[PLANNER_TOMORROW_KEY];
-  if (tomorrow && tomorrow.text.trim().length > 0) {
+  if (tomorrow && tomorrow.text.trim().length > 0 && !isRecurringEntry(tomorrow, recurringSet)) {
     next[PLANNER_TODAY_KEY] = {
       text: tomorrow.text.trim(),
       done: false,
@@ -409,6 +590,7 @@ export function rolloverPlannerForNewDay(entries: PlannerEntries): PlannerEntrie
   const carryOver: PlannerEntry[] = [];
   const addCarryOver = (entry: PlannerEntry | undefined) => {
     if (!entry || entry.done) return;
+    if (isRecurringEntry(entry, recurringSet)) return;
     const trimmed = entry.text.trim();
     if (!trimmed) return;
     const normalized = trimmed.toLowerCase();
@@ -421,8 +603,10 @@ export function rolloverPlannerForNewDay(entries: PlannerEntries): PlannerEntrie
     });
   };
 
-  // Preserve unfinished task from Para hoy, timed slots (chronological), and prior Ayer tasks
-  addCarryOver(entries[PLANNER_TODAY_KEY]);
+  // Preserve unfinished tasks from all Para hoy slots, timed slots (chronological), and prior Ayer tasks
+  for (const key of getTodayPlannerKeys(entries)) {
+    addCarryOver(entries[key]);
+  }
   const timedKeys = Object.keys(entries)
     .filter((key) => !isSpecialPlannerKey(key))
     .sort((a, b) => a.localeCompare(b));
@@ -449,6 +633,56 @@ export function reorderPlannerRows(
   if (fromKey === toKey) return entries;
   const fromIsYesterday = isYesterdayPlannerKey(fromKey);
   const toIsYesterday = isYesterdayPlannerKey(toKey);
+  const fromIsToday = isTodayPlannerKey(fromKey);
+  const toIsToday = isTodayPlannerKey(toKey);
+
+  // Dragging a "Para hoy" row into a timed slot moves it cleanly into that hour
+  // (shifting occupied timed slots down if needed) and collapses extra empty "Para hoy" rows.
+  if (fromIsToday && !toIsToday && !toIsYesterday && toKey !== PLANNER_TOMORROW_KEY) {
+    const sourceEntry = entries[fromKey];
+    if (!hasEntryData(sourceEntry)) return entries;
+
+    const timedKeys = orderedKeys.filter((key) => !isSpecialPlannerKey(key));
+    const targetIdx = timedKeys.indexOf(toKey);
+    if (targetIdx === -1) return entries;
+
+    const next: PlannerEntries = { ...entries };
+    delete next[fromKey];
+
+    if (!hasEntryData(next[toKey])) {
+      next[toKey] = { ...sourceEntry };
+      return compactTodayPlannerEntries(next);
+    }
+
+    // Shift occupied timed slots down into the next free slot (or overflow the last slot to Mañana)
+    let emptyIdx = -1;
+    for (let i = targetIdx + 1; i < timedKeys.length; i += 1) {
+      if (!hasEntryData(next[timedKeys[i]])) {
+        emptyIdx = i;
+        break;
+      }
+    }
+
+    if (emptyIdx === -1) {
+      const lastKey = timedKeys[timedKeys.length - 1];
+      appendOverflowToTomorrow(next, entries[lastKey]);
+      emptyIdx = timedKeys.length - 1;
+    }
+
+    for (let i = emptyIdx - 1; i >= targetIdx; i -= 1) {
+      const moveFrom = timedKeys[i];
+      const moveTo = timedKeys[i + 1];
+      const moving = entries[moveFrom];
+      if (hasEntryData(moving)) {
+        next[moveTo] = { ...moving };
+      } else {
+        delete next[moveTo];
+      }
+    }
+
+    next[toKey] = { ...sourceEntry };
+    return compactTodayPlannerEntries(next);
+  }
 
   // Dragging an "Ayer" row up into the planner (timed slot, Para hoy, or Mañana)
   if (fromIsYesterday && !toIsYesterday) {
@@ -463,9 +697,9 @@ export function reorderPlannerRows(
       return next;
     }
 
-    if (toKey === PLANNER_TODAY_KEY) {
-      const displaced = next[PLANNER_TODAY_KEY];
-      next[PLANNER_TODAY_KEY] = { ...sourceEntry };
+    if (toIsToday) {
+      const displaced = next[toKey];
+      next[toKey] = { ...sourceEntry };
       if (hasEntryData(displaced)) {
         next[fromKey] = { ...displaced };
       }
@@ -523,14 +757,26 @@ export function reorderPlannerRows(
     else delete next[toKey];
     if (hasEntryData(toEntry)) next[fromKey] = { ...toEntry };
     else delete next[fromKey];
-    return next;
+    return fromIsToday ? compactTodayPlannerEntries(next) : next;
+  }
+
+  // Dragging a Para hoy row to Mañana moves it and compacts extra empty Para hoy slots
+  if (fromIsToday && toKey === PLANNER_TOMORROW_KEY) {
+    const sourceEntry = entries[fromKey];
+    if (!hasEntryData(sourceEntry)) return entries;
+    const next: PlannerEntries = { ...entries };
+    delete next[fromKey];
+    appendOverflowToTomorrow(next, sourceEntry);
+    return compactTodayPlannerEntries(next);
   }
 
   // Reorder strictly within its own section so timed slots never spill into Ayer rows
   const sectionKeys =
     fromIsYesterday && toIsYesterday
       ? orderedKeys.filter((key) => isYesterdayPlannerKey(key))
-      : orderedKeys.filter((key) => !isYesterdayPlannerKey(key));
+      : fromIsToday && toIsToday
+        ? orderedKeys.filter((key) => isTodayPlannerKey(key))
+        : orderedKeys.filter((key) => !isYesterdayPlannerKey(key));
 
   const fromIdx = sectionKeys.indexOf(fromKey);
   const toIdx = sectionKeys.indexOf(toKey);

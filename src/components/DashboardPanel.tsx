@@ -47,6 +47,11 @@ import {
   getCalmSliderDaySummary,
   getCalmSliderRecentDayAverages,
 } from '../utils/calmSlider';
+import {
+  GamificationBreakdown,
+  GamificationState,
+} from '../utils/gamification';
+import { DashboardPointsCard } from './DashboardPointsCard';
 import { HourlyHabit, PriorityHabit, getLocalDateKey } from '../utils/habitsAndExport';
 
 interface DashboardPanelProps {
@@ -73,6 +78,8 @@ interface DashboardPanelProps {
   onShowToast: (message: string) => void;
   habitColumns?: HabitColumnsState;
   calmSlider?: CalmSliderState;
+  gamification?: GamificationState;
+  gamificationBreakdown?: GamificationBreakdown;
 }
 
 type GoalsView = 'monthly' | 'weekly';
@@ -95,6 +102,8 @@ export function DashboardPanel({
   onShowToast,
   habitColumns,
   calmSlider,
+  gamification,
+  gamificationBreakdown,
 }: DashboardPanelProps) {
   const now = useMemo(() => new Date(), []);
   const todayKey = useMemo(() => getLocalDateKey(now), [now]);
@@ -539,6 +548,15 @@ export function DashboardPanel({
           })}
         </div>
       </div>
+
+      {/* Daily Gamification Points Evolution */}
+      {gamification && gamificationBreakdown ? (
+        <DashboardPointsCard
+          state={gamification}
+          todayBreakdown={gamificationBreakdown}
+          todayKey={todayKey}
+        />
+      ) : null}
 
       {/* Calm & Stress Slider Average Reading */}
       {calmSlider && calmTodaySummary ? (

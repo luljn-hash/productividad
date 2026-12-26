@@ -66,6 +66,17 @@ import {
   formatRecurringDaysLabel,
   sanitizeRecurringTasks,
 } from './recurringTasks';
+import {
+  GamificationState,
+  sanitizeGamificationState,
+} from './gamification';
+import {
+  DEFAULT_DAY_CLOSING_ITEMS,
+  DayClosingCheckState,
+  DayClosingItem,
+  sanitizeDayClosingChecks,
+  sanitizeDayClosingItems,
+} from './dayClosingChecklist';
 import { SundayChecklistItem } from './sundayChecklist';
 
 export interface SheetsSyncConfig {
@@ -104,6 +115,9 @@ export interface AnclaSyncSnapshot {
   focusTasks?: FocusTaskTemplate[];
   planningTips?: PlanningTip[];
   planningTipsChecks?: PlanningTipsCheckState;
+  dayClosingItems?: DayClosingItem[];
+  dayClosingChecks?: DayClosingCheckState;
+  gamification?: GamificationState;
 }
 
 export const SHEETS_TOKEN_PLACEHOLDER = 'PON_TU_TOKEN_AQUI';
@@ -303,6 +317,9 @@ function sanitizePlannerEntries(raw: unknown): PlannerEntries {
         text: (value as { text: string }).text,
         done: Boolean((value as { done?: unknown }).done),
         ...(parsedMode ? { mode: parsedMode } : {}),
+        ...((value as { recurring?: unknown }).recurring === true
+          ? { recurring: true }
+          : {}),
       };
     }
   }
@@ -351,7 +368,10 @@ export function sanitizeImportedSyncState(
     'recurringTasks' in obj ||
     'focusTasks' in obj ||
     'planningTips' in obj ||
-    'planningTipsChecks' in obj;
+    'planningTipsChecks' in obj ||
+    'dayClosingItems' in obj ||
+    'dayClosingChecks' in obj ||
+    'gamification' in obj;
   if (!hasKnownShape) return null;
 
   const defaultTts = createDefaultTtsConfig();
@@ -535,6 +555,15 @@ export function sanitizeImportedSyncState(
     planningTipsChecks: obj.planningTipsChecks
       ? sanitizePlanningTipsChecks(obj.planningTipsChecks, todayKey)
       : undefined,
+    dayClosingItems: obj.dayClosingItems
+      ? sanitizeDayClosingItems(obj.dayClosingItems)
+      : undefined,
+    dayClosingChecks: obj.dayClosingChecks
+      ? sanitizeDayClosingChecks(obj.dayClosingChecks, todayKey)
+      : undefined,
+    gamification: obj.gamification
+      ? sanitizeGamificationState(obj.gamification, todayKey)
+      : undefined,
   };
 }
 
@@ -615,12 +644,14 @@ function doPost(e) {
       if (action === 'pull') {
         const saved = loadRawState_(ss);
         const tips = readTipsSheet_(ss);
+        const dayClosing = readDayClosingSheet_(ss);
         if (!saved) {
           return jsonResponse_({
             ok: true,
             empty: true,
             state: null,
             tips: tips,
+            dayClosing: dayClosing,
             spreadsheetUrl: spreadsheetUrl,
           });
         }
@@ -630,6 +661,7 @@ function doPost(e) {
           spreadsheetUrl: spreadsheetUrl,
           state: saved.state,
           tips: tips,
+          dayClosing: dayClosing,
         });
       }
 
@@ -647,6 +679,24 @@ function doPost(e) {
         return jsonResponse_({
           ok: true,
           tips: savedTips,
+          spreadsheetUrl: spreadsheetUrl,
+        });
+      }
+
+      if (action === 'pullDayClosing') {
+        ensureDayClosingSheetSeeded_(ss);
+        return jsonResponse_({
+          ok: true,
+          items: readDayClosingSheet_(ss),
+          spreadsheetUrl: spreadsheetUrl,
+        });
+      }
+
+      if (action === 'saveDayClosing') {
+        const savedClosing = writeDayClosingSheet_(ss, body.items, body.checks);
+        return jsonResponse_({
+          ok: true,
+          items: savedClosing,
           spreadsheetUrl: spreadsheetUrl,
         });
       }
@@ -913,6 +963,9 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
 
   // 12. Tips (editable en Sheets: conserva Título/Texto/Color y actualiza solo Hecho hoy/Fecha)
   syncTipsChecksToSheet_(ss, state.planningTipsChecks, state.activeDate);
+
+  // 13. Cierre_Dia (editable en Sheets: conserva Tarea/Nota y actualiza solo Hecho hoy/Fecha)
+  syncDayClosingChecksToSheet_(ss, state.dayClosingChecks, state.activeDate);
 }
 
 function ensureTipsSheetSeeded_(ss) {
@@ -1011,6 +1064,103 @@ function writeTipsSheet_(ss, rawTips, checks) {
   }
   sheet.clearContents();
   sheet.getRange(1, 1, rows.length, 5).setValues(rows);
+  return saved;
+}
+
+function ensureDayClosingSheetSeeded_(ss) {
+  let sheet = ss.getSheetByName('Cierre_Dia');
+  if (!sheet) sheet = ss.insertSheet('Cierre_Dia');
+  if (sheet.getLastRow() >= 2) {
+    const h3 = String(sheet.getRange(1, 3).getValue() || '').trim();
+    const h4 = String(sheet.getRange(1, 4).getValue() || '').trim();
+    if (!h3 || !h4) {
+      sheet.getRange(1, 3, 1, 2).setValues([['Hecho hoy', 'Fecha']]);
+    }
+    return sheet;
+  }
+  const seed = [
+    ['Tarea', 'Nota', 'Hecho hoy', 'Fecha'],
+    ${DEFAULT_DAY_CLOSING_ITEMS.map(
+      (item) =>
+        `[${JSON.stringify(item.text)}, ${JSON.stringify(item.note)}, 'No', '']`
+    ).join(',\n    ')},
+  ];
+  sheet.clearContents();
+  sheet.getRange(1, 1, seed.length, 4).setValues(seed);
+  return sheet;
+}
+
+function readDayClosingSheet_(ss) {
+  const sheet = ensureDayClosingSheetSeeded_(ss);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  const values = sheet.getRange(2, 1, lastRow - 1, 2).getValues();
+  const out = [];
+  for (let i = 0; i < values.length; i++) {
+    const text = String(values[i][0] || '').trim();
+    const note = String(values[i][1] || '').trim();
+    if (!text && !note) continue;
+    out.push({ id: 'close-' + (out.length + 1), text: text || note, note: text ? note : '' });
+  }
+  return out;
+}
+
+function syncDayClosingChecksToSheet_(ss, checks, fallbackDate) {
+  const sheet = ensureDayClosingSheetSeeded_(ss);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return;
+  const values = sheet.getRange(2, 1, lastRow - 1, 2).getValues();
+  const dateKey = (checks && checks.dateKey) ? String(checks.dateKey) : String(fallbackDate || '');
+  const checkedSet = {};
+  if (checks && Array.isArray(checks.checkedIds)) {
+    checks.checkedIds.forEach(function(id) {
+      if (id) checkedSet[String(id)] = true;
+    });
+  }
+  const out = [];
+  let idx = 0;
+  for (let i = 0; i < values.length; i++) {
+    const text = String(values[i][0] || '').trim();
+    const note = String(values[i][1] || '').trim();
+    if (!text && !note) {
+      out.push(['', '']);
+      continue;
+    }
+    idx += 1;
+    const itemId = 'close-' + idx;
+    out.push([checkedSet[itemId] ? 'Sí' : 'No', dateKey]);
+  }
+  sheet.getRange(1, 3, 1, 2).setValues([['Hecho hoy', 'Fecha']]);
+  sheet.getRange(2, 3, out.length, 2).setValues(out);
+}
+
+function writeDayClosingSheet_(ss, rawItems, checks) {
+  let sheet = ss.getSheetByName('Cierre_Dia');
+  if (!sheet) sheet = ss.insertSheet('Cierre_Dia');
+  const rows = [['Tarea', 'Nota', 'Hecho hoy', 'Fecha']];
+  const saved = [];
+  const dateKey = (checks && checks.dateKey) ? String(checks.dateKey) : '';
+  const checkedSet = {};
+  if (checks && Array.isArray(checks.checkedIds)) {
+    checks.checkedIds.forEach(function(id) {
+      if (id) checkedSet[String(id)] = true;
+    });
+  }
+  if (Array.isArray(rawItems)) {
+    for (let i = 0; i < rawItems.length; i++) {
+      const item = rawItems[i];
+      if (!item || typeof item !== 'object') continue;
+      const text = String(item.text || '').trim();
+      const note = String(item.note || '').trim();
+      if (!text && !note) continue;
+      const nextId = 'close-' + (saved.length + 1);
+      const isDone = Boolean(checkedSet[nextId] || (item.id && checkedSet[String(item.id)]));
+      rows.push([safeCell_(text || note), safeCell_(text ? note : ''), isDone ? 'Sí' : 'No', safeCell_(dateKey)]);
+      saved.push({ id: nextId, text: text || note, note: text ? note : '' });
+    }
+  }
+  sheet.clearContents();
+  sheet.getRange(1, 1, rows.length, 4).setValues(rows);
   return saved;
 }
 `;
@@ -1372,6 +1522,125 @@ export async function saveTipsToSheets(
       ok: true,
       message: `Checklist guardado en la pestaña «Tips» (${saved.length}).`,
       tips: saved,
+      spreadsheetUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo guardar en Google Sheets (quedó guardado en este navegador).',
+    };
+  }
+}
+
+export async function pullDayClosingFromSheets(config: SheetsSyncConfig): Promise<{
+  ok: boolean;
+  message: string;
+  items?: DayClosingItem[];
+  spreadsheetUrl?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return {
+      ok: false,
+      message: 'Configura Google Sheets primero para leer la pestaña «Cierre_Dia».',
+    };
+  }
+  try {
+    const data = await postToAppsScript(config.endpointUrl, {
+      action: 'pullDayClosing',
+      app: 'ANCLA',
+      token: config.token.trim(),
+    });
+    if (!data.ok) {
+      const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
+      if (/no reconocida|no soportada/i.test(serverErr)) {
+        return {
+          ok: false,
+          message:
+            'Actualiza e implementa nuevamente tu Google Apps Script desde Configuración → Google Sheets para leer la pestaña Cierre_Dia.',
+        };
+      }
+      return {
+        ok: false,
+        message:
+          serverErr || 'No se pudo cargar el cierre de día desde Google Sheets.',
+      };
+    }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
+    const items = sanitizeDayClosingItems(data.items);
+    return {
+      ok: true,
+      message: `Cierre de día actualizado desde «Cierre_Dia» (${items.length}).`,
+      items,
+      spreadsheetUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo conectar con Google Sheets para actualizar el cierre de día.',
+    };
+  }
+}
+
+export async function saveDayClosingToSheets(
+  config: SheetsSyncConfig,
+  items: ReadonlyArray<DayClosingItem>,
+  checks?: DayClosingCheckState
+): Promise<{
+  ok: boolean;
+  message: string;
+  items?: DayClosingItem[];
+  spreadsheetUrl?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return {
+      ok: false,
+      message: 'Guardado solo en este navegador (Google Sheets no está configurado).',
+    };
+  }
+  try {
+    const clean = sanitizeDayClosingItems(items);
+    const data = await postToAppsScript(config.endpointUrl, {
+      action: 'saveDayClosing',
+      app: 'ANCLA',
+      token: config.token.trim(),
+      items: clean,
+      ...(checks ? { checks } : {}),
+    });
+    if (!data.ok) {
+      const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
+      if (/no reconocida|no soportada/i.test(serverErr)) {
+        return {
+          ok: false,
+          message:
+            'Guardado localmente. Para sincronizar la pestaña Cierre_Dia, actualiza e implementa nuevamente el script desde Configuración → Google Sheets.',
+        };
+      }
+      return {
+        ok: false,
+        message:
+          serverErr || 'No se pudo guardar el cierre de día en Google Sheets.',
+      };
+    }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
+    const saved = Array.isArray(data.items)
+      ? sanitizeDayClosingItems(data.items)
+      : clean;
+    return {
+      ok: true,
+      message: `Checklist guardado en la pestaña «Cierre_Dia» (${saved.length}).`,
+      items: saved,
       spreadsheetUrl,
     };
   } catch (err) {

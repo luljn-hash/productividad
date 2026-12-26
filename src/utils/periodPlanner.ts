@@ -1,7 +1,10 @@
+import { PlannerEnergyMode, parsePlannerEnergyMode } from './dayPlanner';
+
 export interface PlannerTaskItem {
   id: string;
   text: string;
   done: boolean;
+  mode?: PlannerEnergyMode;
 }
 
 export type MatrixAccentColor =
@@ -25,6 +28,8 @@ export interface MonthlyMatrixRow {
   id: string;
   /** Cell text keyed by 'asap', 'relax', or local date 'YYYY-MM-DD' */
   cells: Record<string, string>;
+  /** Optional energy-mode tags keyed by the same cell key */
+  cellModes?: Record<string, PlannerEnergyMode>;
 }
 
 export interface MonthlyMatrixGroup {
@@ -44,6 +49,8 @@ export type MonthlyViewMode = 'calendar' | 'matrix';
 export interface PeriodPlannerState {
   /** Tasks keyed by local date YYYY-MM-DD — shared between Weekly and Monthly views */
   byDate: Record<string, PlannerTaskItem[]>;
+  /** Main daily objective keyed by local date YYYY-MM-DD (pinned first row in Matriz mensual) */
+  dailyObjectives?: Record<string, string>;
   /** Extra priorities keyed by YYYY-MM */
   monthPriorities: Record<string, PlannerTaskItem[]>;
   /** Horizontal spreadsheet-style monthly matrix grouped by category/project */
@@ -132,6 +139,7 @@ export function createDefaultMonthlyMatrix(): MonthlyMatrixState {
 export function createEmptyPeriodPlannerState(): PeriodPlannerState {
   return {
     byDate: {},
+    dailyObjectives: {},
     monthPriorities: {},
     matrix: createDefaultMonthlyMatrix(),
     preferredMonthlyView: 'matrix',
@@ -251,7 +259,17 @@ function sanitizeTaskList(raw: unknown): PlannerTaskItem[] {
         typeof (item as PlannerTaskItem).text === 'string' &&
         typeof (item as PlannerTaskItem).done === 'boolean'
     )
-    .map((item) => ({ id: item.id, text: item.text, done: item.done }));
+    .map((item) => {
+      const mode = parsePlannerEnergyMode(
+        typeof item.mode === 'string' ? item.mode : undefined
+      );
+      return {
+        id: item.id,
+        text: item.text,
+        done: item.done,
+        ...(mode ? { mode } : {}),
+      };
+    });
 }
 
 const VALID_MATRIX_COLORS = new Set<string>(MATRIX_ACCENT_ORDER);
@@ -340,7 +358,25 @@ export function sanitizeMonthlyMatrix(raw: unknown): MonthlyMatrixState {
           }
         }
       }
-      rows.push({ id: r.id, cells });
+      const cellModes: Record<string, PlannerEnergyMode> = {};
+      if (
+        r.cellModes &&
+        typeof r.cellModes === 'object' &&
+        !Array.isArray(r.cellModes)
+      ) {
+        for (const [ck, mv] of Object.entries(r.cellModes)) {
+          if (!isValidMatrixCellKey(ck) || !cells[ck]) continue;
+          const parsed = parsePlannerEnergyMode(
+            typeof mv === 'string' ? mv : undefined
+          );
+          if (parsed) cellModes[ck] = parsed;
+        }
+      }
+      rows.push({
+        id: r.id,
+        cells,
+        ...(Object.keys(cellModes).length > 0 ? { cellModes } : {}),
+      });
     }
     const normalizedRows = normalizeMatrixGroupRows(
       rows,
@@ -369,6 +405,21 @@ export function sanitizePeriodPlannerState(raw: unknown): PeriodPlannerState {
       const clean = sanitizeTaskList(list);
       if (clean.length > 0) empty.byDate[key] = clean;
     }
+  }
+
+  if (
+    obj.dailyObjectives &&
+    typeof obj.dailyObjectives === 'object' &&
+    !Array.isArray(obj.dailyObjectives)
+  ) {
+    const cleanObjectives: Record<string, string> = {};
+    for (const [key, val] of Object.entries(obj.dailyObjectives)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) continue;
+      if (typeof val === 'string' && val.trim()) {
+        cleanObjectives[key] = val.trim();
+      }
+    }
+    empty.dailyObjectives = cleanObjectives;
   }
 
   if (
@@ -493,7 +544,8 @@ export function addTaskForDate(
   state: PeriodPlannerState,
   dateKey: string,
   text: string,
-  id?: string
+  id?: string,
+  mode?: PlannerEnergyMode
 ): PeriodPlannerState {
   const trimmed = text.trim();
   if (!trimmed) return state;
@@ -504,9 +556,107 @@ export function addTaskForDate(
       ...state.byDate,
       [dateKey]: [
         ...current,
-        { id: id?.trim() || makeTaskId('pd'), text: trimmed, done: false },
+        {
+          id: id?.trim() || makeTaskId('pd'),
+          text: trimmed,
+          done: false,
+          ...(mode ? { mode } : {}),
+        },
       ],
     },
+  };
+}
+
+export function setTaskModeForDate(
+  state: PeriodPlannerState,
+  dateKey: string,
+  id: string,
+  mode: PlannerEnergyMode | undefined
+): PeriodPlannerState {
+  const current = state.byDate[dateKey];
+  if (!current) return state;
+  return {
+    ...state,
+    byDate: {
+      ...state.byDate,
+      [dateKey]: current.map((item) => {
+        if (item.id !== id) return item;
+        const next: PlannerTaskItem = {
+          id: item.id,
+          text: item.text,
+          done: item.done,
+          ...(mode ? { mode } : {}),
+        };
+        return next;
+      }),
+    },
+  };
+}
+
+/**
+ * Sets or clears the main daily objective for a specific date (pinned first row
+ * in Matriz mensual). When syncToTasks is true (default), automatically keeps
+ * a matching task entry inside byDate[dateKey] so tasks stay in sync too.
+ */
+export function setDailyObjective(
+  state: PeriodPlannerState,
+  dateKey: string,
+  text: string,
+  options?: { syncToTasks?: boolean }
+): PeriodPlannerState {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return state;
+  const trimmed = text.trim();
+  const prevObj = state.dailyObjectives?.[dateKey]?.trim() ?? '';
+  const nextDailyObjectives: Record<string, string> = {
+    ...(state.dailyObjectives ?? {}),
+  };
+  if (trimmed) {
+    nextDailyObjectives[dateKey] = trimmed;
+  } else {
+    delete nextDailyObjectives[dateKey];
+  }
+
+  let nextByDate = state.byDate;
+  if (options?.syncToTasks !== false) {
+    const existing = state.byDate[dateKey] ?? [];
+    const prevIdx = prevObj
+      ? existing.findIndex(
+          (item) => item.text.trim().toLowerCase() === prevObj.toLowerCase()
+        )
+      : -1;
+    const sameIdx = trimmed
+      ? existing.findIndex(
+          (item) => item.text.trim().toLowerCase() === trimmed.toLowerCase()
+        )
+      : -1;
+
+    if (!trimmed && prevIdx >= 0) {
+      const filtered = existing.filter((_, idx) => idx !== prevIdx);
+      nextByDate = { ...state.byDate };
+      if (filtered.length === 0) delete nextByDate[dateKey];
+      else nextByDate[dateKey] = filtered;
+    } else if (trimmed && sameIdx === -1) {
+      if (prevIdx >= 0) {
+        const updated = existing.map((item, idx) =>
+          idx === prevIdx ? { ...item, text: trimmed } : item
+        );
+        nextByDate = { ...state.byDate, [dateKey]: updated };
+      } else {
+        nextByDate = {
+          ...state.byDate,
+          [dateKey]: [
+            { id: makeTaskId('obj'), text: trimmed, done: false, mode: 'focus' },
+            ...existing,
+          ],
+        };
+      }
+    }
+  }
+
+  return {
+    ...state,
+    dailyObjectives: nextDailyObjectives,
+    byDate: nextByDate,
   };
 }
 
@@ -612,7 +762,8 @@ export function setMatrixCellValue(
   groupId: string,
   rowId: string,
   cellKey: string,
-  value: string
+  value: string,
+  modePatch?: { mode: PlannerEnergyMode | undefined }
 ): PeriodPlannerState {
   if (!isValidMatrixCellKey(cellKey)) return state;
   const matrix = getEffectiveMatrix(state);
@@ -622,17 +773,57 @@ export function setMatrixCellValue(
     const updatedRows = group.rows.map((row) => {
       if (row.id !== rowId) return row;
       const nextCells = { ...row.cells };
+      const nextModes = { ...(row.cellModes ?? {}) };
       if (trimmed) {
         nextCells[cellKey] = value;
+        if (modePatch) {
+          if (modePatch.mode) nextModes[cellKey] = modePatch.mode;
+          else delete nextModes[cellKey];
+        }
       } else {
         delete nextCells[cellKey];
+        delete nextModes[cellKey];
       }
-      return { ...row, cells: nextCells };
+      return {
+        ...row,
+        cells: nextCells,
+        ...(Object.keys(nextModes).length > 0
+          ? { cellModes: nextModes }
+          : { cellModes: undefined }),
+      };
     });
     return {
       ...group,
       rows: normalizeMatrixGroupRows(updatedRows),
     };
+  });
+  return { ...state, matrix: { groups } };
+}
+
+export function setMatrixCellMode(
+  state: PeriodPlannerState,
+  groupId: string,
+  rowId: string,
+  cellKey: string,
+  mode: PlannerEnergyMode | undefined
+): PeriodPlannerState {
+  if (!isValidMatrixCellKey(cellKey)) return state;
+  const matrix = getEffectiveMatrix(state);
+  const groups = matrix.groups.map((group) => {
+    if (group.id !== groupId) return group;
+    const updatedRows = group.rows.map((row) => {
+      if (row.id !== rowId) return row;
+      const nextModes = { ...(row.cellModes ?? {}) };
+      if (mode) nextModes[cellKey] = mode;
+      else delete nextModes[cellKey];
+      return {
+        ...row,
+        ...(Object.keys(nextModes).length > 0
+          ? { cellModes: nextModes }
+          : { cellModes: undefined }),
+      };
+    });
+    return { ...group, rows: updatedRows };
   });
   return { ...state, matrix: { groups } };
 }
@@ -801,11 +992,175 @@ export function moveMatrixRow(
   };
 }
 
+export interface MatrixCellCoords {
+  groupId: string;
+  rowId: string;
+  cellKey: string;
+}
+
+/**
+ * Moves a cell's text to any other cell (left, right, up, down, or across groups).
+ * If the target cell already contains text, the two cells swap contents so no text is lost.
+ */
+export function moveMatrixCell(
+  state: PeriodPlannerState,
+  source: MatrixCellCoords,
+  target: MatrixCellCoords
+): PeriodPlannerState {
+  if (
+    !isValidMatrixCellKey(source.cellKey) ||
+    !isValidMatrixCellKey(target.cellKey)
+  ) {
+    return state;
+  }
+  if (
+    source.groupId === target.groupId &&
+    source.rowId === target.rowId &&
+    source.cellKey === target.cellKey
+  ) {
+    return state;
+  }
+
+  const matrix = getEffectiveMatrix(state);
+  const srcGroup = matrix.groups.find((g) => g.id === source.groupId);
+  const dstGroup = matrix.groups.find((g) => g.id === target.groupId);
+  if (!srcGroup || !dstGroup) return state;
+
+  const srcRow = srcGroup.rows.find((r) => r.id === source.rowId);
+  const dstRow = dstGroup.rows.find((r) => r.id === target.rowId);
+  if (!srcRow || !dstRow) return state;
+
+  const srcText = srcRow.cells[source.cellKey] ?? '';
+  if (!srcText.trim()) return state;
+
+  const dstText = dstRow.cells[target.cellKey] ?? '';
+  const hasDstText = Boolean(dstText.trim());
+  const srcMode = srcRow.cellModes?.[source.cellKey];
+  const dstMode = dstRow.cellModes?.[target.cellKey];
+
+  const groups = matrix.groups.map((group) => {
+    const isSrcGroup = group.id === source.groupId;
+    const isDstGroup = group.id === target.groupId;
+    if (!isSrcGroup && !isDstGroup) return group;
+
+    const updatedRows = group.rows.map((row) => {
+      const isSrcRow = isSrcGroup && row.id === source.rowId;
+      const isDstRow = isDstGroup && row.id === target.rowId;
+      if (!isSrcRow && !isDstRow) return row;
+
+      const nextCells = { ...row.cells };
+      const nextModes = { ...(row.cellModes ?? {}) };
+      if (isSrcRow && isDstRow) {
+        // Horizontal move/swap within the same row
+        nextCells[target.cellKey] = srcText;
+        if (srcMode) nextModes[target.cellKey] = srcMode;
+        else delete nextModes[target.cellKey];
+
+        if (hasDstText) {
+          nextCells[source.cellKey] = dstText;
+          if (dstMode) nextModes[source.cellKey] = dstMode;
+          else delete nextModes[source.cellKey];
+        } else {
+          delete nextCells[source.cellKey];
+          delete nextModes[source.cellKey];
+        }
+      } else if (isSrcRow) {
+        if (hasDstText) {
+          nextCells[source.cellKey] = dstText;
+          if (dstMode) nextModes[source.cellKey] = dstMode;
+          else delete nextModes[source.cellKey];
+        } else {
+          delete nextCells[source.cellKey];
+          delete nextModes[source.cellKey];
+        }
+      } else if (isDstRow) {
+        nextCells[target.cellKey] = srcText;
+        if (srcMode) nextModes[target.cellKey] = srcMode;
+        else delete nextModes[target.cellKey];
+      }
+
+      return {
+        ...row,
+        cells: nextCells,
+        ...(Object.keys(nextModes).length > 0
+          ? { cellModes: nextModes }
+          : { cellModes: undefined }),
+      };
+    });
+
+    return {
+      ...group,
+      rows: normalizeMatrixGroupRows(updatedRows),
+    };
+  });
+
+  return { ...state, matrix: { groups } };
+}
+
+export interface CollectedDateTask {
+  text: string;
+  mode?: PlannerEnergyMode;
+  done?: boolean;
+  source: 'objective' | 'calendar' | 'matrix';
+}
+
+/**
+ * Collects all items placed on a given date across:
+ * 1) Pinned dailyObjectives[dateKey]
+ * 2) Calendar/Weekly tasks (byDate[dateKey])
+ * 3) Monthly matrix cells keyed by dateKey (preserving cellModes tags)
+ * Deduplicates case-insensitively while preserving the richest energy tag.
+ */
+export function collectTasksForDate(
+  state: PeriodPlannerState,
+  dateKey: string
+): CollectedDateTask[] {
+  const byNormalized = new Map<string, CollectedDateTask>();
+  const addItem = (item: CollectedDateTask) => {
+    const trimmed = item.text.trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    const existing = byNormalized.get(key);
+    if (!existing) {
+      byNormalized.set(key, { ...item, text: trimmed });
+      return;
+    }
+    if (!existing.mode && item.mode) {
+      byNormalized.set(key, { ...existing, mode: item.mode });
+    }
+  };
+
+  const dateTasks = state.byDate[dateKey] ?? [];
+  for (const task of dateTasks) {
+    if (task.done) continue;
+    addItem({
+      text: task.text,
+      ...(task.mode ? { mode: task.mode } : {}),
+      done: task.done,
+      source: 'calendar',
+    });
+  }
+
+  const groups = state.matrix?.groups ?? [];
+  for (const group of groups) {
+    for (const row of group.rows) {
+      const cellText = row.cells[dateKey];
+      if (!cellText?.trim()) continue;
+      const cellMode = row.cellModes?.[dateKey];
+      addItem({
+        text: cellText,
+        ...(cellMode ? { mode: cellMode } : {}),
+        source: 'matrix',
+      });
+    }
+  }
+
+  return Array.from(byNormalized.values());
+}
+
 export function setPreferredMonthlyView(
   state: PeriodPlannerState,
   view: MonthlyViewMode
 ): PeriodPlannerState {
   return { ...state, preferredMonthlyView: view };
 }
-
-
