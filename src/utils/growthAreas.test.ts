@@ -8,6 +8,7 @@ import {
   createDefaultGrowthAreas,
   cycleGrowthAreaStatus,
   moveGrowthAreaColumn,
+  moveLinkedHabitBetweenAreas,
   parseGrowthAreaStatus,
   removeGrowthAreaColumn,
   removeGrowthAreaItem,
@@ -115,4 +116,28 @@ test('item CRUD, status parsing, counts, and sanitizeGrowthAreas handle messy in
 
   // Empty array falls back to defaults
   assert.equal(sanitizeGrowthAreas([]).length, 7);
+});
+
+test('cada hábito pertenece a una sola área y se puede mover entre áreas sin duplicarse', () => {
+  let areas = createDefaultGrowthAreas();
+  areas = toggleLinkedHabitOnArea(areas, 'area-snca', 'ph-f5');
+  assert.deepEqual(areas[0].linkedHabitIds, ['ph-f5']);
+
+  // Assigning the same habit to another area removes it from the previous one
+  areas = toggleLinkedHabitOnArea(areas, 'area-enfoque', 'ph-f5');
+  assert.deepEqual(areas[0].linkedHabitIds, []);
+  assert.deepEqual(areas[1].linkedHabitIds, ['ph-f5']);
+
+  // Moving between areas cleanly transfers ownership
+  areas = moveLinkedHabitBetweenAreas(areas, 'area-enfoque', 'area-cuerpo', 'ph-f5');
+  assert.deepEqual(areas[1].linkedHabitIds, []);
+  assert.deepEqual(areas.find((a) => a.id === 'area-cuerpo')?.linkedHabitIds, ['ph-f5']);
+
+  // Sanitization drops duplicate habit IDs across columns (keeps first owner)
+  const sanitized = sanitizeGrowthAreas([
+    { id: 'a1', title: 'Uno', status: 'trabajando', linkedHabitIds: ['h1', 'h2'], items: [] },
+    { id: 'a2', title: 'Dos', status: 'trabajando', linkedHabitIds: ['h2', 'h3'], items: [] },
+  ]);
+  assert.deepEqual(sanitized[0].linkedHabitIds, ['h1', 'h2']);
+  assert.deepEqual(sanitized[1].linkedHabitIds, ['h3']);
 });

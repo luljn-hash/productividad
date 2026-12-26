@@ -1,8 +1,9 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Check,
+  GripVertical,
   Link2,
   Pencil,
   Plus,
@@ -50,6 +51,11 @@ interface GrowthAreasPanelProps {
   onMoveColumn: (columnId: string, direction: -1 | 1) => void;
   onRemoveColumn: (columnId: string) => void;
   onToggleLinkedHabit: (columnId: string, habitId: string) => void;
+  onMoveLinkedHabit?: (
+    fromColumnId: string,
+    toColumnId: string,
+    habitId: string
+  ) => void;
   onAddItem: (
     columnId: string,
     input: { text: string; status: GrowthAreaStatus; note?: string }
@@ -75,11 +81,19 @@ export function GrowthAreasPanel({
   onMoveColumn,
   onRemoveColumn,
   onToggleLinkedHabit,
+  onMoveLinkedHabit,
   onAddItem,
   onUpdateItem,
   onRemoveItem,
   onToggleHabitDone,
 }: GrowthAreasPanelProps) {
+  const dragHabitRef = useRef<{ fromColId: string; habitId: string } | null>(null);
+  const [draggingHabit, setDraggingHabit] = useState<{
+    fromColId: string;
+    habitId: string;
+  } | null>(null);
+  const [dragOverColId, setDragOverColId] = useState<string | null>(null);
+
   const [statusFilter, setStatusFilter] = useState<'all' | GrowthAreaStatus>('all');
   const [addingColumn, setAddingColumn] = useState(false);
   const [newColTitle, setNewColTitle] = useState('');
@@ -152,15 +166,30 @@ export function GrowthAreasPanel({
     return map;
   }, [allHabitOptions]);
 
+  const assignedHabitIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const col of columns) {
+      for (const hid of col.linkedHabitIds) {
+        set.add(hid);
+      }
+    }
+    return set;
+  }, [columns]);
+
+  const unassignedHabitOptions = useMemo(
+    () => allHabitOptions.filter((opt) => !assignedHabitIds.has(opt.id)),
+    [allHabitOptions, assignedHabitIds]
+  );
+
   const filteredHabitOptions = useMemo(() => {
     const q = habitSearch.trim().toLowerCase();
-    if (!q) return allHabitOptions;
-    return allHabitOptions.filter(
+    if (!q) return unassignedHabitOptions;
+    return unassignedHabitOptions.filter(
       (opt) =>
         opt.text.toLowerCase().includes(q) ||
         opt.groupLabel.toLowerCase().includes(q)
     );
-  }, [allHabitOptions, habitSearch]);
+  }, [unassignedHabitOptions, habitSearch]);
 
   const statusCounts = useMemo(
     () => countGrowthAreasByStatus(columns),
@@ -228,7 +257,7 @@ export function GrowthAreasPanel({
             🌱 Áreas
           </h1>
           <p className="text-xs sm:text-sm text-[#656C67]">
-            Personaliza tus columnas, etiqueta su etapa y liga cada área a tus hábitos reales.
+            Cada hábito se asigna a una sola área y no vuelve a salir al repartirlos. Puedes arrastrarlo a otra área cuando quieras.
           </p>
         </div>
 
@@ -390,12 +419,64 @@ export function GrowthAreasPanel({
             const isPickerOpen = openHabitPickerColId === col.id;
             const draftText = itemDrafts[col.id] ?? '';
             const draftStatus = itemDraftStatuses[col.id] ?? col.status;
+            const isDropTarget =
+              dragOverColId === col.id &&
+              draggingHabit !== null &&
+              draggingHabit.fromColId !== col.id;
 
             return (
               <article
                 key={col.id}
                 data-testid={`area-column-${col.id}`}
-                className="min-w-0 rounded-2xl border border-[#E5E1D8] bg-[#FAF8F4] overflow-hidden flex flex-col"
+                onDragOver={(e) => {
+                  if (!dragHabitRef.current || !onMoveLinkedHabit) return;
+                  if (dragHabitRef.current.fromColId === col.id) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverColId !== col.id) {
+                    setDragOverColId(col.id);
+                  }
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setDragOverColId((prev) => (prev === col.id ? null : prev));
+                  }
+                }}
+                onDrop={(e) => {
+                  if (!onMoveLinkedHabit) return;
+                  let payload = dragHabitRef.current;
+                  if (!payload) {
+                    const raw = e.dataTransfer.getData('application/x-ancla-area-habit');
+                    if (raw) {
+                      try {
+                        const parsed = JSON.parse(raw) as {
+                          fromColId?: string;
+                          habitId?: string;
+                        };
+                        if (parsed.fromColId && parsed.habitId) {
+                          payload = {
+                            fromColId: parsed.fromColId,
+                            habitId: parsed.habitId,
+                          };
+                        }
+                      } catch {
+                        payload = null;
+                      }
+                    }
+                  }
+                  if (payload && payload.fromColId !== col.id) {
+                    e.preventDefault();
+                    onMoveLinkedHabit(payload.fromColId, col.id, payload.habitId);
+                  }
+                  dragHabitRef.current = null;
+                  setDraggingHabit(null);
+                  setDragOverColId(null);
+                }}
+                className={`min-w-0 rounded-2xl border overflow-hidden flex flex-col transition-all ${
+                  isDropTarget
+                    ? 'border-[#6B8E78] bg-[#EEF5F0] ring-2 ring-dashed ring-[#6B8E78]'
+                    : 'border-[#E5E1D8] bg-[#FAF8F4]'
+                }`}
               >
                 {/* Status-colored top bar */}
                 <div className={`h-1.5 w-full ${meta.accentBar}`} aria-hidden="true" />
@@ -520,11 +601,49 @@ export function GrowthAreasPanel({
 
                     {linkedHabits.length > 0 ? (
                       <ul className="space-y-1">
-                        {linkedHabits.map((h) => (
+                        {linkedHabits.map((h) => {
+                          const isBeingDragged =
+                            draggingHabit?.habitId === h.id &&
+                            draggingHabit.fromColId === col.id;
+                          return (
                           <li
                             key={h.id}
-                            className="flex items-start gap-1.5 rounded-lg bg-[#FAF8F4] px-2 py-1 text-[11px]"
+                            draggable={Boolean(onMoveLinkedHabit)}
+                            data-testid={`area-linked-habit-${col.id}-${h.id}`}
+                            title={
+                              onMoveLinkedHabit
+                                ? 'Arrastra hacia otra área para mover este hábito'
+                                : undefined
+                            }
+                            onDragStart={(e) => {
+                              if (!onMoveLinkedHabit) return;
+                              const payload = { fromColId: col.id, habitId: h.id };
+                              dragHabitRef.current = payload;
+                              setDraggingHabit(payload);
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData(
+                                'application/x-ancla-area-habit',
+                                JSON.stringify(payload)
+                              );
+                              e.dataTransfer.setData('text/plain', h.text);
+                            }}
+                            onDragEnd={() => {
+                              dragHabitRef.current = null;
+                              setDraggingHabit(null);
+                              setDragOverColId(null);
+                            }}
+                            className={`flex items-start gap-1 rounded-lg bg-[#FAF8F4] border border-transparent hover:border-[#D6DFD8] px-1.5 py-1 text-[11px] transition-opacity ${
+                              onMoveLinkedHabit
+                                ? 'cursor-grab active:cursor-grabbing'
+                                : ''
+                            } ${isBeingDragged ? 'opacity-45' : ''}`}
                           >
+                            {onMoveLinkedHabit ? (
+                              <GripVertical
+                                className="w-3 h-3 mt-0.5 text-[#9AA09B] shrink-0"
+                                aria-hidden="true"
+                              />
+                            ) : null}
                             <button
                               type="button"
                               onClick={() =>
@@ -566,18 +685,21 @@ export function GrowthAreasPanel({
                             <button
                               type="button"
                               onClick={() => onToggleLinkedHabit(col.id, h.id)}
-                              title="Desligar hábito"
+                              title="Desligar hábito (vuelve a estar disponible)"
                               aria-label={`Desligar "${h.text}" de ${col.title}`}
                               className="p-0.5 text-[#8A8F8B] hover:text-[#9A422B] cursor-pointer shrink-0"
                             >
                               <X className="w-2.5 h-2.5" aria-hidden="true" />
                             </button>
                           </li>
-                        ))}
+                          );
+                        })}
                       </ul>
                     ) : !isPickerOpen ? (
                       <p className="text-[10.5px] text-[#8A8F8B]">
-                        Sin hábitos ligados aún.
+                        {isDropTarget
+                          ? 'Suelta aquí para mover el hábito.'
+                          : 'Sin hábitos ligados aún.'}
                       </p>
                     ) : null}
 
@@ -590,53 +712,40 @@ export function GrowthAreasPanel({
                           type="text"
                           value={habitSearch}
                           onChange={(e) => setHabitSearch(e.target.value)}
-                          placeholder="Buscar hábito..."
+                          placeholder="Buscar hábito disponible..."
                           aria-label={`Buscar hábito para ligar a ${col.title}`}
                           className="w-full rounded-lg border border-[#E2DDD2] bg-[#FAF8F4] px-2 py-1 text-[11px] text-[#2D312E] placeholder:text-[#A39E93] focus:outline-none focus:border-[#6B8E78]"
                         />
                         <div className="max-h-[168px] overflow-y-auto space-y-1 pr-0.5">
-                          {filteredHabitOptions.length === 0 ? (
+                          {unassignedHabitOptions.length === 0 ? (
+                            <p className="text-[10.5px] text-[#656C67] py-1">
+                              Todos tus hábitos ya están repartidos. Arrastra uno desde otra área o quítalo con ×.
+                            </p>
+                          ) : filteredHabitOptions.length === 0 ? (
                             <p className="text-[10.5px] text-[#8A8F8B] py-1">
-                              No se encontraron hábitos.
+                              No se encontraron hábitos disponibles.
                             </p>
                           ) : (
-                            filteredHabitOptions.map((opt) => {
-                              const linked = col.linkedHabitIds.includes(opt.id);
-                              return (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  aria-pressed={linked}
-                                  onClick={() =>
-                                    onToggleLinkedHabit(col.id, opt.id)
-                                  }
-                                  className={`w-full text-left flex items-start gap-1.5 rounded-lg border px-2 py-1 text-[11px] transition-colors cursor-pointer ${
-                                    linked
-                                      ? 'bg-[#ECF2EE] border-[#B6CEBE] text-[#2F4A39]'
-                                      : 'bg-white border-[#EDE9DF] text-[#2D312E] hover:bg-[#FAF8F4]'
-                                  }`}
-                                >
-                                  <span
-                                    className={`mt-0.5 w-3.5 h-3.5 rounded-md border flex items-center justify-center shrink-0 ${
-                                      linked
-                                        ? 'bg-[#6B8E78] border-[#6B8E78] text-white'
-                                        : 'border-[#CFCAC0] bg-white'
-                                    }`}
-                                  >
-                                    {linked ? (
-                                      <Check className="w-2.5 h-2.5" strokeWidth={3} />
-                                    ) : null}
+                            filteredHabitOptions.map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => onToggleLinkedHabit(col.id, opt.id)}
+                                className="w-full text-left flex items-start gap-1.5 rounded-lg border px-2 py-1 text-[11px] bg-white border-[#EDE9DF] text-[#2D312E] hover:bg-[#ECF2EE] hover:border-[#B6CEBE] transition-colors cursor-pointer"
+                              >
+                                <Plus
+                                  className="mt-0.5 w-3 h-3 text-[#6B8E78] shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span className="flex-1 min-w-0 leading-snug break-words">
+                                  {opt.text}
+                                  <span className="block text-[9.5px] text-[#757C77]">
+                                    {opt.groupLabel}
+                                    {opt.timeHHMM ? ` · ${opt.timeHHMM}` : ''}
                                   </span>
-                                  <span className="flex-1 min-w-0 leading-snug break-words">
-                                    {opt.text}
-                                    <span className="block text-[9.5px] text-[#757C77]">
-                                      {opt.groupLabel}
-                                      {opt.timeHHMM ? ` · ${opt.timeHHMM}` : ''}
-                                    </span>
-                                  </span>
-                                </button>
-                              );
-                            })
+                                </span>
+                              </button>
+                            ))
                           )}
                         </div>
                       </div>

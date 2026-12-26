@@ -33,6 +33,7 @@ import {
   addGrowthAreaItem,
   createDefaultGrowthAreas,
   moveGrowthAreaColumn,
+  moveLinkedHabitBetweenAreas,
   removeGrowthAreaColumn,
   removeGrowthAreaItem,
   sanitizeGrowthAreas,
@@ -121,6 +122,10 @@ import {
   isDocumentPipSupported,
 } from './utils/floatingWidget';
 import { triggerFileDownload } from './utils/notesExport';
+import {
+  FULL_SHEET_TAB_NAMES,
+  buildFullSheetWorkbookXml,
+} from './utils/fullSheetExport';
 import {
   DayReviewState,
   addDayReviewQuestion,
@@ -2331,6 +2336,24 @@ export default function App() {
     showToast,
   ]);
 
+  const handleExportFullSheet = useCallback((): {
+    ok: boolean;
+    message: string;
+  } => {
+    const todayKey = getLocalDateKey();
+    const xml = buildFullSheetWorkbookXml(buildCurrentSyncSnapshot());
+    const ok = triggerFileDownload(
+      `ancla-sheet-completo-${todayKey}.xls`,
+      xml,
+      'application/vnd.ms-excel;charset=utf-8'
+    );
+    const message = ok
+      ? `Sheet completo exportado (${FULL_SHEET_TAB_NAMES.length} pestañas) en ancla-sheet-completo-${todayKey}.xls.`
+      : 'No se pudo iniciar la descarga en este navegador.';
+    showToast(message);
+    return { ok, message };
+  }, [buildCurrentSyncSnapshot, showToast]);
+
   const handleImportFullBackup = useCallback(
     (xmlContent: string) => {
       try {
@@ -2809,6 +2832,7 @@ export default function App() {
           setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
         }
         onOpenSettings={() => setSettingsModalOpen(true)}
+        onExportFullSheet={handleExportFullSheet}
         sheetUrl={sheetsSyncConfig.sheetUrl}
       />
 
@@ -3384,6 +3408,11 @@ export default function App() {
             onToggleLinkedHabit={(columnId, habitId) =>
               setGrowthAreas((prev) =>
                 toggleLinkedHabitOnArea(prev, columnId, habitId)
+              )
+            }
+            onMoveLinkedHabit={(fromColumnId, toColumnId, habitId) =>
+              setGrowthAreas((prev) =>
+                moveLinkedHabitBetweenAreas(prev, fromColumnId, toColumnId, habitId)
               )
             }
             onAddItem={(columnId, input) =>
@@ -4151,6 +4180,7 @@ export default function App() {
         }}
         onPushNow={handlePushToSheetsNow}
         onPullNow={handlePullFromSheetsNow}
+        onExportFullSheet={handleExportFullSheet}
       />
 
       <ToastBanner

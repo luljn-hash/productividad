@@ -141,6 +141,7 @@ function makeId(prefix: string): string {
 export function sanitizeGrowthAreas(raw: unknown): GrowthAreaColumn[] {
   if (!Array.isArray(raw)) return createDefaultGrowthAreas();
   const seenColIds = new Set<string>();
+  const globalSeenHabitIds = new Set<string>();
   const out: GrowthAreaColumn[] = [];
 
   for (let i = 0; i < raw.length; i += 1) {
@@ -162,13 +163,12 @@ export function sanitizeGrowthAreas(raw: unknown): GrowthAreaColumn[] {
     const status = parseGrowthAreaStatus(obj.status);
 
     const linkedHabitIds: string[] = [];
-    const seenHabitIds = new Set<string>();
     if (Array.isArray(obj.linkedHabitIds)) {
       for (const h of obj.linkedHabitIds) {
         if (typeof h !== 'string') continue;
         const cleanId = h.trim();
-        if (!cleanId || seenHabitIds.has(cleanId)) continue;
-        seenHabitIds.add(cleanId);
+        if (!cleanId || globalSeenHabitIds.has(cleanId)) continue;
+        globalSeenHabitIds.add(cleanId);
         linkedHabitIds.push(cleanId);
       }
     }
@@ -273,15 +273,64 @@ export function toggleLinkedHabitOnArea(
 ): GrowthAreaColumn[] {
   const cleanId = habitId.trim();
   if (!cleanId) return [...columns];
+  const targetCol = columns.find((col) => col.id === columnId);
+  if (!targetCol) return [...columns];
+  const alreadyInTarget = targetCol.linkedHabitIds.includes(cleanId);
+
+  if (alreadyInTarget) {
+    return columns.map((col) =>
+      col.id === columnId
+        ? {
+            ...col,
+            linkedHabitIds: col.linkedHabitIds.filter((id) => id !== cleanId),
+          }
+        : col
+    );
+  }
+
   return columns.map((col) => {
-    if (col.id !== columnId) return col;
-    const exists = col.linkedHabitIds.includes(cleanId);
-    return {
-      ...col,
-      linkedHabitIds: exists
-        ? col.linkedHabitIds.filter((id) => id !== cleanId)
-        : [...col.linkedHabitIds, cleanId],
-    };
+    if (col.id === columnId) {
+      return {
+        ...col,
+        linkedHabitIds: [...col.linkedHabitIds, cleanId],
+      };
+    }
+    if (col.linkedHabitIds.includes(cleanId)) {
+      return {
+        ...col,
+        linkedHabitIds: col.linkedHabitIds.filter((id) => id !== cleanId),
+      };
+    }
+    return col;
+  });
+}
+
+export function moveLinkedHabitBetweenAreas(
+  columns: ReadonlyArray<GrowthAreaColumn>,
+  fromColumnId: string,
+  toColumnId: string,
+  habitId: string
+): GrowthAreaColumn[] {
+  const cleanId = habitId.trim();
+  if (!cleanId || fromColumnId === toColumnId) return [...columns];
+  const destExists = columns.some((col) => col.id === toColumnId);
+  if (!destExists) return [...columns];
+
+  return columns.map((col) => {
+    if (col.id === toColumnId) {
+      if (col.linkedHabitIds.includes(cleanId)) return col;
+      return {
+        ...col,
+        linkedHabitIds: [...col.linkedHabitIds, cleanId],
+      };
+    }
+    if (col.linkedHabitIds.includes(cleanId)) {
+      return {
+        ...col,
+        linkedHabitIds: col.linkedHabitIds.filter((id) => id !== cleanId),
+      };
+    }
+    return col;
   });
 }
 

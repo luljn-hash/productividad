@@ -3,6 +3,7 @@ import {
   Clock,
   Download,
   ExternalLink,
+  FileSpreadsheet,
   Moon,
   PictureInPicture2,
   Settings,
@@ -57,6 +58,7 @@ interface TopBarAndCompassProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onOpenSettings: () => void;
+  onExportFullSheet: () => void;
   sheetUrl?: string;
 }
 
@@ -86,6 +88,7 @@ export function TopBarAndCompass({
   theme,
   onToggleTheme,
   onOpenSettings,
+  onExportFullSheet,
   sheetUrl,
 }: TopBarAndCompassProps) {
   const showProgressDots = currentStep >= 1 && currentStep <= 5;
@@ -181,6 +184,18 @@ export function TopBarAndCompass({
               <span>Sheets</span>
             </a>
           ) : null}
+
+          <button
+            type="button"
+            onClick={onExportFullSheet}
+            data-testid="export-full-sheet-topbar-btn"
+            aria-label="Exportar todo el Sheet (.xls)"
+            title="Exportar todo el Sheet con todas las pestañas (.xls)"
+            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-3 py-1.5 text-xs font-medium text-[#2F4A39] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Exportar Sheet</span>
+          </button>
 
           <button
             type="button"

@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   KeyRound,
   RefreshCw,
   Trash2,
@@ -40,6 +41,7 @@ interface SettingsModalProps {
     ok: boolean;
     message: string;
   }>;
+  onExportFullSheet: () => { ok: boolean; message: string };
 }
 
 function formatSyncTimestamp(iso: string | null): string {
@@ -63,6 +65,7 @@ export function SettingsModal({
   onDisconnect,
   onPushNow,
   onPullNow,
+  onExportFullSheet,
 }: SettingsModalProps) {
   const [endpointUrl, setEndpointUrl] = useState(config.endpointUrl);
   const [token, setToken] = useState(config.token);
@@ -286,6 +289,33 @@ export function SettingsModal({
 
         {/* Scrollable content */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {/* Full multi-tab workbook export (works offline without Google Sheets config) */}
+          <div className="rounded-2xl bg-[#ECF2EE] border border-[#C9D9CE] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5 min-w-0 flex-1">
+              <p className="text-xs font-semibold text-[#2F4A39]">
+                Exportar todo el Sheet
+              </p>
+              <p className="text-[11px] text-[#466351] leading-snug">
+                Descarga todas las pestañas (planeador, matriz, áreas, hábitos, revisión, cierre, notas y más) en un archivo .xls listo para abrir o subir a Google Sheets.
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="sheets-export-all-btn"
+              onClick={() => {
+                const res = onExportFullSheet();
+                setFeedback({
+                  tone: res.ok ? 'ok' : 'error',
+                  text: res.message,
+                });
+              }}
+              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-full bg-[#2D312E] hover:bg-[#1F2220] text-[#F7F5F0] text-xs font-medium px-4 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Exportar todo (.xls)</span>
+            </button>
+          </div>
+
           <form onSubmit={handleSave} className="space-y-3.5">
             <div className="space-y-1.5">
               <label

@@ -929,6 +929,24 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
   });
   writeTable_(ss, 'Aprendizaje', learnRows);
 
+  // Lookup de nombres de hábitos para la pestaña Areas
+  const habitLabelMap = {};
+  (state.priorityHabits || []).forEach(function(h) {
+    if (h && h.id && h.text) habitLabelMap[h.id] = h.text;
+  });
+  (state.hourlyHabits || []).forEach(function(h) {
+    if (h && h.id && h.text) habitLabelMap[h.id] = (h.timeHHMM ? h.timeHHMM + ' ' : '') + h.text;
+  });
+  const colsForAreas = state.habitColumns || {};
+  const areaColLabels = { cuerpo: 'Cuerpo', orden: 'Orden', efectividad: 'Efectividad', snca: 'SNCA', hobbies: 'Hobbies' };
+  Object.keys(areaColLabels).forEach(function(k) {
+    (colsForAreas[k] || []).forEach(function(item) {
+      if (item && item.id && item.text) {
+        habitLabelMap[item.id] = areaColLabels[k] + ': ' + item.text;
+      }
+    });
+  });
+
   // 8b. Areas
   const areaStatusLabels = {
     por_empezar: 'Por empezar',
@@ -939,11 +957,13 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
   const areaRows = [['Área', 'Etapa área', 'Elemento', 'Etapa elemento', 'Nota', 'Hábitos ligados']];
   (state.growthAreas || []).forEach(function(col) {
     if (!col || !String(col.title || '').trim()) return;
-    const habitIds = Array.isArray(col.linkedHabitIds) ? col.linkedHabitIds.join(', ') : '';
+    const habitNames = Array.isArray(col.linkedHabitIds)
+      ? col.linkedHabitIds.map(function(id) { return habitLabelMap[id] || id; }).join(', ')
+      : '';
     const colStatus = areaStatusLabels[col.status] || 'Por empezar';
     const items = Array.isArray(col.items) ? col.items : [];
     if (items.length === 0) {
-      areaRows.push([safeCell_(col.title), safeCell_(colStatus), '', '', '', safeCell_(habitIds)]);
+      areaRows.push([safeCell_(col.title), safeCell_(colStatus), '', '', '', safeCell_(habitNames)]);
     } else {
       items.forEach(function(it) {
         if (!it || !String(it.text || '').trim()) return;
@@ -953,12 +973,63 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
           safeCell_(it.text),
           safeCell_(areaStatusLabels[it.status] || 'Por empezar'),
           safeCell_(it.note || ''),
-          safeCell_(habitIds),
+          safeCell_(habitNames),
         ]);
       });
     }
   });
   writeTable_(ss, 'Areas', areaRows);
+
+  // 8c. Planeador_Matriz y Tareas_Areas
+  const matrix = state.periodPlanner && state.periodPlanner.matrix ? state.periodPlanner.matrix : null;
+  const matrixGroups = matrix && Array.isArray(matrix.groups) ? matrix.groups : [];
+  const matrixExportRows = [['Área', 'Fila', 'Fecha', 'Tarea', 'Modo']];
+  const areaBacklogExportRows = [];
+  matrixGroups.forEach(function(group) {
+    if (!group) return;
+    const gLabel = String(group.label || group.id || '');
+    (group.rows || []).forEach(function(row, rowIdx) {
+      if (!row || !row.cells) return;
+      Object.keys(row.cells).sort().forEach(function(dateKey) {
+        const text = String(row.cells[dateKey] || '').trim();
+        const mode = row.cellModes && row.cellModes[dateKey] ? String(row.cellModes[dateKey]) : '';
+        if (!text && !mode) return;
+        matrixExportRows.push([
+          safeCell_(gLabel),
+          rowIdx + 1,
+          safeCell_(dateKey),
+          safeCell_(text),
+          safeCell_(mode),
+        ]);
+      });
+    });
+    (group.backlog || []).forEach(function(item) {
+      if (!item || !String(item.text || '').trim()) return;
+      areaBacklogExportRows.push({
+        groupId: String(group.id || ''),
+        groupLabel: gLabel,
+        id: String(item.id || ''),
+        text: String(item.text || ''),
+        mode: String(item.mode || ''),
+        note: String(item.note || ''),
+        done: Boolean(item.done),
+      });
+    });
+  });
+  writeTable_(ss, 'Planeador_Matriz', matrixExportRows);
+  writeAreaTasksSheet_(ss, areaBacklogExportRows);
+
+  // 8d. Domingo
+  const sundayRows = [['ID', 'Hecho', 'Texto']];
+  (state.sundayChecklist || []).forEach(function(item) {
+    if (!item || !String(item.text || '').trim()) return;
+    sundayRows.push([
+      safeCell_(item.id || ''),
+      item.done ? 'Sí' : 'No',
+      safeCell_(item.text || ''),
+    ]);
+  });
+  writeTable_(ss, 'Domingo', sundayRows);
 
   // 9. Guion
   const scriptSheetRows = [['Speaker', 'Portugués', 'Español', 'Traducción (ES -> PT)']];
