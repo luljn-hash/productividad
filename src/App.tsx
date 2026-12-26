@@ -133,11 +133,13 @@ import {
   SheetsSyncConfig,
   createDefaultSheetsSyncConfig,
   isSheetsSyncConfigured,
+  pullAreaTasksFromSheets,
   pullDayClosingFromSheets,
   pullSnapshotFromSheets,
   pullTipsFromSheets,
   pushSnapshotToSheets,
   sanitizeSheetsSyncConfig,
+  saveAreaTasksToSheets,
   saveDayClosingToSheets,
   saveTipsToSheets,
 } from './utils/sheetsSync';
@@ -160,14 +162,20 @@ import {
 } from './utils/dialogueTable';
 import {
   PeriodPlannerState,
+  addMatrixBacklogItem,
   addMatrixGroup,
   addMatrixRow,
   addMonthPriority,
   addTaskForDate,
+  applySheetAreaTaskRowsToMatrix,
   collectTasksForDate,
   createEmptyPeriodPlannerState,
+  flattenMatrixBacklogsForSheet,
+  getEffectiveMatrix,
   moveMatrixCell,
   moveMatrixRow,
+  placeMatrixBacklogItemInCell,
+  removeMatrixBacklogItem,
   removeMatrixGroup,
   removeMatrixRow,
   removeMonthPriority,
@@ -178,8 +186,10 @@ import {
   setMatrixCellValue,
   setPreferredMonthlyView,
   setTaskModeForDate,
+  toggleMatrixBacklogItem,
   toggleMonthPriority,
   toggleTaskForDate,
+  updateMatrixBacklogItem,
   updateMatrixGroup,
 } from './utils/periodPlanner';
 import {
@@ -1011,6 +1021,7 @@ export default function App() {
   );
   const [isRefreshingDayClosing, setIsRefreshingDayClosing] = useState<boolean>(false);
   const [isSavingDayClosing, setIsSavingDayClosing] = useState<boolean>(false);
+  const [areaTasksSyncBusy, setAreaTasksSyncBusy] = useState<boolean>(false);
   const [calmSlider, setCalmSlider] = useState<CalmSliderState>(() =>
     readStoredCalmSlider(getLocalDateKey())
   );
@@ -2174,6 +2185,57 @@ export default function App() {
     [sheetsSyncConfig, dayClosingCheckedIds, showToast]
   );
 
+  const handlePullAreaTasksFromSheet = useCallback(async () => {
+    setAreaTasksSyncBusy(true);
+    const res = await pullAreaTasksFromSheets(sheetsSyncConfig);
+    setAreaTasksSyncBusy(false);
+    if (res.ok && res.rows) {
+      skipNextAutoPushRef.current = true;
+      setPeriodPlanner((prev) => applySheetAreaTaskRowsToMatrix(prev, res.rows!));
+      if (res.spreadsheetUrl) {
+        setSheetsSyncConfig((prev) => ({ ...prev, sheetUrl: res.spreadsheetUrl }));
+      }
+    }
+    showToast(res.message);
+  }, [sheetsSyncConfig, showToast]);
+
+  const handleSaveAreaTasksToSheet = useCallback(async () => {
+    if (!isSheetsSyncConfigured(sheetsSyncConfig)) {
+      showToast('Guardado en este navegador. Configura Google Sheets para respaldar en «Tareas_Areas».');
+      return;
+    }
+    setAreaTasksSyncBusy(true);
+    const rows = flattenMatrixBacklogsForSheet(getEffectiveMatrix(periodPlanner));
+    const res = await saveAreaTasksToSheets(sheetsSyncConfig, rows);
+    setAreaTasksSyncBusy(false);
+    if (res.ok && res.spreadsheetUrl) {
+      setSheetsSyncConfig((prev) => ({ ...prev, sheetUrl: res.spreadsheetUrl }));
+    }
+    showToast(res.message);
+  }, [sheetsSyncConfig, periodPlanner, showToast]);
+
+  const handlePlaceBacklogItem = useCallback(
+    (groupId: string, itemId: string, cellKey: string) => {
+      const todayKey = getLocalDateKey();
+      const result = placeMatrixBacklogItemInCell(periodPlanner, groupId, itemId, cellKey);
+      if (!result.placed) {
+        showToast('Esa actividad ya está en esa columna.');
+        return;
+      }
+      setPeriodPlanner(result.state);
+      const colLabel =
+        cellKey === 'asap'
+          ? 'ASAP'
+          : cellKey === 'relax'
+            ? 'Relax'
+            : cellKey === todayKey
+              ? 'Hoy (y se sumó a «Para hoy»)'
+              : cellKey;
+      showToast(`Enviada a ${colLabel}.`);
+    },
+    [periodPlanner, showToast]
+  );
+
   const handleExportFullBackup = useCallback(() => {
     const todayKey = getLocalDateKey();
     const content = buildFullBackupXlsContent({
@@ -3012,6 +3074,26 @@ export default function App() {
             onMoveMatrixCell={(source, target) =>
               setPeriodPlanner((prev) => moveMatrixCell(prev, source, target))
             }
+            onAddBacklogItem={(groupId, input) =>
+              setPeriodPlanner((prev) => addMatrixBacklogItem(prev, groupId, input))
+            }
+            onUpdateBacklogItem={(groupId, itemId, patch) =>
+              setPeriodPlanner((prev) =>
+                updateMatrixBacklogItem(prev, groupId, itemId, patch)
+              )
+            }
+            onToggleBacklogItem={(groupId, itemId) =>
+              setPeriodPlanner((prev) => toggleMatrixBacklogItem(prev, groupId, itemId))
+            }
+            onRemoveBacklogItem={(groupId, itemId) =>
+              setPeriodPlanner((prev) => removeMatrixBacklogItem(prev, groupId, itemId))
+            }
+            onPlaceBacklogItem={handlePlaceBacklogItem}
+            onPullAreaTasksFromSheet={handlePullAreaTasksFromSheet}
+            onSaveAreaTasksToSheet={handleSaveAreaTasksToSheet}
+            sheetConfigured={isSheetsSyncConfigured(sheetsSyncConfig)}
+            sheetUrl={sheetsSyncConfig.sheetUrl || undefined}
+            areaSyncBusy={areaTasksSyncBusy}
             onSetAsMainGoal={(text) => {
               const todayKey = getLocalDateKey();
               setCompass((prev) => ({

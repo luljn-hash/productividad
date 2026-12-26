@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  addMatrixBacklogItem,
   addMatrixGroup,
   addMatrixRow,
   addMonthPriority,
   addTaskForDate,
+  applySheetAreaTaskRowsToMatrix,
   collectTasksForDate,
   createEmptyPeriodPlannerState,
+  flattenMatrixBacklogsForSheet,
   formatMonthSpanTitle,
   formatWeekRangeTitle,
   getDaysInMonthDescriptors,
@@ -18,6 +21,8 @@ import {
   moveMatrixCell,
   moveMatrixRow,
   normalizeMatrixGroupRows,
+  placeMatrixBacklogItemInCell,
+  removeMatrixBacklogItem,
   removeMatrixGroup,
   removeMatrixRow,
   removeMonthPriority,
@@ -28,8 +33,10 @@ import {
   setMatrixCellValue,
   setPreferredMonthlyView,
   setTaskModeForDate,
+  toggleMatrixBacklogItem,
   toggleMonthPriority,
   toggleTaskForDate,
+  updateMatrixBacklogItem,
   updateMatrixGroup,
 } from './periodPlanner';
 
@@ -337,5 +344,77 @@ test('dailyObjectives, cellModes y collectTasksForDate mantienen etiquetas y tar
       { text: 'Revisar métricas', mode: 'urgente' },
     ]
   );
+});
+
+test('area backlog CRUD, envío a celda con etiqueta y mapeo ida/vuelta con Sheet funcionan correctamente', () => {
+  let state = createEmptyPeriodPlannerState();
+  state = addMatrixBacklogItem(state, 'grp-focus', {
+    id: 'bl-1',
+    text: 'Escribir propuesta',
+    mode: 'focus',
+    note: 'Revisar KPIs',
+  });
+  state = addMatrixBacklogItem(state, 'grp-focus', {
+    id: 'bl-2',
+    text: 'Mandar invoice',
+    mode: 'facil',
+  });
+
+  // Update item
+  state = updateMatrixBacklogItem(state, 'grp-focus', 'bl-1', {
+    text: 'Escribir propuesta final',
+    note: 'Enviar al equipo',
+  });
+  assert.equal(state.matrix!.groups[0].backlog?.[0].text, 'Escribir propuesta final');
+  assert.equal(state.matrix!.groups[0].backlog?.[0].mode, 'focus');
+  assert.equal(state.matrix!.groups[0].backlog?.[0].note, 'Enviar al equipo');
+
+  // Toggle done
+  state = toggleMatrixBacklogItem(state, 'grp-focus', 'bl-2');
+  assert.equal(state.matrix!.groups[0].backlog?.[1].done, true);
+
+  // Place into Hoy cell preserving mode tag & avoid duplicate in same column
+  const placed1 = placeMatrixBacklogItemInCell(state, 'grp-focus', 'bl-1', '2026-12-26');
+  assert.equal(placed1.placed, true);
+  assert.equal(placed1.state.matrix!.groups[0].rows[0].cells['2026-12-26'], 'Escribir propuesta final');
+  assert.equal(placed1.state.matrix!.groups[0].rows[0].cellModes?.['2026-12-26'], 'focus');
+
+  const dup = placeMatrixBacklogItemInCell(placed1.state, 'grp-focus', 'bl-1', '2026-12-26');
+  assert.equal(dup.placed, false);
+
+  // Also place into ASAP
+  const placedAsap = placeMatrixBacklogItemInCell(placed1.state, 'grp-focus', 'bl-2', 'asap');
+  assert.equal(placedAsap.placed, true);
+  assert.equal(placedAsap.state.matrix!.groups[0].rows[0].cells['asap'], 'Mandar invoice');
+  assert.equal(placedAsap.state.matrix!.groups[0].rows[0].cellModes?.['asap'], 'facil');
+
+  // Sanitization preserves backlog
+  const clean = sanitizePeriodPlannerState(placedAsap.state);
+  assert.equal(clean.matrix!.groups[0].backlog?.length, 2);
+
+  // Flatten -> apply round-trip (matches by id OR area label)
+  const sheetRows = flattenMatrixBacklogsForSheet(clean.matrix!);
+  assert.equal(sheetRows.length, 2);
+  assert.equal(sheetRows[0].groupId, 'grp-focus');
+  assert.equal(sheetRows[1].done, true);
+
+  const reapplied = applySheetAreaTaskRowsToMatrix(createEmptyPeriodPlannerState(), [
+    ...sheetRows,
+    {
+      groupId: 'missing-id',
+      groupLabel: clean.matrix!.groups[1].label,
+      id: 'bl-from-sheet',
+      text: 'Agregada desde Sheet',
+      mode: 'urgente',
+      done: false,
+    },
+  ]);
+  assert.equal(reapplied.matrix!.groups[0].backlog?.length, 2);
+  assert.equal(reapplied.matrix!.groups[1].backlog?.[0].text, 'Agregada desde Sheet');
+  assert.equal(reapplied.matrix!.groups[1].backlog?.[0].mode, 'urgente');
+
+  // Remove item
+  const afterRemove = removeMatrixBacklogItem(reapplied, 'grp-focus', 'bl-2');
+  assert.equal(afterRemove.matrix!.groups[0].backlog?.length, 1);
 });
 

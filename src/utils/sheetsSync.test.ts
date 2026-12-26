@@ -15,6 +15,7 @@ import {
   isValidAppsScriptUrl,
   isValidGoogleSheetUrl,
   sanitizeImportedSyncState,
+  sanitizeSheetAreaTaskRows,
   sanitizeSheetsSyncConfig,
   unchunkJsonString,
 } from './sheetsSync';
@@ -286,4 +287,21 @@ test('sanitizeSheetsSyncConfig and sanitizeImportedSyncState clean invalid entri
     checkedIds: ['close-1'],
   });
   assert.equal(withDayClosing?.plannerEntries['09:00'].recurring, true);
+
+  assert.ok(code.includes("action === 'pullAreaTasks'"));
+  assert.ok(code.includes("action === 'saveAreaTasks'"));
+  assert.ok(code.includes("getSheetByName('Tareas_Areas')"));
+
+  const areaRows = sanitizeSheetAreaTaskRows([
+    { groupId: 'grp-focus', groupLabel: 'Enfoque', id: 'bl-1', text: '  Preparar demo ', mode: 'focus', note: ' Slides ', done: 'Sí' },
+    { groupId: 'grp-focus', groupLabel: 'Enfoque', id: 'bl-empty', text: '   ' },
+    { groupId: 'grp-key', groupLabel: 'Clave', id: '', text: 'Llamar', mode: 'invalido', done: false },
+  ]);
+  assert.equal(areaRows.length, 2);
+  assert.equal(areaRows[0].text, 'Preparar demo');
+  assert.equal(areaRows[0].mode, 'focus');
+  assert.equal(areaRows[0].note, 'Slides');
+  assert.equal(areaRows[0].done, true);
+  assert.equal(areaRows[1].mode, undefined);
+  assert.equal(areaRows[1].id, 'area-bl-2');
 });

@@ -24,6 +24,14 @@ export const MATRIX_ACCENT_ORDER: ReadonlyArray<MatrixAccentColor> = [
   'stone',
 ];
 
+export interface MatrixBacklogItem {
+  id: string;
+  text: string;
+  mode?: PlannerEnergyMode;
+  note?: string;
+  done: boolean;
+}
+
 export interface MonthlyMatrixRow {
   id: string;
   /** Cell text keyed by 'asap', 'relax', or local date 'YYYY-MM-DD' */
@@ -38,6 +46,8 @@ export interface MonthlyMatrixGroup {
   label: string;
   color: MatrixAccentColor;
   rows: MonthlyMatrixRow[];
+  /** Master list of activities for this area (backed up to Google Sheets Tareas_Areas) */
+  backlog?: MatrixBacklogItem[];
 }
 
 export interface MonthlyMatrixState {
@@ -382,14 +392,41 @@ export function sanitizeMonthlyMatrix(raw: unknown): MonthlyMatrixState {
       rows,
       () => `${g.id}-r-${Math.random().toString(36).slice(2, 6)}`
     );
-    groups.push({
-      id: g.id,
-      emoji: typeof g.emoji === 'string' ? g.emoji.slice(0, 4) : '•',
-      label: typeof g.label === 'string' ? g.label.trim() || 'Grupo' : 'Grupo',
-      color,
-      rows: normalizedRows,
-    });
-  }
+      const rawBacklog = Array.isArray(g.backlog) ? g.backlog : [];
+      const backlog: MatrixBacklogItem[] = [];
+      const seenBacklogIds = new Set<string>();
+      for (let bi = 0; bi < rawBacklog.length; bi += 1) {
+        const b = rawBacklog[bi] as Partial<MatrixBacklogItem> | null;
+        if (!b || typeof b !== 'object') continue;
+        const text = typeof b.text === 'string' ? b.text.trim() : '';
+        if (!text) continue;
+        const rawId =
+          typeof b.id === 'string' && b.id.trim()
+            ? b.id.trim()
+            : `${g.id}-bl-${bi + 1}`;
+        const id = seenBacklogIds.has(rawId) ? `${rawId}-${bi + 1}` : rawId;
+        seenBacklogIds.add(id);
+        const mode = parsePlannerEnergyMode(
+          typeof b.mode === 'string' ? b.mode : undefined
+        );
+        const note = typeof b.note === 'string' && b.note.trim() ? b.note.trim() : undefined;
+        backlog.push({
+          id,
+          text,
+          ...(mode ? { mode } : {}),
+          ...(note ? { note } : {}),
+          done: Boolean(b.done),
+        });
+      }
+      groups.push({
+        id: g.id,
+        emoji: typeof g.emoji === 'string' ? g.emoji.slice(0, 4) : '•',
+        label: typeof g.label === 'string' ? g.label.trim() || 'Grupo' : 'Grupo',
+        color,
+        rows: normalizedRows,
+        ...(backlog.length > 0 ? { backlog } : {}),
+      });
+    }
 
   return groups.length > 0 ? { groups } : createDefaultMonthlyMatrix();
 }
@@ -751,7 +788,7 @@ export function removeMonthPriority(
   return { ...state, monthPriorities: nextMap };
 }
 
-function getEffectiveMatrix(state: PeriodPlannerState): MonthlyMatrixState {
+export function getEffectiveMatrix(state: PeriodPlannerState): MonthlyMatrixState {
   return state.matrix && state.matrix.groups.length > 0
     ? state.matrix
     : createDefaultMonthlyMatrix();
@@ -1163,4 +1200,246 @@ export function setPreferredMonthlyView(
   view: MonthlyViewMode
 ): PeriodPlannerState {
   return { ...state, preferredMonthlyView: view };
+}
+
+export function addMatrixBacklogItem(
+  state: PeriodPlannerState,
+  groupId: string,
+  input: {
+    text: string;
+    mode?: PlannerEnergyMode;
+    note?: string;
+    id?: string;
+  }
+): PeriodPlannerState {
+  const text = input.text.trim();
+  if (!text) return state;
+  const matrix = getEffectiveMatrix(state);
+  const newItem: MatrixBacklogItem = {
+    id: input.id?.trim() || makeTaskId('bl'),
+    text,
+    ...(input.mode ? { mode: input.mode } : {}),
+    ...(input.note?.trim() ? { note: input.note.trim() } : {}),
+    done: false,
+  };
+  return {
+    ...state,
+    matrix: {
+      groups: matrix.groups.map((group) =>
+        group.id === groupId
+          ? { ...group, backlog: [...(group.backlog ?? []), newItem] }
+          : group
+      ),
+    },
+  };
+}
+
+export function updateMatrixBacklogItem(
+  state: PeriodPlannerState,
+  groupId: string,
+  itemId: string,
+  patch: {
+    text?: string;
+    mode?: PlannerEnergyMode | undefined;
+    hasModePatch?: boolean;
+    note?: string;
+    done?: boolean;
+  }
+): PeriodPlannerState {
+  const matrix = getEffectiveMatrix(state);
+  return {
+    ...state,
+    matrix: {
+      groups: matrix.groups.map((group) => {
+        if (group.id !== groupId) return group;
+        const backlog = (group.backlog ?? []).map((item) => {
+          if (item.id !== itemId) return item;
+          const nextText =
+            typeof patch.text === 'string' && patch.text.trim()
+              ? patch.text.trim()
+              : item.text;
+          const nextMode = patch.hasModePatch ? patch.mode : item.mode;
+          const nextNote =
+            patch.note !== undefined
+              ? patch.note.trim() || undefined
+              : item.note;
+          return {
+            id: item.id,
+            text: nextText,
+            ...(nextMode ? { mode: nextMode } : {}),
+            ...(nextNote ? { note: nextNote } : {}),
+            done: typeof patch.done === 'boolean' ? patch.done : item.done,
+          };
+        });
+        return { ...group, backlog };
+      }),
+    },
+  };
+}
+
+export function toggleMatrixBacklogItem(
+  state: PeriodPlannerState,
+  groupId: string,
+  itemId: string
+): PeriodPlannerState {
+  const matrix = getEffectiveMatrix(state);
+  return {
+    ...state,
+    matrix: {
+      groups: matrix.groups.map((group) =>
+        group.id === groupId
+          ? {
+              ...group,
+              backlog: (group.backlog ?? []).map((item) =>
+                item.id === itemId ? { ...item, done: !item.done } : item
+              ),
+            }
+          : group
+      ),
+    },
+  };
+}
+
+export function removeMatrixBacklogItem(
+  state: PeriodPlannerState,
+  groupId: string,
+  itemId: string
+): PeriodPlannerState {
+  const matrix = getEffectiveMatrix(state);
+  return {
+    ...state,
+    matrix: {
+      groups: matrix.groups.map((group) => {
+        if (group.id !== groupId) return group;
+        const filtered = (group.backlog ?? []).filter((item) => item.id !== itemId);
+        return {
+          ...group,
+          ...(filtered.length > 0 ? { backlog: filtered } : { backlog: undefined }),
+        };
+      }),
+    },
+  };
+}
+
+/**
+ * Places a backlog activity into the first available row of the given matrix
+ * group for targetCellKey ('asap', 'relax', or 'YYYY-MM-DD'), preserving its
+ * energy mode tag. Always ensures a clean empty spacer row remains.
+ */
+export function placeMatrixBacklogItemInCell(
+  state: PeriodPlannerState,
+  groupId: string,
+  itemId: string,
+  targetCellKey: string
+): { state: PeriodPlannerState; placed: boolean } {
+  if (!isValidMatrixCellKey(targetCellKey)) return { state, placed: false };
+  const matrix = getEffectiveMatrix(state);
+  const group = matrix.groups.find((g) => g.id === groupId);
+  if (!group) return { state, placed: false };
+  const item = (group.backlog ?? []).find((b) => b.id === itemId);
+  if (!item || !item.text.trim()) return { state, placed: false };
+
+  // Avoid adding identical text twice to the exact same group+column
+  const normalized = item.text.trim().toLowerCase();
+  const alreadyInCol = group.rows.some(
+    (r) => (r.cells[targetCellKey] ?? '').trim().toLowerCase() === normalized
+  );
+  if (alreadyInCol) return { state, placed: false };
+
+  // Prefer the first active row where targetCellKey is empty; otherwise use the trailing empty row
+  const targetRow =
+    group.rows.find((r) => !isMatrixRowEmpty(r) && !(r.cells[targetCellKey] ?? '').trim()) ??
+    group.rows.find((r) => isMatrixRowEmpty(r)) ??
+    group.rows[group.rows.length - 1];
+
+  if (!targetRow) return { state, placed: false };
+
+  const updated = setMatrixCellValue(
+    state,
+    groupId,
+    targetRow.id,
+    targetCellKey,
+    item.text,
+    { mode: item.mode }
+  );
+  return { state: updated, placed: true };
+}
+
+export interface SheetAreaTaskRow {
+  groupId: string;
+  groupLabel: string;
+  id: string;
+  text: string;
+  mode?: PlannerEnergyMode;
+  note?: string;
+  done: boolean;
+}
+
+export function flattenMatrixBacklogsForSheet(
+  matrix: MonthlyMatrixState
+): SheetAreaTaskRow[] {
+  const rows: SheetAreaTaskRow[] = [];
+  for (const group of matrix.groups) {
+    for (const item of group.backlog ?? []) {
+      if (!item.text.trim()) continue;
+      rows.push({
+        groupId: group.id,
+        groupLabel: group.label,
+        id: item.id,
+        text: item.text,
+        ...(item.mode ? { mode: item.mode } : {}),
+        ...(item.note ? { note: item.note } : {}),
+        done: Boolean(item.done),
+      });
+    }
+  }
+  return rows;
+}
+
+export function applySheetAreaTaskRowsToMatrix(
+  state: PeriodPlannerState,
+  rows: ReadonlyArray<SheetAreaTaskRow>
+): PeriodPlannerState {
+  const matrix = getEffectiveMatrix(state);
+  const byGroupId = new Map<string, MatrixBacklogItem[]>();
+  const byGroupLabel = new Map<string, string>();
+
+  for (const g of matrix.groups) {
+    byGroupId.set(g.id, []);
+    byGroupLabel.set(g.label.trim().toLowerCase(), g.id);
+  }
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const r = rows[i];
+    if (!r.text.trim()) continue;
+    let targetId = byGroupId.has(r.groupId) ? r.groupId : undefined;
+    if (!targetId && r.groupLabel) {
+      targetId = byGroupLabel.get(r.groupLabel.trim().toLowerCase());
+    }
+    if (!targetId && matrix.groups.length > 0) {
+      targetId = matrix.groups[0].id;
+    }
+    if (!targetId) continue;
+    const list = byGroupId.get(targetId)!;
+    list.push({
+      id: r.id?.trim() || `${targetId}-bl-${list.length + 1}`,
+      text: r.text.trim(),
+      ...(r.mode ? { mode: r.mode } : {}),
+      ...(r.note?.trim() ? { note: r.note.trim() } : {}),
+      done: Boolean(r.done),
+    });
+  }
+
+  return {
+    ...state,
+    matrix: {
+      groups: matrix.groups.map((group) => {
+        const nextList = byGroupId.get(group.id) ?? [];
+        return {
+          ...group,
+          ...(nextList.length > 0 ? { backlog: nextList } : { backlog: undefined }),
+        };
+      }),
+    },
+  };
 }

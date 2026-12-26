@@ -42,6 +42,7 @@ import {
 } from './dialogueTable';
 import {
   PeriodPlannerState,
+  SheetAreaTaskRow,
   createEmptyPeriodPlannerState,
   sanitizePeriodPlannerState,
 } from './periodPlanner';
@@ -701,6 +702,24 @@ function doPost(e) {
         });
       }
 
+      if (action === 'pullAreaTasks') {
+        ensureAreaTasksSheet_(ss);
+        return jsonResponse_({
+          ok: true,
+          rows: readAreaTasksSheet_(ss),
+          spreadsheetUrl: spreadsheetUrl,
+        });
+      }
+
+      if (action === 'saveAreaTasks') {
+        const savedAreaRows = writeAreaTasksSheet_(ss, body.rows);
+        return jsonResponse_({
+          ok: true,
+          rows: savedAreaRows,
+          spreadsheetUrl: spreadsheetUrl,
+        });
+      }
+
       return jsonResponse_({ ok: false, error: 'Acción no reconocida.' });
     } finally {
       lock.releaseLock();
@@ -1161,6 +1180,87 @@ function writeDayClosingSheet_(ss, rawItems, checks) {
   }
   sheet.clearContents();
   sheet.getRange(1, 1, rows.length, 4).setValues(rows);
+  return saved;
+}
+
+function ensureAreaTasksSheet_(ss) {
+  let sheet = ss.getSheetByName('Tareas_Areas');
+  if (!sheet) sheet = ss.insertSheet('Tareas_Areas');
+  if (sheet.getLastRow() >= 1) return sheet;
+  sheet.getRange(1, 1, 1, 7).setValues([
+    ['ID_Grupo', 'Area', 'ID_Tarea', 'Actividad', 'Modo', 'Nota', 'Hecho'],
+  ]);
+  return sheet;
+}
+
+function readAreaTasksSheet_(ss) {
+  const sheet = ensureAreaTasksSheet_(ss);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  const values = sheet.getRange(2, 1, lastRow - 1, 7).getValues();
+  const out = [];
+  for (let i = 0; i < values.length; i++) {
+    const groupId = String(values[i][0] || '').trim();
+    const groupLabel = String(values[i][1] || '').trim();
+    const id = String(values[i][2] || '').trim();
+    const text = String(values[i][3] || '').trim();
+    const mode = String(values[i][4] || '').trim();
+    const note = String(values[i][5] || '').trim();
+    const doneRaw = String(values[i][6] || '').trim().toLowerCase();
+    if (!text) continue;
+    const done = doneRaw === 'sí' || doneRaw === 'si' || doneRaw === 'true' || doneRaw === '1' || doneRaw === 'x' || values[i][6] === true;
+    out.push({
+      groupId: groupId,
+      groupLabel: groupLabel,
+      id: id || ('area-bl-' + (out.length + 1)),
+      text: text,
+      mode: mode,
+      note: note,
+      done: done,
+    });
+  }
+  return out;
+}
+
+function writeAreaTasksSheet_(ss, rawRows) {
+  let sheet = ss.getSheetByName('Tareas_Areas');
+  if (!sheet) sheet = ss.insertSheet('Tareas_Areas');
+  const rows = [['ID_Grupo', 'Area', 'ID_Tarea', 'Actividad', 'Modo', 'Nota', 'Hecho']];
+  const saved = [];
+  if (Array.isArray(rawRows)) {
+    for (let i = 0; i < rawRows.length; i++) {
+      const r = rawRows[i];
+      if (!r || typeof r !== 'object') continue;
+      const text = String(r.text || '').trim();
+      if (!text) continue;
+      const groupId = String(r.groupId || '').trim();
+      const groupLabel = String(r.groupLabel || '').trim();
+      const id = String(r.id || ('area-bl-' + (saved.length + 1))).trim();
+      const mode = String(r.mode || '').trim();
+      const note = String(r.note || '').trim();
+      const done = Boolean(r.done);
+      rows.push([
+        safeCell_(groupId),
+        safeCell_(groupLabel),
+        safeCell_(id),
+        safeCell_(text),
+        safeCell_(mode),
+        safeCell_(note),
+        done ? 'Sí' : 'No',
+      ]);
+      saved.push({
+        groupId: groupId,
+        groupLabel: groupLabel,
+        id: id,
+        text: text,
+        mode: mode,
+        note: note,
+        done: done,
+      });
+    }
+  }
+  sheet.clearContents();
+  sheet.getRange(1, 1, rows.length, 7).setValues(rows);
   return saved;
 }
 `;
@@ -1641,6 +1741,160 @@ export async function saveDayClosingToSheets(
       ok: true,
       message: `Checklist guardado en la pestaña «Cierre_Dia» (${saved.length}).`,
       items: saved,
+      spreadsheetUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo guardar en Google Sheets (quedó guardado en este navegador).',
+    };
+  }
+}
+
+export function sanitizeSheetAreaTaskRows(raw: unknown): SheetAreaTaskRow[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SheetAreaTaskRow[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const text = typeof obj.text === 'string' ? obj.text.trim() : '';
+    if (!text) continue;
+    const groupId = typeof obj.groupId === 'string' ? obj.groupId.trim() : '';
+    const groupLabel = typeof obj.groupLabel === 'string' ? obj.groupLabel.trim() : '';
+    const id =
+      typeof obj.id === 'string' && obj.id.trim()
+        ? obj.id.trim()
+        : `area-bl-${out.length + 1}`;
+    const mode = parsePlannerEnergyMode(
+      typeof obj.mode === 'string' ? obj.mode : undefined
+    );
+    const note = typeof obj.note === 'string' ? obj.note.trim() : '';
+    const doneRaw = obj.done;
+    const done =
+      doneRaw === true ||
+      (typeof doneRaw === 'string' &&
+        /^(sí|si|true|1|x)$/i.test(doneRaw.trim()));
+    out.push({
+      groupId,
+      groupLabel,
+      id,
+      text,
+      ...(mode ? { mode } : {}),
+      ...(note ? { note } : {}),
+      done,
+    });
+  }
+  return out;
+}
+
+export async function pullAreaTasksFromSheets(config: SheetsSyncConfig): Promise<{
+  ok: boolean;
+  message: string;
+  rows?: SheetAreaTaskRow[];
+  spreadsheetUrl?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return {
+      ok: false,
+      message: 'Configura Google Sheets primero para leer la pestaña «Tareas_Areas».',
+    };
+  }
+  try {
+    const data = await postToAppsScript(config.endpointUrl, {
+      action: 'pullAreaTasks',
+      app: 'ANCLA',
+      token: config.token.trim(),
+    });
+    if (!data.ok) {
+      const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
+      if (/no reconocida|no soportada/i.test(serverErr)) {
+        return {
+          ok: false,
+          message:
+            'Actualiza e implementa nuevamente tu Google Apps Script desde Configuración → Google Sheets para leer la pestaña Tareas_Areas.',
+        };
+      }
+      return {
+        ok: false,
+        message:
+          serverErr || 'No se pudieron cargar las actividades por área desde Google Sheets.',
+      };
+    }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
+    const rows = sanitizeSheetAreaTaskRows(data.rows);
+    return {
+      ok: true,
+      message: `Actividades por área actualizadas desde «Tareas_Areas» (${rows.length}).`,
+      rows,
+      spreadsheetUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo conectar con Google Sheets para actualizar las actividades por área.',
+    };
+  }
+}
+
+export async function saveAreaTasksToSheets(
+  config: SheetsSyncConfig,
+  rows: ReadonlyArray<SheetAreaTaskRow>
+): Promise<{
+  ok: boolean;
+  message: string;
+  rows?: SheetAreaTaskRow[];
+  spreadsheetUrl?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return {
+      ok: false,
+      message: 'Guardado solo en este navegador (Google Sheets no está configurado).',
+    };
+  }
+  try {
+    const clean = sanitizeSheetAreaTaskRows(rows);
+    const data = await postToAppsScript(config.endpointUrl, {
+      action: 'saveAreaTasks',
+      app: 'ANCLA',
+      token: config.token.trim(),
+      rows: clean,
+    });
+    if (!data.ok) {
+      const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
+      if (/no reconocida|no soportada/i.test(serverErr)) {
+        return {
+          ok: false,
+          message:
+            'Guardado localmente. Para respaldar la pestaña Tareas_Areas, actualiza e implementa nuevamente el script desde Configuración → Google Sheets.',
+        };
+      }
+      return {
+        ok: false,
+        message:
+          serverErr || 'No se pudieron guardar las actividades por área en Google Sheets.',
+      };
+    }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
+    const saved = Array.isArray(data.rows)
+      ? sanitizeSheetAreaTaskRows(data.rows)
+      : clean;
+    return {
+      ok: true,
+      message: `Respaldado en la pestaña «Tareas_Areas» (${saved.length}).`,
+      rows: saved,
       spreadsheetUrl,
     };
   } catch (err) {

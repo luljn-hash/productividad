@@ -1,5 +1,14 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, CalendarDays, GripVertical, Plus, Target, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  CalendarDays,
+  GripVertical,
+  ListTodo,
+  Plus,
+  Target,
+  Trash2,
+} from 'lucide-react';
 import {
   PLANNER_MODE_META,
   PLANNER_MODE_ORDER,
@@ -14,6 +23,7 @@ import {
   getMultiMonthDescriptors,
   isMatrixRowEmpty,
 } from '../utils/periodPlanner';
+import { AreaTasksWindow } from './AreaTasksWindow';
 
 interface MonthlyMatrixPlannerProps {
   matrix: MonthlyMatrixState;
@@ -46,6 +56,28 @@ interface MonthlyMatrixPlannerProps {
     targetRowId: string
   ) => void;
   onMoveCell?: (source: MatrixCellCoords, target: MatrixCellCoords) => void;
+  onAddBacklogItem?: (
+    groupId: string,
+    input: { text: string; mode?: PlannerEnergyMode; note?: string }
+  ) => void;
+  onUpdateBacklogItem?: (
+    groupId: string,
+    itemId: string,
+    patch: {
+      text?: string;
+      mode?: PlannerEnergyMode | undefined;
+      hasModePatch?: boolean;
+      note?: string;
+    }
+  ) => void;
+  onToggleBacklogItem?: (groupId: string, itemId: string) => void;
+  onRemoveBacklogItem?: (groupId: string, itemId: string) => void;
+  onPlaceBacklogItem?: (groupId: string, itemId: string, cellKey: string) => void;
+  onPullAreaTasksFromSheet?: () => void;
+  onSaveAreaTasksToSheet?: () => void;
+  sheetConfigured?: boolean;
+  sheetUrl?: string;
+  areaSyncBusy?: boolean;
 }
 
 const ACCENT_STYLES: Record<
@@ -110,6 +142,16 @@ export function MonthlyMatrixPlanner({
   onRemoveRow,
   onMoveRow,
   onMoveCell,
+  onAddBacklogItem,
+  onUpdateBacklogItem,
+  onToggleBacklogItem,
+  onRemoveBacklogItem,
+  onPlaceBacklogItem,
+  onPullAreaTasksFromSheet,
+  onSaveAreaTasksToSheet,
+  sheetConfigured = false,
+  sheetUrl,
+  areaSyncBusy = false,
 }: MonthlyMatrixPlannerProps) {
   const { spans: monthSpans, days } = useMemo(
     () => getMultiMonthDescriptors(monthYear, monthIndex0, monthsSpan),
@@ -183,6 +225,15 @@ export function MonthlyMatrixPlanner({
   const [newGroupEmoji, setNewGroupEmoji] = useState('✨');
   const [newGroupLabel, setNewGroupLabel] = useState('');
   const [newGroupColor, setNewGroupColor] = useState<MatrixAccentColor>('sage');
+  const [activeBacklogGroupId, setActiveBacklogGroupId] = useState<string | null>(null);
+
+  const activeBacklogGroup = useMemo(
+    () =>
+      activeBacklogGroupId
+        ? matrix.groups.find((g) => g.id === activeBacklogGroupId) ?? null
+        : null,
+    [matrix.groups, activeBacklogGroupId]
+  );
 
   const scrollToHeaderCell = (th: HTMLTableCellElement | null, smooth = true) => {
     const container = scrollContainerRef.current;
@@ -936,7 +987,7 @@ export function MonthlyMatrixPlanner({
                               className="flex-1 min-w-0 bg-transparent text-xs font-semibold text-[#2D312E] focus:outline-none focus:underline underline-offset-2"
                             />
                           </div>
-                          <div className="flex items-center gap-1">
+                          <div className="flex flex-wrap items-center gap-1">
                             <button
                               type="button"
                               onClick={handleFocusAddRow}
@@ -946,6 +997,46 @@ export function MonthlyMatrixPlanner({
                               <Plus className="w-2.5 h-2.5" aria-hidden="true" />
                               <span>Nueva</span>
                             </button>
+                            {onAddBacklogItem ? (
+                              (() => {
+                                const backlogPending = (group.backlog ?? []).filter(
+                                  (b) => !b.done
+                                ).length;
+                                const isOpen = activeBacklogGroupId === group.id;
+                                return (
+                                  <button
+                                    type="button"
+                                    data-testid={`matrix-area-list-btn-${group.id}`}
+                                    aria-expanded={isOpen}
+                                    onClick={() =>
+                                      setActiveBacklogGroupId((prev) =>
+                                        prev === group.id ? null : group.id
+                                      )
+                                    }
+                                    title={`Abrir lista flotante de ${group.label}`}
+                                    className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+                                      isOpen
+                                        ? 'bg-[#6B8E78] text-white'
+                                        : 'bg-[#ECF2EE] text-[#2F4A39] hover:bg-[#DCE8DF]'
+                                    }`}
+                                  >
+                                    <ListTodo className="w-2.5 h-2.5" aria-hidden="true" />
+                                    <span>Lista</span>
+                                    {backlogPending > 0 ? (
+                                      <span
+                                        className={`font-mono tabular-nums text-[9px] leading-none rounded-full px-1 py-0.5 ${
+                                          isOpen
+                                            ? 'bg-white/25 text-white'
+                                            : 'bg-white text-[#2F4A39]'
+                                        }`}
+                                      >
+                                        {backlogPending}
+                                      </span>
+                                    ) : null}
+                                  </button>
+                                );
+                              })()
+                            ) : null}
                             {!isEmptyRow && onMoveRow ? (
                               <div className="inline-flex items-center gap-0.5 ml-1">
                                 <button
@@ -1124,6 +1215,33 @@ export function MonthlyMatrixPlanner({
           </tbody>
         </table>
       </div>
+
+      {activeBacklogGroup &&
+      onAddBacklogItem &&
+      onUpdateBacklogItem &&
+      onToggleBacklogItem &&
+      onRemoveBacklogItem &&
+      onPlaceBacklogItem ? (
+        <AreaTasksWindow
+          group={activeBacklogGroup}
+          todayKey={todayKey}
+          sheetConfigured={sheetConfigured}
+          sheetUrl={sheetUrl}
+          syncBusy={areaSyncBusy}
+          onClose={() => setActiveBacklogGroupId(null)}
+          onAddItem={(input) => onAddBacklogItem(activeBacklogGroup.id, input)}
+          onUpdateItem={(itemId, patch) =>
+            onUpdateBacklogItem(activeBacklogGroup.id, itemId, patch)
+          }
+          onToggleItem={(itemId) => onToggleBacklogItem(activeBacklogGroup.id, itemId)}
+          onRemoveItem={(itemId) => onRemoveBacklogItem(activeBacklogGroup.id, itemId)}
+          onSendToCell={(itemId, cellKey) =>
+            onPlaceBacklogItem(activeBacklogGroup.id, itemId, cellKey)
+          }
+          onPullFromSheet={onPullAreaTasksFromSheet}
+          onSaveToSheet={onSaveAreaTasksToSheet}
+        />
+      ) : null}
     </div>
   );
 }

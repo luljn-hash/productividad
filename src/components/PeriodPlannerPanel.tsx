@@ -90,6 +90,28 @@ interface PeriodPlannerPanelProps {
     targetRowId: string
   ) => void;
   onMoveMatrixCell?: (source: MatrixCellCoords, target: MatrixCellCoords) => void;
+  onAddBacklogItem?: (
+    groupId: string,
+    input: { text: string; mode?: PlannerEnergyMode; note?: string }
+  ) => void;
+  onUpdateBacklogItem?: (
+    groupId: string,
+    itemId: string,
+    patch: {
+      text?: string;
+      mode?: PlannerEnergyMode | undefined;
+      hasModePatch?: boolean;
+      note?: string;
+    }
+  ) => void;
+  onToggleBacklogItem?: (groupId: string, itemId: string) => void;
+  onRemoveBacklogItem?: (groupId: string, itemId: string) => void;
+  onPlaceBacklogItem?: (groupId: string, itemId: string, cellKey: string) => void;
+  onPullAreaTasksFromSheet?: () => void;
+  onSaveAreaTasksToSheet?: () => void;
+  sheetConfigured?: boolean;
+  sheetUrl?: string;
+  areaSyncBusy?: boolean;
   onSetAsMainGoal?: (text: string) => void;
   onSetAsSecondaryGoal?: (text: string, targetIndex: 0 | 1 | 2) => void;
 }
@@ -121,6 +143,16 @@ export function PeriodPlannerPanel({
   onRemoveMatrixRow,
   onMoveMatrixRow,
   onMoveMatrixCell,
+  onAddBacklogItem,
+  onUpdateBacklogItem,
+  onToggleBacklogItem,
+  onRemoveBacklogItem,
+  onPlaceBacklogItem,
+  onPullAreaTasksFromSheet,
+  onSaveAreaTasksToSheet,
+  sheetConfigured = false,
+  sheetUrl,
+  areaSyncBusy = false,
   onSetAsMainGoal,
   onSetAsSecondaryGoal,
 }: PeriodPlannerPanelProps) {
@@ -685,6 +717,16 @@ export function PeriodPlannerPanel({
               onRemoveRow={(groupId, rowId) => onRemoveMatrixRow?.(groupId, rowId)}
               onMoveRow={onMoveMatrixRow}
               onMoveCell={onMoveMatrixCell}
+              onAddBacklogItem={onAddBacklogItem}
+              onUpdateBacklogItem={onUpdateBacklogItem}
+              onToggleBacklogItem={onToggleBacklogItem}
+              onRemoveBacklogItem={onRemoveBacklogItem}
+              onPlaceBacklogItem={onPlaceBacklogItem}
+              onPullAreaTasksFromSheet={onPullAreaTasksFromSheet}
+              onSaveAreaTasksToSheet={onSaveAreaTasksToSheet}
+              sheetConfigured={sheetConfigured}
+              sheetUrl={sheetUrl}
+              areaSyncBusy={areaSyncBusy}
             />
           ) : (
         <div className="grid grid-cols-1 lg:grid-cols-[1.5fr_0.9fr] gap-4 items-start">
