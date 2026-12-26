@@ -304,4 +304,23 @@ test('sanitizeSheetsSyncConfig and sanitizeImportedSyncState clean invalid entri
   assert.equal(areaRows[0].done, true);
   assert.equal(areaRows[1].mode, undefined);
   assert.equal(areaRows[1].id, 'area-bl-2');
+
+  assert.ok(code.includes("'Areas'"));
+  const withAreas = sanitizeImportedSyncState(
+    {
+      growthAreas: [
+        {
+          id: 'area-snca',
+          title: 'SNCA',
+          status: 'expandiendo',
+          linkedHabitIds: ['ph-f5'],
+          items: [{ id: 'i1', text: 'Silencio activo', status: 'integrado' }],
+        },
+      ],
+    },
+    '2026-12-26'
+  );
+  assert.equal(withAreas?.growthAreas?.[0].title, 'SNCA');
+  assert.equal(withAreas?.growthAreas?.[0].status, 'expandiendo');
+  assert.deepEqual(withAreas?.growthAreas?.[0].linkedHabitIds, ['ph-f5']);
 });

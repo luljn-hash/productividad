@@ -26,6 +26,20 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { ToastBanner } from './components/ToastBanner';
 import { TopBarAndCompass } from './components/TopBarAndCompass';
 import { TtsMessagesPanel } from './components/TtsMessagesPanel';
+import { GrowthAreasPanel } from './components/GrowthAreasPanel';
+import {
+  GrowthAreaColumn,
+  addGrowthAreaColumn,
+  addGrowthAreaItem,
+  createDefaultGrowthAreas,
+  moveGrowthAreaColumn,
+  removeGrowthAreaColumn,
+  removeGrowthAreaItem,
+  sanitizeGrowthAreas,
+  toggleLinkedHabitOnArea,
+  updateGrowthAreaColumn,
+  updateGrowthAreaItem,
+} from './utils/growthAreas';
 import {
   DEFAULT_EMAIL,
   DailyCompass,
@@ -285,6 +299,7 @@ const STORAGE_KEYS = {
   routineProgress: 'ancla_routine_progress_v1',
   calmSlider: 'ancla_calm_slider_v1',
   gamification: 'ancla_gamification_v1',
+  growthAreas: 'ancla_growth_areas_v1',
 } as const;
 
 interface PomodoroSession {
@@ -314,6 +329,7 @@ type MainViewMode =
   | 'routine'
   | 'pomodoro'
   | 'habits'
+  | 'areas'
   | 'dashboard'
   | 'closing'
   | 'sunday'
@@ -819,6 +835,16 @@ function readStoredDayClosingCheckedIds(todayKey: string): string[] {
   }
 }
 
+function readStoredGrowthAreas(): GrowthAreaColumn[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.growthAreas);
+    if (!raw) return createDefaultGrowthAreas();
+    return sanitizeGrowthAreas(JSON.parse(raw));
+  } catch {
+    return createDefaultGrowthAreas();
+  }
+}
+
 function readStoredRoutineProgress() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.routineProgress);
@@ -875,6 +901,7 @@ function getInitialViewMode(): MainViewMode {
   if (mode === 'planner') return 'planner';
   if (mode === 'pomodoro') return 'pomodoro';
   if (mode === 'habits') return 'habits';
+  if (mode === 'areas') return 'areas';
   if (mode === 'dashboard') return 'dashboard';
   if (mode === 'closing') return 'closing';
   if (mode === 'dialogue') return 'dialogue';
@@ -1022,6 +1049,9 @@ export default function App() {
   const [isRefreshingDayClosing, setIsRefreshingDayClosing] = useState<boolean>(false);
   const [isSavingDayClosing, setIsSavingDayClosing] = useState<boolean>(false);
   const [areaTasksSyncBusy, setAreaTasksSyncBusy] = useState<boolean>(false);
+  const [growthAreas, setGrowthAreas] = useState<GrowthAreaColumn[]>(() =>
+    readStoredGrowthAreas()
+  );
   const [calmSlider, setCalmSlider] = useState<CalmSliderState>(() =>
     readStoredCalmSlider(getLocalDateKey())
   );
@@ -1803,6 +1833,17 @@ export default function App() {
   useEffect(() => {
     try {
       window.localStorage.setItem(
+        STORAGE_KEYS.growthAreas,
+        JSON.stringify(growthAreas)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [growthAreas]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
         STORAGE_KEYS.calmSlider,
         JSON.stringify(calmSlider)
       );
@@ -1870,6 +1911,7 @@ export default function App() {
         checkedIds: dayClosingCheckedIds,
       },
       gamification,
+      growthAreas,
     };
   }, [
     theme,
@@ -1898,6 +1940,7 @@ export default function App() {
     dayClosingItems,
     dayClosingCheckedIds,
     gamification,
+    growthAreas,
   ]);
 
   const syncDataFingerprint = useMemo(
@@ -1929,6 +1972,7 @@ export default function App() {
         dayClosingItems,
         dayClosingCheckedIds,
         gamification,
+        growthAreas,
       }),
     [
       theme,
@@ -1957,6 +2001,7 @@ export default function App() {
       dayClosingItems,
       dayClosingCheckedIds,
       gamification,
+      growthAreas,
     ]
   );
 
@@ -2076,6 +2121,9 @@ export default function App() {
       }
       if (snap.gamification) {
         setGamification(snap.gamification);
+      }
+      if (snap.growthAreas) {
+        setGrowthAreas(snap.growthAreas);
       }
       setSheetsSyncConfig((prev) => ({
         ...prev,
@@ -2909,6 +2957,19 @@ export default function App() {
             <button
               type="button"
               role="tab"
+              aria-selected={viewMode === 'areas'}
+              onClick={() => setViewMode('areas')}
+              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'areas'
+                  ? 'bg-white text-[#2D312E] shadow-xs'
+                  : 'text-[#656C67] hover:text-[#2D312E]'
+              }`}
+            >
+              🌱 Áreas
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={viewMode === 'dashboard'}
               onClick={() => setViewMode('dashboard')}
               className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
@@ -3296,6 +3357,62 @@ export default function App() {
               setPriorityHabits((prev) => prev.map((h) => ({ ...h, done: false })));
               setHabitColumns((prev) => resetHabitColumnsChecks(prev));
               showToast('Checks del tablero reiniciados para hoy.');
+            }}
+          />
+        ) : viewMode === 'areas' ? (
+          <GrowthAreasPanel
+            columns={growthAreas}
+            priorityHabits={priorityHabits}
+            hourlyHabits={hourlyHabits}
+            habitColumns={habitColumns}
+            onAddColumn={(title, status) =>
+              setGrowthAreas((prev) => addGrowthAreaColumn(prev, title, status))
+            }
+            onUpdateColumn={(columnId, patch) =>
+              setGrowthAreas((prev) =>
+                updateGrowthAreaColumn(prev, columnId, patch)
+              )
+            }
+            onMoveColumn={(columnId, direction) =>
+              setGrowthAreas((prev) =>
+                moveGrowthAreaColumn(prev, columnId, direction)
+              )
+            }
+            onRemoveColumn={(columnId) =>
+              setGrowthAreas((prev) => removeGrowthAreaColumn(prev, columnId))
+            }
+            onToggleLinkedHabit={(columnId, habitId) =>
+              setGrowthAreas((prev) =>
+                toggleLinkedHabitOnArea(prev, columnId, habitId)
+              )
+            }
+            onAddItem={(columnId, input) =>
+              setGrowthAreas((prev) => addGrowthAreaItem(prev, columnId, input))
+            }
+            onUpdateItem={(columnId, itemId, patch) =>
+              setGrowthAreas((prev) =>
+                updateGrowthAreaItem(prev, columnId, itemId, patch)
+              )
+            }
+            onRemoveItem={(columnId, itemId) =>
+              setGrowthAreas((prev) =>
+                removeGrowthAreaItem(prev, columnId, itemId)
+              )
+            }
+            onToggleHabitDone={(opt) => {
+              if (opt.group === 'fundamental') {
+                setPriorityHabits((prev) =>
+                  prev.map((h) => (h.id === opt.id ? { ...h, done: !h.done } : h))
+                );
+              } else if (opt.group === 'hourly') {
+                setHourlyHabits((prev) =>
+                  prev.map((h) => (h.id === opt.id ? { ...h, done: !h.done } : h))
+                );
+              } else if (opt.group === 'column' && opt.columnKey) {
+                setHabitColumns((prev) =>
+                  toggleHabitInColumn(prev, opt.columnKey!, opt.id)
+                );
+              }
             }}
           />
         ) : (

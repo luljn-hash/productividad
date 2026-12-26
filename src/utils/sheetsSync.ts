@@ -52,6 +52,10 @@ import {
   sanitizeLearningObjectives,
 } from './learningObjectives';
 import {
+  GrowthAreaColumn,
+  sanitizeGrowthAreas,
+} from './growthAreas';
+import {
   DEFAULT_PLANNING_TIPS,
   PlanningTip,
   PlanningTipsCheckState,
@@ -119,6 +123,7 @@ export interface AnclaSyncSnapshot {
   dayClosingItems?: DayClosingItem[];
   dayClosingChecks?: DayClosingCheckState;
   gamification?: GamificationState;
+  growthAreas?: GrowthAreaColumn[];
 }
 
 export const SHEETS_TOKEN_PLACEHOLDER = 'PON_TU_TOKEN_AQUI';
@@ -372,7 +377,8 @@ export function sanitizeImportedSyncState(
     'planningTipsChecks' in obj ||
     'dayClosingItems' in obj ||
     'dayClosingChecks' in obj ||
-    'gamification' in obj;
+    'gamification' in obj ||
+    'growthAreas' in obj;
   if (!hasKnownShape) return null;
 
   const defaultTts = createDefaultTtsConfig();
@@ -564,6 +570,9 @@ export function sanitizeImportedSyncState(
       : undefined,
     gamification: obj.gamification
       ? sanitizeGamificationState(obj.gamification, todayKey)
+      : undefined,
+    growthAreas: obj.growthAreas
+      ? sanitizeGrowthAreas(obj.growthAreas)
       : undefined,
   };
 }
@@ -919,6 +928,37 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
     ]);
   });
   writeTable_(ss, 'Aprendizaje', learnRows);
+
+  // 8b. Areas
+  const areaStatusLabels = {
+    por_empezar: 'Por empezar',
+    trabajando: 'Trabajando',
+    expandiendo: 'Expandiendo',
+    integrado: 'Integrado',
+  };
+  const areaRows = [['Área', 'Etapa área', 'Elemento', 'Etapa elemento', 'Nota', 'Hábitos ligados']];
+  (state.growthAreas || []).forEach(function(col) {
+    if (!col || !String(col.title || '').trim()) return;
+    const habitIds = Array.isArray(col.linkedHabitIds) ? col.linkedHabitIds.join(', ') : '';
+    const colStatus = areaStatusLabels[col.status] || 'Por empezar';
+    const items = Array.isArray(col.items) ? col.items : [];
+    if (items.length === 0) {
+      areaRows.push([safeCell_(col.title), safeCell_(colStatus), '', '', '', safeCell_(habitIds)]);
+    } else {
+      items.forEach(function(it) {
+        if (!it || !String(it.text || '').trim()) return;
+        areaRows.push([
+          safeCell_(col.title),
+          safeCell_(colStatus),
+          safeCell_(it.text),
+          safeCell_(areaStatusLabels[it.status] || 'Por empezar'),
+          safeCell_(it.note || ''),
+          safeCell_(habitIds),
+        ]);
+      });
+    }
+  });
+  writeTable_(ss, 'Areas', areaRows);
 
   // 9. Guion
   const scriptSheetRows = [['Speaker', 'Portugués', 'Español', 'Traducción (ES -> PT)']];
