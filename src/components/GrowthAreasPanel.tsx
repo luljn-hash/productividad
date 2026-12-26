@@ -378,7 +378,7 @@ export function GrowthAreasPanel({
       ) : (
         <div
           data-testid="growth-areas-columns-grid"
-          className="flex gap-3.5 overflow-x-auto pb-2 snap-x snap-mandatory items-stretch"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 items-stretch"
         >
           {visibleColumns.map((col) => {
             const fullIdx = columns.findIndex((c) => c.id === col.id);
@@ -395,7 +395,7 @@ export function GrowthAreasPanel({
               <article
                 key={col.id}
                 data-testid={`area-column-${col.id}`}
-                className="snap-start w-[276px] min-w-[276px] shrink-0 rounded-2xl border border-[#E5E1D8] bg-[#FAF8F4] overflow-hidden flex flex-col"
+                className="min-w-0 rounded-2xl border border-[#E5E1D8] bg-[#FAF8F4] overflow-hidden flex flex-col"
               >
                 {/* Status-colored top bar */}
                 <div className={`h-1.5 w-full ${meta.accentBar}`} aria-hidden="true" />
