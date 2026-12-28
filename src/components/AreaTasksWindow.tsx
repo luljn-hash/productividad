@@ -1,4 +1,5 @@
 import { FormEvent, PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CalendarPlus,
   Check,
@@ -73,7 +74,12 @@ export function AreaTasksWindow({
     originY: number;
   } | null>(null);
 
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(() => {
+    if (typeof window === 'undefined' || window.innerWidth < 640) return null;
+    const x = Math.max(VIEWPORT_MARGIN, window.innerWidth - WINDOW_WIDTH - 28);
+    const y = Math.max(VIEWPORT_MARGIN + 64, 128);
+    return { x, y };
+  });
   const [newText, setNewText] = useState('');
   const [newMode, setNewMode] = useState<PlannerEnergyMode | undefined>(undefined);
   const [newNote, setNewNote] = useState('');
@@ -97,16 +103,6 @@ export function AreaTasksWindow({
     () => (filterMode === 'pending' ? items.filter((item) => !item.done) : items),
     [items, filterMode]
   );
-
-  // Set default floating position on desktop once mounted
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const isDesktop = window.innerWidth >= 640;
-    if (!isDesktop) return;
-    const x = Math.max(VIEWPORT_MARGIN, window.innerWidth - WINDOW_WIDTH - 28);
-    const y = Math.max(VIEWPORT_MARGIN + 64, 128);
-    setPos({ x, y });
-  }, []);
 
   // Re-clamp position if viewport shrinks
   useEffect(() => {
@@ -230,7 +226,7 @@ export function AreaTasksWindow({
     ? { left: `${pos.x}px`, top: `${pos.y}px`, width: `${WINDOW_WIDTH}px` }
     : undefined;
 
-  return (
+  const content = (
     <div
       ref={windowRef}
       role="dialog"
@@ -691,4 +687,7 @@ export function AreaTasksWindow({
       </form>
     </div>
   );
+
+  if (typeof document === 'undefined') return content;
+  return createPortal(content, document.body);
 }

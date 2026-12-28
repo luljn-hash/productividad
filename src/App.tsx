@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HabitListTab } from './components/ActiveHabitsStrip';
 import { DashboardPanel } from './components/DashboardPanel';
+import { DailyPlannerWindowStrip } from './components/DailyPlannerWindowStrip';
 import { DayClosingPanel } from './components/DayClosingPanel';
 import { DayPlanner } from './components/DayPlanner';
 import { DayReviewBar } from './components/DayReviewBar';
@@ -606,10 +607,15 @@ function readStoredPlannerEntries(): PlannerEntries {
               ? (value as { mode: string }).mode
               : undefined
           );
+          const rawNote =
+            typeof (value as { note?: unknown }).note === 'string'
+              ? (value as { note: string }).note
+              : '';
           cleaned[key] = {
             text: (value as { text: string }).text,
             done: Boolean((value as { done?: unknown }).done),
             ...(parsedMode ? { mode: parsedMode } : {}),
+            ...(rawNote.trim().length > 0 ? { note: rawNote } : {}),
           };
         }
       }
@@ -2759,6 +2765,83 @@ export default function App() {
     }
   }, [activePlannerBlock, pomodoroSession.objective, showToast]);
 
+  const handlePlannerChangeText = useCallback((slotKey: string, text: string) => {
+    setPlannerEntries((prev) => {
+      const existing = prev[slotKey];
+      return {
+        ...prev,
+        [slotKey]: {
+          text,
+          done: existing?.done ?? false,
+          ...(existing?.mode ? { mode: existing.mode } : {}),
+          ...(existing?.recurring ? { recurring: true } : {}),
+          ...(existing?.note && existing.note.trim().length > 0
+            ? { note: existing.note }
+            : {}),
+        },
+      };
+    });
+  }, []);
+
+  const handlePlannerToggleDone = useCallback((slotKey: string) => {
+    setPlannerEntries((prev) => {
+      const existing = prev[slotKey];
+      if (!existing || !existing.text.trim()) return prev;
+      return {
+        ...prev,
+        [slotKey]: {
+          ...existing,
+          done: !existing.done,
+        },
+      };
+    });
+  }, []);
+
+  const handlePlannerChangeNote = useCallback((slotKey: string, note: string) => {
+    setPlannerEntries((prev) => {
+      const existing = prev[slotKey] ?? { text: '', done: false };
+      const hasNote = note.trim().length > 0;
+      const next = { ...prev };
+      if (
+        !hasNote &&
+        !existing.text.trim() &&
+        !existing.done &&
+        !existing.mode &&
+        !existing.recurring
+      ) {
+        delete next[slotKey];
+        return next;
+      }
+      next[slotKey] = {
+        text: existing.text,
+        done: existing.done,
+        ...(existing.mode ? { mode: existing.mode } : {}),
+        ...(existing.recurring ? { recurring: true } : {}),
+        ...(hasNote ? { note } : {}),
+      };
+      return next;
+    });
+  }, []);
+
+  const handleOpenFullPlanner = useCallback(() => {
+    const scrollToPlanner = () => {
+      const el = document.querySelector<HTMLElement>(
+        '[aria-label="Planeador del día por media hora"]'
+      );
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    if (
+      document.querySelector('[aria-label="Planeador del día por media hora"]')
+    ) {
+      scrollToPlanner();
+      return;
+    }
+    setViewMode('pomodoro');
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(scrollToPlanner);
+    });
+  }, []);
+
   return (
     <div
       className="min-h-screen bg-[#F7F5F0] text-[#2D312E] flex flex-col"
@@ -2837,6 +2920,28 @@ export default function App() {
       />
 
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-28 space-y-3">
+        <DailyPlannerWindowStrip
+          entries={plannerEntries}
+          minutesOfDay={effectiveMinutesOfDay}
+          onChangeText={handlePlannerChangeText}
+          onToggleDone={handlePlannerToggleDone}
+          onChangeNote={handlePlannerChangeNote}
+          onOpenFullPlanner={handleOpenFullPlanner}
+        />
+
+        <PomodoroTopStrip
+          durationMinutes={pomodoroMinutes}
+          secondsLeft={pomodoroSecondsLeft}
+          totalSeconds={pomodoroTotalSeconds}
+          isRunning={pomodoroRunning}
+          objective={pomodoroSession.objective}
+          isPomodoroTabActive={viewMode === 'pomodoro'}
+          onToggleRun={() => setPomodoroRunning((prev) => !prev)}
+          onReset={handleResetPomodoro}
+          onChangeDurationMinutes={handleChangePomodoroMinutes}
+          onOpenPomodoroTab={() => setViewMode('pomodoro')}
+        />
+
         <PointsBar
           state={gamification}
           breakdown={gamificationBreakdown}
@@ -2870,19 +2975,6 @@ export default function App() {
             setGamification((prev) => resetGamificationRulesToDefault(prev));
             showToast('Reglas de puntos restauradas a valores por defecto.');
           }}
-        />
-
-        <PomodoroTopStrip
-          durationMinutes={pomodoroMinutes}
-          secondsLeft={pomodoroSecondsLeft}
-          totalSeconds={pomodoroTotalSeconds}
-          isRunning={pomodoroRunning}
-          objective={pomodoroSession.objective}
-          isPomodoroTabActive={viewMode === 'pomodoro'}
-          onToggleRun={() => setPomodoroRunning((prev) => !prev)}
-          onReset={handleResetPomodoro}
-          onChangeDurationMinutes={handleChangePomodoroMinutes}
-          onOpenPomodoroTab={() => setViewMode('pomodoro')}
         />
 
         <CalmSliderStrip
@@ -3877,33 +3969,13 @@ export default function App() {
                   }.`
                 );
               }}
-              onChangeText={(timeHHMM, text) =>
-                setPlannerEntries((prev) => ({
-                  ...prev,
-                  [timeHHMM]: {
-                    text,
-                    done: prev[timeHHMM]?.done ?? false,
-                    ...(prev[timeHHMM]?.mode ? { mode: prev[timeHHMM].mode } : {}),
-                    ...(prev[timeHHMM]?.recurring ? { recurring: true } : {}),
-                  },
-                }))
-              }
-              onToggleDone={(timeHHMM) =>
-                setPlannerEntries((prev) => {
-                  const existing = prev[timeHHMM];
-                  if (!existing || !existing.text.trim()) return prev;
-                  return {
-                    ...prev,
-                    [timeHHMM]: {
-                      ...existing,
-                      done: !existing.done,
-                    },
-                  };
-                })
-              }
+              onChangeText={handlePlannerChangeText}
+              onChangeNote={handlePlannerChangeNote}
+              onToggleDone={handlePlannerToggleDone}
               onChangeMode={(slotKey, mode) =>
                 setPlannerEntries((prev) => {
                   const existing = prev[slotKey] ?? { text: '', done: false };
+                  const hasNote = Boolean(existing.note && existing.note.trim().length > 0);
                   const next = { ...prev };
                   if (mode) {
                     next[slotKey] = {
@@ -3911,12 +3983,18 @@ export default function App() {
                       done: existing.done,
                       mode,
                       ...(existing.recurring ? { recurring: true } : {}),
+                      ...(hasNote ? { note: existing.note } : {}),
                     };
-                  } else if (existing.text.trim().length > 0 || existing.done) {
+                  } else if (
+                    existing.text.trim().length > 0 ||
+                    existing.done ||
+                    hasNote
+                  ) {
                     next[slotKey] = {
                       text: existing.text,
                       done: existing.done,
                       ...(existing.recurring ? { recurring: true } : {}),
+                      ...(hasNote ? { note: existing.note } : {}),
                     };
                   } else {
                     delete next[slotKey];

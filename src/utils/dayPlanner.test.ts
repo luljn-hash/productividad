@@ -13,6 +13,7 @@ import {
   generateHalfHourSlots,
   getActivePlannerBlock,
   getCurrentHalfHourKey,
+  getPlannerWindowSlots,
   getTimeOverrideMinutesFromSearch,
   getTodayPlannerKeys,
   getYesterdayPlannerKeys,
@@ -417,3 +418,66 @@ test('multiple Para hoy rows sync cleanly, preserve tags, and compact back to on
   assert.equal(rolled['ayer_2'].mode, 'facil');
   assert.equal(rolled['ayer_3'], undefined);
 });
+
+test('getPlannerWindowSlots returns 5 half-hour slots centered on now and clamped at day edges', () => {
+  const midday = getPlannerWindowSlots(14 * 60 + 18, 2);
+  assert.deepEqual(
+    midday.map((s) => s.slotKey),
+    ['13:00', '13:30', '14:00', '14:30', '15:00']
+  );
+  assert.equal(midday[2].isCurrent, true);
+  assert.equal(midday[2].offset, 0);
+  assert.equal(midday[0].offset, -2);
+  assert.equal(midday[4].offset, 2);
+
+  const startOfDay = getPlannerWindowSlots(10, 2);
+  assert.deepEqual(
+    startOfDay.map((s) => s.slotKey),
+    ['00:00', '00:30', '01:00', '01:30', '02:00']
+  );
+  assert.equal(startOfDay[0].isCurrent, true);
+  assert.equal(startOfDay.filter((s) => s.isCurrent).length, 1);
+
+  const endOfDay = getPlannerWindowSlots(23 * 60 + 45, 2);
+  assert.deepEqual(
+    endOfDay.map((s) => s.slotKey),
+    ['21:30', '22:00', '22:30', '23:00', '23:30']
+  );
+  assert.equal(endOfDay[4].isCurrent, true);
+  assert.equal(new Set(endOfDay.map((s) => s.slotKey)).size, 5);
+});
+
+test('task notes are preserved on export, duplicate, push overflow, and rollover', () => {
+  const entries = {
+    '09:00': {
+      text: 'Preparar reunión',
+      done: false,
+      mode: 'focus' as const,
+      note: 'Revisar métricas Q4',
+    },
+    '09:30': {
+      text: 'Responder mensajes',
+      done: true,
+    },
+    [PLANNER_TOMORROW_KEY]: {
+      text: 'Comprar libreta',
+      done: false,
+      note: 'Tamaño A5 punteada',
+    },
+  };
+
+  assert.deepEqual(formatPlannerEntriesForExport(entries), [
+    '[ ] 9:00 AM · Preparar reunión (Focus) — Nota: Revisar métricas Q4',
+    '[x] 9:30 AM · Responder mensajes',
+    '[ ] Mañana · Comprar libreta — Nota: Tamaño A5 punteada',
+  ]);
+
+  const dup = duplicatePlannerSlotAndPush(entries, ['09:00', '09:30'], '09:00');
+  assert.equal(dup.entries['09:00'].note, 'Revisar métricas Q4');
+  assert.equal(dup.entries['09:30'].note, 'Revisar métricas Q4');
+
+  const rolled = rolloverPlannerForNewDay(entries);
+  assert.equal(rolled[PLANNER_TODAY_KEY].note, 'Tamaño A5 punteada');
+  assert.equal(rolled['ayer_1'].note, 'Revisar métricas Q4');
+});
+

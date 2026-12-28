@@ -171,7 +171,7 @@ export function buildFullSheetWorkbookXml(snapshot: AnclaSyncSnapshot): string {
   for (const key of Object.keys(plannerEntries).sort()) {
     const entry = plannerEntries[key];
     if (!entry) continue;
-    if (!entry.text?.trim() && !entry.mode && !entry.done) continue;
+    if (!entry.text?.trim() && !entry.mode && !entry.done && !entry.note?.trim()) continue;
     const modeLabel = entry.mode ? PLANNER_MODE_META[entry.mode]?.shortLabel ?? entry.mode : '';
     plannerRows.push([
       key,
@@ -179,6 +179,7 @@ export function buildFullSheetWorkbookXml(snapshot: AnclaSyncSnapshot): string {
       entry.done ? 'Sí' : 'No',
       modeLabel,
       entry.recurring ? 'Sí' : 'No',
+      entry.note || '',
     ]);
   }
 
@@ -456,9 +457,9 @@ export function buildFullSheetWorkbookXml(snapshot: AnclaSyncSnapshot): string {
     buildWorksheetXml('Resumen_Hoy', ['Campo', 'Valor'], summaryRows, [190, 320]),
     buildWorksheetXml(
       'Planeador',
-      ['Bloque', 'Tarea', 'Completada', 'Etiqueta', 'Recurrente'],
+      ['Bloque', 'Tarea', 'Completada', 'Etiqueta', 'Recurrente', 'Nota'],
       plannerRows,
-      [110, 320, 90, 100, 90]
+      [110, 300, 90, 100, 90, 260]
     ),
     buildWorksheetXml(
       'Planeador_Matriz',

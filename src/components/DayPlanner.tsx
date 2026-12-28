@@ -9,6 +9,7 @@ import {
   Plus,
   Repeat,
   SlidersHorizontal,
+  StickyNote,
   Target,
   Timer,
   Trash2,
@@ -49,6 +50,7 @@ interface DayPlannerProps {
   currentMinutesOfDay: number;
   forceOpenModesToken?: number;
   onChangeText: (slotKey: string, text: string) => void;
+  onChangeNote?: (slotKey: string, note: string) => void;
   onToggleDone: (slotKey: string) => void;
   onChangeMode: (slotKey: string, mode: PlannerEnergyMode | undefined) => void;
   onDuplicateAndPush: (slots: string[], sourceKey: string) => void;
@@ -94,6 +96,7 @@ export function DayPlanner({
   currentMinutesOfDay,
   forceOpenModesToken,
   onChangeText,
+  onChangeNote,
   onToggleDone,
   onChangeMode,
   onDuplicateAndPush,
@@ -119,6 +122,7 @@ export function DayPlanner({
   const [showFullDay, setShowFullDay] = useState(false);
   const [showAllModesMenu, setShowAllModesMenu] = useState(false);
   const [openRowMenuKey, setOpenRowMenuKey] = useState<string | null>(null);
+  const [openNoteKey, setOpenNoteKey] = useState<string | null>(null);
   const [editingModeKey, setEditingModeKey] = useState<string | null>(null);
   const [activeFocusDrawerMode, setActiveFocusDrawerMode] =
     useState<PlannerEnergyMode | null>(null);
@@ -190,19 +194,20 @@ export function DayPlanner({
     container.scrollTop = Math.max(0, offset);
   }, [currentSlotKey, slots]);
 
-  // Close individual row menu, focus drawer, or expanded mode switch on Escape
+  // Close individual row menu, note drawer, focus drawer, or expanded mode switch on Escape
   useEffect(() => {
-    if (!openRowMenuKey && !editingModeKey && !activeFocusDrawerMode) return;
+    if (!openRowMenuKey && !openNoteKey && !editingModeKey && !activeFocusDrawerMode) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setOpenRowMenuKey(null);
+        setOpenNoteKey(null);
         setEditingModeKey(null);
         setActiveFocusDrawerMode(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [openRowMenuKey, editingModeKey, activeFocusDrawerMode]);
+  }, [openRowMenuKey, openNoteKey, editingModeKey, activeFocusDrawerMode]);
 
   const drawerTasks = useMemo(() => {
     if (!activeFocusDrawerMode) return [];
@@ -295,6 +300,8 @@ export function DayPlanner({
   ) => {
     const entry = entries[rowKey] ?? { text: '', done: false };
     const hasText = entry.text.trim().length > 0;
+    const hasNote = Boolean(entry.note && entry.note.trim().length > 0);
+    const isNoteOpen = openNoteKey === rowKey;
     const isSpecial = options?.isSpecial;
     const canDuplicate = Boolean(
       isSpecial !== 'tomorrow' && isSpecial !== 'yesterday' && (hasText || entry.mode)
@@ -520,6 +527,35 @@ export function DayPlanner({
             </button>
           ) : null}
 
+          {onChangeNote ? (
+            <button
+              type="button"
+              data-testid={`planner-note-btn-${rowKey}`}
+              onClick={() =>
+                setOpenNoteKey((prev) => (prev === rowKey ? null : rowKey))
+              }
+              aria-expanded={isNoteOpen}
+              aria-label={
+                hasNote
+                  ? `Ver o editar nota de ${label}`
+                  : `Agregar nota a ${label}`
+              }
+              title={hasNote ? 'Ver o editar nota' : 'Agregar nota'}
+              className={`min-h-[24px] w-6 inline-flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
+                hasNote || isNoteOpen
+                  ? 'border-[#C9D9CE] bg-[#ECF2EE] text-[#2F4A39]'
+                  : 'border-transparent text-[#8A8F8B] hover:text-[#2D312E] hover:bg-black/5'
+              }`}
+            >
+              <StickyNote
+                className="w-3.5 h-3.5 shrink-0"
+                fill={hasNote ? 'currentColor' : 'none'}
+                fillOpacity={hasNote ? 0.18 : 0}
+                aria-hidden="true"
+              />
+            </button>
+          ) : null}
+
           <button
             type="button"
             onClick={() =>
@@ -537,6 +573,50 @@ export function DayPlanner({
             <MoreHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           </button>
         </div>
+
+        {/* Expandable task note drawer */}
+        {isNoteOpen && onChangeNote ? (
+          <div
+            data-testid={`planner-note-drawer-${rowKey}`}
+            onDragStart={(e) => e.stopPropagation()}
+            className="mt-1.5 ml-[42px] mr-1 rounded-xl border border-[#C9D9CE] bg-white/95 p-2 space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#2F4A39]">
+                <StickyNote className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>Nota · {label}</span>
+              </span>
+              <div className="flex items-center gap-1.5">
+                {hasNote ? (
+                  <button
+                    type="button"
+                    onClick={() => onChangeNote(rowKey, '')}
+                    className="text-[10px] text-[#8A8F8B] hover:text-[#9A422B] cursor-pointer"
+                  >
+                    Limpiar
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setOpenNoteKey(null)}
+                  className="text-[10px] font-medium text-[#587864] hover:text-[#2D312E] cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+            <textarea
+              autoFocus
+              rows={2}
+              data-testid={`planner-note-input-${rowKey}`}
+              value={entry.note ?? ''}
+              onChange={(e) => onChangeNote(rowKey, e.target.value)}
+              onDragStart={(e) => e.stopPropagation()}
+              placeholder="Escribe notas, enlaces o contexto para esta tarea..."
+              className="w-full resize-y rounded-lg border border-[#E2DDD2] bg-[#FAF8F4] px-2.5 py-1.5 text-xs text-[#2D312E] placeholder:text-[#A39E93] focus:outline-none focus:bg-white focus:ring-1 focus:ring-[#6B8E78]"
+            />
+          </div>
+        ) : null}
 
         {/* Full labeled 5-category switch (shown when clicking a collapsed pill or toggling Modos) */}
         {isFullSwitchExpanded ? (

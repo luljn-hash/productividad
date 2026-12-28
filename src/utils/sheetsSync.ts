@@ -326,6 +326,10 @@ function sanitizePlannerEntries(raw: unknown): PlannerEntries {
         ...((value as { recurring?: unknown }).recurring === true
           ? { recurring: true }
           : {}),
+        ...(typeof (value as { note?: unknown }).note === 'string' &&
+        (value as { note: string }).note.trim().length > 0
+          ? { note: (value as { note: string }).note }
+          : {}),
       };
     }
   }
@@ -822,15 +826,16 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
 
   // 2. Planeador
   const planner = state.plannerEntries || {};
-  const plannerRows = [['Bloque', 'Tarea', 'Completada', 'Categoría']];
+  const plannerRows = [['Bloque', 'Tarea', 'Completada', 'Categoría', 'Nota']];
   Object.keys(planner).sort().forEach(function(key) {
     const entry = planner[key] || {};
-    if (!entry.text && !entry.mode) return;
+    if (!entry.text && !entry.mode && !entry.note) return;
     plannerRows.push([
       safeCell_(key),
       safeCell_(entry.text || ''),
       entry.done ? 'Sí' : 'No',
       safeCell_(entry.mode || ''),
+      safeCell_(entry.note || ''),
     ]);
   });
   writeTable_(ss, 'Planeador', plannerRows);

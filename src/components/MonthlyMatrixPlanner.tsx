@@ -209,14 +209,34 @@ export function MonthlyMatrixPlanner({
     setDragCellTarget(null);
   };
 
+  const getStickyLeftWidth = () => {
+    const container = scrollContainerRef.current;
+    if (!container) return window.innerWidth >= 640 ? 396 : 280;
+    const headerCells = Array.from(
+      container.querySelectorAll<HTMLTableCellElement>('thead tr:first-child th')
+    );
+    let total = 0;
+    for (const cell of headerCells) {
+      if (window.getComputedStyle(cell).position === 'sticky') {
+        total += cell.getBoundingClientRect().width;
+      } else {
+        break;
+      }
+    }
+    return total > 0 ? total : window.innerWidth >= 640 ? 396 : 280;
+  };
+
   const maybeAutoScrollHorizontal = (clientX: number) => {
     const container = scrollContainerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
     const edge = 64;
+    const stickyWidth = getStickyLeftWidth();
+    const leftScrollZoneStart = rect.left + stickyWidth;
+    const leftScrollZoneEnd = leftScrollZoneStart + 44;
     if (clientX > rect.right - edge) {
       container.scrollLeft += 18;
-    } else if (clientX < rect.left + (window.innerWidth >= 640 ? 420 : 170)) {
+    } else if (clientX >= leftScrollZoneStart && clientX < leftScrollZoneEnd) {
       container.scrollLeft = Math.max(0, container.scrollLeft - 18);
     }
   };
@@ -248,7 +268,7 @@ export function MonthlyMatrixPlanner({
         stickyOffset += cell.getBoundingClientRect().width;
       }
     }
-    const fallbackOffset = window.innerWidth >= 640 ? 396 : 148;
+    const fallbackOffset = window.innerWidth >= 640 ? 396 : 280;
     const targetLeft = Math.max(
       0,
       th.offsetLeft - Math.round(stickyOffset || fallbackOffset)
@@ -459,19 +479,19 @@ export function MonthlyMatrixPlanner({
             <tr className="bg-[#FAF8F4] text-[11px] font-semibold text-[#4B514D]">
               <th
                 rowSpan={2}
-                className="sticky left-0 z-30 bg-[#FAF8F4] border-b border-r border-[#E5E1D8] px-3 py-2.5 w-[148px] max-w-[148px] min-w-[148px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px]"
+                className="sticky left-0 z-30 bg-[#FAF8F4] border-b border-r border-[#E5E1D8] px-2 sm:px-3 py-2.5 w-[116px] max-w-[116px] min-w-[116px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px]"
               >
                 Proyecto / Área
               </th>
               <th
                 rowSpan={2}
-                className="sm:sticky sm:left-[172px] sm:z-20 bg-[#FBF3D6] border-b border-r border-[#E5E1D8] px-2.5 py-2.5 w-[112px] max-w-[112px] min-w-[112px] text-center text-[#5C450A]"
+                className="sticky left-[116px] sm:left-[172px] z-30 bg-[#FBF3D6] border-b border-r border-[#E5E1D8] px-1.5 sm:px-2.5 py-2.5 w-[82px] max-w-[82px] min-w-[82px] sm:w-[112px] sm:max-w-[112px] sm:min-w-[112px] text-center text-[#5C450A]"
               >
                 ASAP
               </th>
               <th
                 rowSpan={2}
-                className="sm:sticky sm:left-[284px] sm:z-20 bg-[#ECF2EE] border-b border-r border-[#DFD8C8] px-2.5 py-2.5 w-[112px] max-w-[112px] min-w-[112px] text-center text-[#2F4A39]"
+                className="sticky left-[198px] sm:left-[284px] z-30 bg-[#ECF2EE] border-b border-r-2 border-r-[#D4CFC4] border-b-[#E5E1D8] shadow-[4px_0_8px_-4px_rgba(45,49,46,0.16)] px-1.5 sm:px-2.5 py-2.5 w-[82px] max-w-[82px] min-w-[82px] sm:w-[112px] sm:max-w-[112px] sm:min-w-[112px] text-center text-[#2F4A39]"
               >
                 Relax
               </th>
@@ -484,7 +504,7 @@ export function MonthlyMatrixPlanner({
                     MONTH_BAND_STYLES[spanIdx % MONTH_BAND_STYLES.length]
                   } ${spanIdx > 0 ? 'border-l-2 border-l-[#6B8E78]/60' : ''}`}
                 >
-                  <span className="sticky left-[148px] sm:left-[396px] z-10 inline-flex items-baseline gap-1.5 px-3 py-1.5 whitespace-nowrap">
+                  <span className="sticky left-[280px] sm:left-[396px] z-10 inline-flex items-baseline gap-1.5 px-3 py-1.5 whitespace-nowrap">
                     <span>{span.label}</span>
                     <span className="font-mono text-[10px] font-normal opacity-75 tabular-nums">
                       {span.year}
@@ -540,14 +560,14 @@ export function MonthlyMatrixPlanner({
               data-matrix-pinned="true"
               className="bg-[#ECF2EE]"
             >
-              <td className="sticky left-0 z-20 bg-[#ECF2EE] border-r border-b-2 border-[#6B8E78]/45 px-2.5 py-2 align-middle w-[148px] max-w-[148px] min-w-[148px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px]">
+              <td className="sticky left-0 z-20 bg-[#ECF2EE] border-r border-b-2 border-[#6B8E78]/45 px-2 sm:px-2.5 py-2 align-middle w-[116px] max-w-[116px] min-w-[116px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px]">
                 <div className="flex items-center gap-1.5">
                   <Target className="w-3.5 h-3.5 text-[#2F4A39] shrink-0" aria-hidden="true" />
                   <div className="min-w-0">
-                    <p className="text-[11px] font-semibold text-[#2F4A39] leading-tight truncate">
+                    <p className="text-[10.5px] sm:text-[11px] font-semibold text-[#2F4A39] leading-tight truncate">
                       Objetivos principales
                     </p>
-                    <p className="text-[9.5px] text-[#466351] leading-tight">
+                    <p className="text-[9px] sm:text-[9.5px] text-[#466351] leading-tight">
                       Fija · por día
                     </p>
                   </div>
@@ -555,7 +575,7 @@ export function MonthlyMatrixPlanner({
               </td>
               <td
                 colSpan={2}
-                className="sm:sticky sm:left-[172px] sm:z-10 bg-[#ECF2EE]/90 border-r border-b-2 border-[#6B8E78]/45 px-2.5 py-2 align-middle text-[10px] text-[#466351] italic"
+                className="sticky left-[116px] sm:left-[172px] z-20 bg-[#ECF2EE] border-r-2 border-r-[#C9D9CE] border-b-2 border-b-[#6B8E78]/45 shadow-[4px_0_8px_-4px_rgba(45,49,46,0.14)] px-2 sm:px-2.5 py-2 align-middle text-[9.5px] sm:text-[10px] text-[#466351] italic"
               >
                 Sincroniza objetivo y tareas de hoy
               </td>
@@ -942,7 +962,7 @@ export function MonthlyMatrixPlanner({
                   >
                     {/* Sticky left group label / drag handle / row actions */}
                     <td
-                      className={`sticky left-0 z-10 border-r border-b border-[#E5E1D8] px-2 py-1.5 align-top w-[148px] max-w-[148px] min-w-[148px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px] ${
+                      className={`sticky left-0 z-10 border-r border-b border-[#E5E1D8] px-1.5 sm:px-2 py-1.5 align-top w-[116px] max-w-[116px] min-w-[116px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px] ${
                         isDragOver
                           ? 'bg-[#ECF2EE] border-t-2 border-t-[#6B8E78]'
                           : isEmptyRow
@@ -1014,10 +1034,10 @@ export function MonthlyMatrixPlanner({
                                       )
                                     }
                                     title={`Abrir lista flotante de ${group.label}`}
-                                    className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+                                    className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
                                       isOpen
-                                        ? 'bg-[#6B8E78] text-white'
-                                        : 'bg-[#ECF2EE] text-[#2F4A39] hover:bg-[#DCE8DF]'
+                                        ? 'border-[#6B8E78] bg-[#6B8E78] text-white'
+                                        : 'border-[#C9D9CE] bg-[#ECF2EE] text-[#2F4A39] hover:bg-[#DCE8DF]'
                                     }`}
                                   >
                                     <ListTodo className="w-2.5 h-2.5" aria-hidden="true" />
@@ -1169,20 +1189,20 @@ export function MonthlyMatrixPlanner({
                       )}
                     </td>
 
-                    {/* ASAP column */}
+                    {/* ASAP fixed sticky shelf */}
                     {renderCell(
                       'asap',
-                      `sm:sticky sm:left-[172px] sm:z-10 ${
+                      `sticky left-[116px] sm:left-[172px] z-10 ${
                         isEmptyRow ? 'bg-[#FAF8F4]' : 'bg-white'
-                      } w-[112px] max-w-[112px] min-w-[112px]`
+                      } w-[82px] max-w-[82px] min-w-[82px] sm:w-[112px] sm:max-w-[112px] sm:min-w-[112px]`
                     )}
 
-                    {/* Relax column */}
+                    {/* Relax fixed sticky shelf */}
                     {renderCell(
                       'relax',
-                      `sm:sticky sm:left-[284px] sm:z-10 ${
+                      `sticky left-[198px] sm:left-[284px] z-10 ${
                         isEmptyRow ? 'bg-[#FAF8F4]' : 'bg-white'
-                      } border-r-[#DFD8C8] w-[112px] max-w-[112px] min-w-[112px]`
+                      } border-r-2 border-r-[#D4CFC4] shadow-[4px_0_8px_-4px_rgba(45,49,46,0.16)] w-[82px] max-w-[82px] min-w-[82px] sm:w-[112px] sm:max-w-[112px] sm:min-w-[112px]`
                     )}
 
                     {/* Full rolling multi-month day columns */}

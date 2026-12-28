@@ -13,6 +13,7 @@ export interface PlannerEntry {
   done: boolean;
   mode?: PlannerEnergyMode;
   recurring?: boolean;
+  note?: string;
 }
 
 export type PlannerEntries = Record<string, PlannerEntry>;
@@ -133,6 +134,43 @@ export function getCurrentHalfHourKey(minutesOfDay: number): string {
   const hour = Math.floor(clamped / 60);
   const minute = clamped % 60 >= 30 ? 30 : 0;
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+export interface PlannerWindowSlot {
+  slotKey: string;
+  offset: number;
+  isCurrent: boolean;
+}
+
+/**
+ * Returns a slice of half-hour slots centered around the current half-hour
+ * (default radius = 2 => 2 before, current, 2 after = 5 slots), shifting
+ * smoothly if near 00:00 or 23:30 so 5 unique valid slots are always returned.
+ */
+export function getPlannerWindowSlots(
+  minutesOfDay: number,
+  radius = 2
+): PlannerWindowSlot[] {
+  const allSlots = generateHalfHourSlots(0, 23);
+  const currentKey = getCurrentHalfHourKey(minutesOfDay);
+  const currentIdx = Math.max(0, allSlots.indexOf(currentKey));
+  const safeRadius = Math.max(0, Math.floor(radius));
+  const totalCount = safeRadius * 2 + 1;
+  let startIdx = currentIdx - safeRadius;
+  if (startIdx < 0) startIdx = 0;
+  if (startIdx + totalCount > allSlots.length) {
+    startIdx = Math.max(0, allSlots.length - totalCount);
+  }
+  const endIdx = Math.min(allSlots.length, startIdx + totalCount);
+  const result: PlannerWindowSlot[] = [];
+  for (let i = startIdx; i < endIdx; i += 1) {
+    result.push({
+      slotKey: allSlots[i],
+      offset: i - currentIdx,
+      isCurrent: i === currentIdx,
+    });
+  }
+  return result;
 }
 
 export function shouldShowEveningReminder(minutesOfDay: number): boolean {
@@ -334,7 +372,11 @@ export function isSpecialPlannerKey(key: string): boolean {
 
 function hasEntryData(entry: PlannerEntry | undefined): entry is PlannerEntry {
   return Boolean(
-    entry && (entry.text.trim().length > 0 || entry.done || entry.mode)
+    entry &&
+      (entry.text.trim().length > 0 ||
+        entry.done ||
+        entry.mode ||
+        (entry.note && entry.note.trim().length > 0))
   );
 }
 
@@ -359,12 +401,16 @@ export function countPlannerEntries(entries: PlannerEntries): {
 }
 
 export function formatPlannerEntriesForExport(entries: PlannerEntries): string[] {
+  const formatNoteSuffix = (note: string | undefined) => {
+    const clean = (note ?? '').trim().replace(/\s+/g, ' ');
+    return clean ? ` — Nota: ${clean}` : '';
+  };
   const lines: string[] = [];
   for (const key of getTodayPlannerKeys(entries)) {
     const todayEntry = entries[key];
     if (todayEntry && todayEntry.text.trim().length > 0) {
       lines.push(
-        `[${todayEntry.done ? 'x' : ' '}] Para hoy · ${todayEntry.text.trim()}${formatModeSuffix(todayEntry.mode)}`
+        `[${todayEntry.done ? 'x' : ' '}] Para hoy · ${todayEntry.text.trim()}${formatModeSuffix(todayEntry.mode)}${formatNoteSuffix(todayEntry.note)}`
       );
     }
   }
@@ -374,20 +420,20 @@ export function formatPlannerEntriesForExport(entries: PlannerEntries): string[]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(
       ([timeHHMM, entry]) =>
-        `[${entry.done ? 'x' : ' '}] ${formatTime12Hour(timeHHMM)} · ${entry.text.trim()}${formatModeSuffix(entry.mode)}`
+        `[${entry.done ? 'x' : ' '}] ${formatTime12Hour(timeHHMM)} · ${entry.text.trim()}${formatModeSuffix(entry.mode)}${formatNoteSuffix(entry.note)}`
     );
   lines.push(...slotLines);
 
   const yesterdayLines = getYesterdayPlannerKeys(entries).map((key) => {
     const entry = entries[key];
-    return `[${entry.done ? 'x' : ' '}] Ayer · ${entry.text.trim()}${formatModeSuffix(entry.mode)}`;
+    return `[${entry.done ? 'x' : ' '}] Ayer · ${entry.text.trim()}${formatModeSuffix(entry.mode)}${formatNoteSuffix(entry.note)}`;
   });
   lines.push(...yesterdayLines);
 
   const tomorrowEntry = entries[PLANNER_TOMORROW_KEY];
   if (tomorrowEntry && tomorrowEntry.text.trim().length > 0) {
     lines.push(
-      `[${tomorrowEntry.done ? 'x' : ' '}] Mañana · ${tomorrowEntry.text.trim()}${formatModeSuffix(tomorrowEntry.mode)}`
+      `[${tomorrowEntry.done ? 'x' : ' '}] Mañana · ${tomorrowEntry.text.trim()}${formatModeSuffix(tomorrowEntry.mode)}${formatNoteSuffix(tomorrowEntry.note)}`
     );
   }
 
@@ -432,10 +478,16 @@ function appendOverflowToTomorrow(
   const nextMode = existingTomorrow
     ? next[PLANNER_TOMORROW_KEY]?.mode
     : lastEntry.mode;
+  const existingNote = next[PLANNER_TOMORROW_KEY]?.note?.trim() ?? '';
+  const overflowNote = lastEntry.note?.trim() ?? '';
+  const combinedNote = existingNote && overflowNote
+    ? `${existingNote}\n${overflowNote}`
+    : existingNote || overflowNote;
   next[PLANNER_TOMORROW_KEY] = {
     text: combinedText,
     done: false,
     ...(nextMode ? { mode: nextMode } : {}),
+    ...(combinedNote ? { note: combinedNote } : {}),
   };
   return true;
 }
@@ -560,6 +612,7 @@ export function duplicatePlannerSlotAndPush(
     text: sourceEntry.text,
     done: false,
     ...(sourceEntry.mode ? { mode: sourceEntry.mode } : {}),
+    ...(sourceEntry.note?.trim() ? { note: sourceEntry.note } : {}),
   };
   next[slots[insertIdx]] = duplicated;
 
@@ -583,6 +636,7 @@ export function rolloverPlannerForNewDay(
       text: tomorrow.text.trim(),
       done: false,
       ...(tomorrow.mode ? { mode: tomorrow.mode } : {}),
+      ...(tomorrow.note?.trim() ? { note: tomorrow.note.trim() } : {}),
     };
   }
 
@@ -600,6 +654,7 @@ export function rolloverPlannerForNewDay(
       text: trimmed,
       done: false,
       ...(entry.mode ? { mode: entry.mode } : {}),
+      ...(entry.note?.trim() ? { note: entry.note.trim() } : {}),
     });
   };
 
