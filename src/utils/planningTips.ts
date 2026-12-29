@@ -113,3 +113,19 @@ export function countCompletedTips(
   }
   return count;
 }
+
+export function reorderPlanningTips(
+  tips: ReadonlyArray<PlanningTip>,
+  fromId: string,
+  toId: string
+): PlanningTip[] {
+  if (fromId === toId) return tips.map((t) => ({ ...t }));
+  const fromIdx = tips.findIndex((t) => t.id === fromId);
+  const toIdx = tips.findIndex((t) => t.id === toId);
+  if (fromIdx < 0 || toIdx < 0) return tips.map((t) => ({ ...t }));
+  const next = tips.map((t) => ({ ...t }));
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}
+

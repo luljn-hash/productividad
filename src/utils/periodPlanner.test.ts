@@ -19,6 +19,7 @@ import {
   getWeekDays,
   isMatrixRowEmpty,
   moveMatrixCell,
+  moveMatrixGroup,
   moveMatrixRow,
   normalizeMatrixGroupRows,
   placeMatrixBacklogItemInCell,
@@ -195,6 +196,39 @@ test('monthly matrix descriptors and group/row/cell CRUD work cleanly', () => {
 
   state = removeMatrixGroup(state, 'grp-u');
   assert.equal(state.matrix!.groups.find((g) => g.id === 'grp-u'), undefined);
+});
+
+test('moveMatrixGroup reorders entire areas with all rows, modes, and backlog safely', () => {
+  let state = createEmptyPeriodPlannerState();
+  state = addMatrixGroup(state, '🧪', 'Alpha', 'sage', 'g-a');
+  state = addMatrixGroup(state, '🚀', 'Beta', 'sky', 'g-b');
+  const alphaFirstRow = state.matrix!.groups.find((g) => g.id === 'g-a')!.rows[0].id;
+  state = setMatrixCellValue(state, 'g-a', alphaFirstRow, 'asap', 'Tarea Alpha 1');
+  state = setMatrixCellMode(state, 'g-a', alphaFirstRow, 'asap', 'focus');
+  state = addMatrixBacklogItem(state, 'g-a', { text: 'Backlog Alpha' });
+
+  const initialOrder = state.matrix!.groups.map((g) => g.id);
+  const alphaIdx = initialOrder.indexOf('g-a');
+  assert.equal(alphaIdx >= 0, true);
+
+  // Move Alpha down past Beta
+  state = moveMatrixGroup(state, 'g-a', 'down');
+  assert.equal(state.matrix!.groups.map((g) => g.id).indexOf('g-a'), alphaIdx + 1);
+  const movedAlpha = state.matrix!.groups.find((g) => g.id === 'g-a')!;
+  assert.equal(movedAlpha.rows[0].cells.asap, 'Tarea Alpha 1');
+  assert.equal(movedAlpha.rows[0].cellModes?.asap, 'focus');
+  assert.equal(movedAlpha.backlog?.[0].text, 'Backlog Alpha');
+
+  // Move Alpha back up
+  state = moveMatrixGroup(state, 'g-a', 'up');
+  assert.equal(state.matrix!.groups.map((g) => g.id).indexOf('g-a'), alphaIdx);
+
+  // Clamp at edges
+  const firstId = state.matrix!.groups[0].id;
+  const lastId = state.matrix!.groups[state.matrix!.groups.length - 1].id;
+  assert.equal(moveMatrixGroup(state, firstId, 'up'), state);
+  assert.equal(moveMatrixGroup(state, lastId, 'down'), state);
+  assert.equal(moveMatrixGroup(state, 'nonexistent', 'up'), state);
 });
 
 test('normalizeMatrixGroupRows collapses double empties and inserts missing spacers', () => {

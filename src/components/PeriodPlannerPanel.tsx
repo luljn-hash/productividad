@@ -81,6 +81,7 @@ interface PeriodPlannerPanelProps {
     patch: { emoji?: string; label?: string; color?: MatrixAccentColor }
   ) => void;
   onRemoveMatrixGroup?: (groupId: string) => void;
+  onMoveMatrixGroup?: (groupId: string, direction: 'up' | 'down') => void;
   onAddMatrixRow?: (groupId: string) => void;
   onRemoveMatrixRow?: (groupId: string, rowId: string) => void;
   onMoveMatrixRow?: (
@@ -139,6 +140,7 @@ export function PeriodPlannerPanel({
   onAddMatrixGroup,
   onUpdateMatrixGroup,
   onRemoveMatrixGroup,
+  onMoveMatrixGroup,
   onAddMatrixRow,
   onRemoveMatrixRow,
   onMoveMatrixRow,
@@ -713,6 +715,7 @@ export function PeriodPlannerPanel({
                 onUpdateMatrixGroup?.(groupId, patch)
               }
               onRemoveGroup={(groupId) => onRemoveMatrixGroup?.(groupId)}
+              onMoveGroup={onMoveMatrixGroup}
               onAddRow={(groupId) => onAddMatrixRow?.(groupId)}
               onRemoveRow={(groupId, rowId) => onRemoveMatrixRow?.(groupId, rowId)}
               onMoveRow={onMoveMatrixRow}

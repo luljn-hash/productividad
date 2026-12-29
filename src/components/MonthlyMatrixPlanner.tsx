@@ -3,6 +3,8 @@ import {
   ArrowDown,
   ArrowUp,
   CalendarDays,
+  ChevronDown,
+  ChevronUp,
   GripVertical,
   ListTodo,
   Plus,
@@ -47,6 +49,7 @@ interface MonthlyMatrixPlannerProps {
     patch: { emoji?: string; label?: string; color?: MatrixAccentColor }
   ) => void;
   onRemoveGroup: (groupId: string) => void;
+  onMoveGroup?: (groupId: string, direction: 'up' | 'down') => void;
   onAddRow: (groupId: string) => void;
   onRemoveRow: (groupId: string, rowId: string) => void;
   onMoveRow?: (
@@ -138,6 +141,7 @@ export function MonthlyMatrixPlanner({
   onAddGroup,
   onUpdateGroup,
   onRemoveGroup,
+  onMoveGroup,
   onAddRow,
   onRemoveRow,
   onMoveRow,
@@ -636,9 +640,11 @@ export function MonthlyMatrixPlanner({
               })}
             </tr>
 
-            {matrix.groups.flatMap((group) => {
+            {matrix.groups.flatMap((group, groupIdx) => {
               const accent = ACCENT_STYLES[group.color] ?? ACCENT_STYLES.sage;
               const colCount = 3 + days.length;
+              const canMoveGroupUp = groupIdx > 0;
+              const canMoveGroupDown = groupIdx < matrix.groups.length - 1;
 
               const rowEls = group.rows.map((row, rowIdx) => {
                 const isFirstRow = rowIdx === 0;
@@ -971,28 +977,8 @@ export function MonthlyMatrixPlanner({
                       }`}
                     >
                       {isFirstRow ? (
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-1">
-                            {!isEmptyRow && onMoveRow ? (
-                              <span
-                                draggable
-                                onDragStart={(e) => {
-                                  e.stopPropagation();
-                                  const payload = { groupId: group.id, rowId: row.id };
-                                  dragSourceRef.current = { kind: 'row', ...payload };
-                                  setDragSource(payload);
-                                  e.dataTransfer.effectAllowed = 'move';
-                                  e.dataTransfer.setData('text/plain', `${group.id}::${row.id}`);
-                                }}
-                                onDragEnd={() => clearDragState()}
-                                title="Arrastra para mover hilera"
-                                aria-label={`Mover hilera de ${group.label}`}
-                                data-testid={`matrix-drag-${group.id}-${row.id}`}
-                                className="inline-flex items-center justify-center w-5 h-6 -ml-1 rounded-md text-[#8A8F8B] hover:text-[#2F4A39] hover:bg-[#ECF2EE] cursor-grab active:cursor-grabbing shrink-0"
-                              >
-                                <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
-                              </span>
-                            ) : null}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center gap-1 min-w-0">
                             <span className="text-sm shrink-0" aria-hidden="true">
                               {group.emoji}
                             </span>
@@ -1006,7 +992,61 @@ export function MonthlyMatrixPlanner({
                               }
                               className="flex-1 min-w-0 bg-transparent text-xs font-semibold text-[#2D312E] focus:outline-none focus:underline underline-offset-2"
                             />
+                            {matrix.groups.length > 1 ? (
+                              <button
+                                type="button"
+                                onClick={() => onRemoveGroup(group.id)}
+                                title={`Eliminar área ${group.label}`}
+                                aria-label={`Eliminar grupo ${group.label}`}
+                                className="inline-flex items-center p-0.5 rounded text-[#8A8F8B] hover:text-[#9A422B] cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-3 h-3" aria-hidden="true" />
+                              </button>
+                            ) : null}
                           </div>
+
+                          {onMoveGroup && matrix.groups.length > 1 ? (
+                            <div
+                              role="group"
+                              aria-label={`Mover toda el área ${group.label}`}
+                              className="flex items-center justify-between gap-1 rounded-lg border border-[#C9D9CE] bg-[#ECF2EE] px-1.5 py-0.5"
+                            >
+                              <span className="text-[9.5px] font-semibold text-[#2F4A39] truncate">
+                                Área
+                              </span>
+                              <div className="inline-flex items-center gap-0.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={!canMoveGroupUp}
+                                  data-testid={`matrix-group-up-${group.id}`}
+                                  title={`Subir toda el área ${group.label} con sus hileras`}
+                                  aria-label={`Subir área ${group.label}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onMoveGroup(group.id, 'up');
+                                  }}
+                                  className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-white border border-[#C9D9CE] text-[#2F4A39] hover:bg-[#DCE8DF] disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!canMoveGroupDown}
+                                  data-testid={`matrix-group-down-${group.id}`}
+                                  title={`Bajar toda el área ${group.label} con sus hileras`}
+                                  aria-label={`Bajar área ${group.label}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onMoveGroup(group.id, 'down');
+                                  }}
+                                  className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-white border border-[#C9D9CE] text-[#2F4A39] hover:bg-[#DCE8DF] disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              </div>
+                            </div>
+                          ) : null}
+
                           <div className="flex flex-wrap items-center gap-1">
                             <button
                               type="button"
@@ -1057,58 +1097,69 @@ export function MonthlyMatrixPlanner({
                                 );
                               })()
                             ) : null}
-                            {!isEmptyRow && onMoveRow ? (
-                              <div className="inline-flex items-center gap-0.5 ml-1">
-                                <button
-                                  type="button"
-                                  disabled={!prevActive}
-                                  data-testid={`matrix-row-up-${group.id}-${row.id}`}
-                                  aria-label={`Subir hilera de ${group.label}`}
-                                  onClick={() =>
-                                    prevActive &&
-                                    onMoveRow(
-                                      group.id,
-                                      row.id,
-                                      prevActive.groupId,
-                                      prevActive.rowId
-                                    )
-                                  }
-                                  className="p-0.5 rounded text-[#8A8F8B] hover:text-[#2F4A39] hover:bg-[#ECF2EE] disabled:opacity-25 cursor-pointer"
-                                >
-                                  <ArrowUp className="w-3 h-3" aria-hidden="true" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={!nextActive}
-                                  data-testid={`matrix-row-down-${group.id}-${row.id}`}
-                                  aria-label={`Bajar hilera de ${group.label}`}
-                                  onClick={() =>
-                                    nextActive &&
-                                    onMoveRow(
-                                      group.id,
-                                      row.id,
-                                      nextActive.groupId,
-                                      nextActive.rowId
-                                    )
-                                  }
-                                  className="p-0.5 rounded text-[#8A8F8B] hover:text-[#2F4A39] hover:bg-[#ECF2EE] disabled:opacity-25 cursor-pointer"
-                                >
-                                  <ArrowDown className="w-3 h-3" aria-hidden="true" />
-                                </button>
-                              </div>
-                            ) : null}
-                            {matrix.groups.length > 1 ? (
+                          </div>
+
+                          {!isEmptyRow && onMoveRow ? (
+                            <div className="flex items-center gap-0.5 pt-0.5 border-t border-[#E5E1D8]">
+                              <span
+                                draggable
+                                onDragStart={(e) => {
+                                  e.stopPropagation();
+                                  const payload = { groupId: group.id, rowId: row.id };
+                                  dragSourceRef.current = { kind: 'row', ...payload };
+                                  setDragSource(payload);
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  e.dataTransfer.setData('text/plain', `${group.id}::${row.id}`);
+                                }}
+                                onDragEnd={() => clearDragState()}
+                                title="Arrastra para mover solo esta hilera"
+                                aria-label={`Mover hilera de ${group.label}`}
+                                data-testid={`matrix-drag-${group.id}-${row.id}`}
+                                className="inline-flex items-center justify-center w-4 h-5 rounded text-[#8A8F8B] hover:text-[#2F4A39] hover:bg-[#ECF2EE] cursor-grab active:cursor-grabbing shrink-0"
+                              >
+                                <GripVertical className="w-3 h-3" aria-hidden="true" />
+                              </span>
+                              <span className="text-[9px] text-[#8A8F8B] mr-0.5">fila</span>
                               <button
                                 type="button"
-                                onClick={() => onRemoveGroup(group.id)}
-                                title={`Eliminar grupo ${group.label}`}
-                                aria-label={`Eliminar grupo ${group.label}`}
-                                className="inline-flex items-center text-[10px] text-[#8A8F8B] hover:text-[#9A422B] cursor-pointer ml-auto"
+                                disabled={!prevActive}
+                                data-testid={`matrix-row-up-${group.id}-${row.id}`}
+                                title="Subir solo esta hilera"
+                                aria-label={`Subir hilera de ${group.label}`}
+                                onClick={() =>
+                                  prevActive &&
+                                  onMoveRow(
+                                    group.id,
+                                    row.id,
+                                    prevActive.groupId,
+                                    prevActive.rowId
+                                  )
+                                }
+                                className="p-0.5 rounded text-[#8A8F8B] hover:text-[#2F4A39] hover:bg-[#ECF2EE] disabled:opacity-25 cursor-pointer"
                               >
-                                <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                <ArrowUp className="w-2.5 h-2.5" aria-hidden="true" />
                               </button>
-                            ) : null}
-                          </div>
+                              <button
+                                type="button"
+                                disabled={!nextActive}
+                                data-testid={`matrix-row-down-${group.id}-${row.id}`}
+                                title="Bajar solo esta hilera"
+                                aria-label={`Bajar hilera de ${group.label}`}
+                                onClick={() =>
+                                  nextActive &&
+                                  onMoveRow(
+                                    group.id,
+                                    row.id,
+                                    nextActive.groupId,
+                                    nextActive.rowId
+                                  )
+                                }
+                                className="p-0.5 rounded text-[#8A8F8B] hover:text-[#2F4A39] hover:bg-[#ECF2EE] disabled:opacity-25 cursor-pointer"
+                              >
+                                <ArrowDown className="w-2.5 h-2.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                          ) : null}
                         </div>
                       ) : (
                         <div className={`flex items-center justify-between gap-1 ${isEmptyRow ? 'min-h-[22px]' : 'min-h-[30px]'}`}>

@@ -193,6 +193,7 @@ import {
   flattenMatrixBacklogsForSheet,
   getEffectiveMatrix,
   moveMatrixCell,
+  moveMatrixGroup,
   moveMatrixRow,
   placeMatrixBacklogItemInCell,
   removeMatrixBacklogItem,
@@ -3230,6 +3231,11 @@ export default function App() {
             }
             onRemoveMatrixGroup={(groupId) =>
               setPeriodPlanner((prev) => removeMatrixGroup(prev, groupId))
+            }
+            onMoveMatrixGroup={(groupId, direction) =>
+              setPeriodPlanner((prev) =>
+                moveMatrixGroup(prev, groupId, direction)
+              )
             }
             onAddMatrixRow={(groupId) =>
               setPeriodPlanner((prev) => addMatrixRow(prev, groupId))

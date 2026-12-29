@@ -925,6 +925,25 @@ export function removeMatrixGroup(
   };
 }
 
+export function moveMatrixGroup(
+  state: PeriodPlannerState,
+  groupId: string,
+  direction: 'up' | 'down'
+): PeriodPlannerState {
+  const matrix = getEffectiveMatrix(state);
+  const idx = matrix.groups.findIndex((group) => group.id === groupId);
+  if (idx < 0) return state;
+  const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+  if (targetIdx < 0 || targetIdx >= matrix.groups.length) return state;
+  const groups = [...matrix.groups];
+  const [moved] = groups.splice(idx, 1);
+  groups.splice(targetIdx, 0, moved);
+  return {
+    ...state,
+    matrix: { groups },
+  };
+}
+
 export function addMatrixRow(
   state: PeriodPlannerState,
   groupId: string,

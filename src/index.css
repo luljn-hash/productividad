@@ -60,6 +60,7 @@ html.dark .hover\:bg-black\/5:hover {
 }
 html.dark .bg-\[\#FAF8F4\],
 html.dark .bg-\[\#FAF8F4\]\/80,
+html.dark .bg-\[\#FAF8F4\]\/70,
 html.dark .bg-\[\#FAF8F4\]\/35,
 html.dark .focus\:bg-white\/90:focus {
   background-color: #262C28;
@@ -76,11 +77,14 @@ html.dark .bg-\[\#E2DDD2\] {
 }
 html.dark .bg-\[\#ECF2EE\],
 html.dark .bg-\[\#ECF2EE\]\/80,
+html.dark .bg-\[\#ECF2EE\]\/60,
 html.dark .bg-\[\#F5F8F6\],
-html.dark .bg-\[\#F5F8F6\]\/70 {
+html.dark .bg-\[\#F5F8F6\]\/70,
+html.dark .bg-\[\#F3F7F4\] {
   background-color: #223027;
 }
-html.dark .bg-\[\#DCE6DF\] {
+html.dark .bg-\[\#DCE6DF\],
+html.dark .bg-\[\#DCE8DF\] {
   background-color: #2C3931;
 }
 /* Planner energy mode pastel tints in dark mode (Focus / Fácil / RE) */
@@ -152,7 +156,9 @@ html.dark .hover\:bg-\[\#ECE8DF\]:hover {
   background-color: #2F3731;
 }
 html.dark .hover\:bg-\[\#EAF1EC\]:hover,
-html.dark .hover\:bg-\[\#DFEBE3\]:hover {
+html.dark .hover\:bg-\[\#DFEBE3\]:hover,
+html.dark .hover\:bg-\[\#E7F0EA\]:hover,
+html.dark .hover\:bg-\[\#DCE8DF\]:hover {
   background-color: #2B3B31;
 }
 
@@ -178,6 +184,8 @@ html.dark .border-\[\#DCD7CC\],
 html.dark .border-\[\#D6D0C4\],
 html.dark .border-\[\#CFCAC0\],
 html.dark .border-\[\#D4CFC5\],
+html.dark .border-\[\#D4CFC4\],
+html.dark .border-r-\[\#D4CFC4\],
 html.dark .border-\[\#3F4540\] {
   border-color: #343D37;
 }
@@ -185,6 +193,7 @@ html.dark .divide-\[\#F2EEE5\] > * {
   border-color: #2C342F;
 }
 html.dark .border-\[\#C9D9CE\],
+html.dark .border-r-\[\#C9D9CE\],
 html.dark .border-\[\#DDE5DF\],
 html.dark .border-\[\#D9DFDA\] {
   border-color: #3B5244;

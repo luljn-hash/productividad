@@ -4,6 +4,7 @@ import {
   DEFAULT_PLANNING_TIPS,
   cloneDefaultPlanningTips,
   countCompletedTips,
+  reorderPlanningTips,
   sanitizePlanningTips,
   sanitizePlanningTipsChecks,
   togglePlanningTipCheck,
@@ -55,3 +56,33 @@ test('planning tips daily checklist resets on a new day and toggles items cleanl
   assert.equal(countCompletedTips(DEFAULT_PLANNING_TIPS, added), 2);
   assert.deepEqual(togglePlanningTipCheck(added, 'tip-1'), ['tip-2']);
 });
+
+test('reorderPlanningTips moves checklist items up and down without mutating input', () => {
+  const original = cloneDefaultPlanningTips();
+  const down = reorderPlanningTips(original, 'tip-1', 'tip-3');
+  assert.deepEqual(
+    down.map((t) => t.id),
+    ['tip-2', 'tip-3', 'tip-1']
+  );
+  assert.deepEqual(
+    original.map((t) => t.id),
+    ['tip-1', 'tip-2', 'tip-3']
+  );
+
+  const up = reorderPlanningTips(down, 'tip-1', 'tip-2');
+  assert.deepEqual(
+    up.map((t) => t.id),
+    ['tip-1', 'tip-2', 'tip-3']
+  );
+
+  // No-op on same id or missing id
+  assert.deepEqual(
+    reorderPlanningTips(original, 'tip-2', 'tip-2').map((t) => t.id),
+    ['tip-1', 'tip-2', 'tip-3']
+  );
+  assert.deepEqual(
+    reorderPlanningTips(original, 'missing', 'tip-1').map((t) => t.id),
+    ['tip-1', 'tip-2', 'tip-3']
+  );
+});
+

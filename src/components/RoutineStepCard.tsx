@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
   CalendarClock,
   Check,
   Clock,
+  GripVertical,
   Pause,
   Pencil,
   Play,
@@ -41,6 +42,7 @@ import {
   TIP_COLOR_PALETTE,
   cloneDefaultPlanningTips,
   countCompletedTips,
+  reorderPlanningTips,
 } from '../utils/planningTips';
 import { CircularCountdown } from './CircularCountdown';
 
@@ -143,19 +145,102 @@ export function RoutineStepCard({
   const allTipsDone =
     effectiveTips.length > 0 && completedTipsCount === effectiveTips.length;
   const [editingTips, setEditingTips] = useState<boolean>(false);
+  const [draggingTipId, setDraggingTipId] = useState<string | null>(null);
+  const [dragOverTipId, setDragOverTipId] = useState<string | null>(null);
   const [tipsDraft, setTipsDraft] = useState<PlanningTip[]>(() =>
     effectiveTips.map((t) => ({ ...t }))
   );
+  const tipsCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const pointerDragTipRef = useRef<{
+    id: string;
+    pointerId: number;
+    cleanup: () => void;
+  } | null>(null);
   const [planSubStep, setPlanSubStep] = useState<'schedule' | 'goals'>('schedule');
+
+  const stopPointerTipDrag = () => {
+    if (pointerDragTipRef.current) {
+      pointerDragTipRef.current.cleanup();
+      pointerDragTipRef.current = null;
+    }
+    setDraggingTipId(null);
+    setDragOverTipId(null);
+  };
+
+  useEffect(() => () => stopPointerTipDrag(), []);
+
   useEffect(() => {
     if (step === 5) {
       setPlanSubStep('schedule');
       setEditingTips(false);
+      stopPointerTipDrag();
     }
   }, [step]);
 
+  const startTipPointerDrag = (
+    e: ReactPointerEvent<HTMLElement>,
+    itemId: string
+  ) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    stopPointerTipDrag();
+    setDraggingTipId(itemId);
+    setDragOverTipId(itemId);
+
+    const handleMove = (ev: PointerEvent) => {
+      if (!pointerDragTipRef.current || ev.pointerId !== pointerDragTipRef.current.pointerId) {
+        return;
+      }
+      const clientY = ev.clientY;
+      // Find the card whose vertical bounds/center the pointer crossed
+      let bestTargetId: string | null = null;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (const [id, el] of Object.entries(tipsCardRefs.current)) {
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (clientY >= rect.top && clientY <= rect.bottom) {
+          bestTargetId = id;
+          break;
+        }
+        const center = rect.top + rect.height / 2;
+        const dist = Math.abs(clientY - center);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestTargetId = id;
+        }
+      }
+      if (bestTargetId && bestTargetId !== pointerDragTipRef.current.id) {
+        setDragOverTipId(bestTargetId);
+        const dragId = pointerDragTipRef.current.id;
+        setTipsDraft((prev) => reorderPlanningTips(prev, dragId, bestTargetId!));
+      }
+    };
+
+    const handleEnd = (ev: PointerEvent) => {
+      if (!pointerDragTipRef.current || ev.pointerId !== pointerDragTipRef.current.pointerId) {
+        return;
+      }
+      stopPointerTipDrag();
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleEnd);
+    window.addEventListener('pointercancel', handleEnd);
+
+    pointerDragTipRef.current = {
+      id: itemId,
+      pointerId: e.pointerId,
+      cleanup: () => {
+        window.removeEventListener('pointermove', handleMove);
+        window.removeEventListener('pointerup', handleEnd);
+        window.removeEventListener('pointercancel', handleEnd);
+      },
+    };
+  };
+
   const openTipsEditor = () => {
     setTipsDraft(effectiveTips.map((t) => ({ ...t })));
+    stopPointerTipDrag();
     setEditingTips(true);
   };
 
@@ -172,6 +257,8 @@ export function RoutineStepCard({
     if (onSavePlanningTips) {
       void onSavePlanningTips(cleaned);
     }
+    setDraggingTipId(null);
+    setDragOverTipId(null);
     setEditingTips(false);
   };
 
@@ -751,78 +838,123 @@ export function RoutineStepCard({
 
                 {editingTips ? (
                   <div data-testid="step5-tips-editor" className="space-y-2.5">
-                    {tipsDraft.map((item, idx) => (
-                      <div
-                        key={item.id}
-                        className="rounded-xl border border-[#E2DDD2] bg-white p-2.5 space-y-2"
-                      >
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            aria-label="Cambiar color del punto"
-                            title="Cambiar color"
-                            onClick={() => {
-                              const currentIdx = TIP_COLOR_PALETTE.indexOf(
-                                item.color as (typeof TIP_COLOR_PALETTE)[number]
-                              );
-                              const nextColor =
-                                TIP_COLOR_PALETTE[(currentIdx + 1) % TIP_COLOR_PALETTE.length];
-                              setTipsDraft((prev) =>
-                                prev.map((t, i) =>
-                                  i === idx ? { ...t, color: nextColor } : t
-                                )
-                              );
+                    <p className="text-[10.5px] text-[#656C67]">
+                      Arrastra desde los puntos (⋮⋮) para cambiar el orden al instante.
+                    </p>
+                    {tipsDraft.map((item, idx) => {
+                      const isDraggingTip = draggingTipId === item.id;
+                      const isDragOverTip =
+                        dragOverTipId === item.id &&
+                        draggingTipId !== null &&
+                        draggingTipId !== item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          ref={(el) => {
+                            tipsCardRefs.current[item.id] = el;
+                          }}
+                          data-testid={`step5-tip-edit-card-${item.id}`}
+                          data-dragging={isDraggingTip ? 'true' : undefined}
+                          className={`rounded-xl border p-2.5 space-y-2 transition-shadow select-none ${
+                            isDraggingTip
+                              ? 'border-[#6B8E78] bg-[#ECF2EE] ring-2 ring-[#6B8E78]/55 shadow-md scale-[1.01] relative z-10'
+                              : isDragOverTip
+                                ? 'border-[#6B8E78] bg-[#ECF2EE]/60'
+                                : 'border-[#E2DDD2] bg-white'
+                          }`}
+                        >
+                          <div
+                            onPointerDown={(e) => {
+                              const target = e.target as HTMLElement | null;
+                              if (target?.closest('input, textarea, button, a')) return;
+                              startTipPointerDrag(e, item.id);
                             }}
-                            className="w-6 h-6 rounded-full border border-[#E2DDD2] inline-flex items-center justify-center shrink-0 cursor-pointer"
+                            className="flex items-center gap-1.5"
                           >
-                            <span
-                              className="w-3 h-3 rounded-full"
-                              style={{ backgroundColor: item.color }}
-                              aria-hidden="true"
+                            <button
+                              type="button"
+                              onPointerDown={(e) => {
+                                e.stopPropagation();
+                                startTipPointerDrag(e, item.id);
+                              }}
+                              title="Arrastra para reordenar"
+                              aria-label="Arrastrar para reordenar este paso"
+                              data-testid={`step5-tip-drag-${idx}`}
+                              className={`touch-none inline-flex items-center justify-center w-6 h-7 -ml-1 rounded-lg transition-colors shrink-0 ${
+                                isDraggingTip
+                                  ? 'bg-[#6B8E78] text-white cursor-grabbing'
+                                  : 'bg-[#FAF8F4] border border-[#E2DDD2] text-[#656C67] hover:text-[#2F4A39] hover:bg-[#ECF2EE] hover:border-[#C9D9CE] cursor-grab active:cursor-grabbing'
+                              }`}
+                            >
+                              <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Cambiar color del punto"
+                              title="Cambiar color"
+                              onClick={() => {
+                                const currentIdx = TIP_COLOR_PALETTE.indexOf(
+                                  item.color as (typeof TIP_COLOR_PALETTE)[number]
+                                );
+                                const nextColor =
+                                  TIP_COLOR_PALETTE[(currentIdx + 1) % TIP_COLOR_PALETTE.length];
+                                setTipsDraft((prev) =>
+                                  prev.map((t, i) =>
+                                    i === idx ? { ...t, color: nextColor } : t
+                                  )
+                                );
+                              }}
+                              className="w-6 h-6 rounded-full border border-[#E2DDD2] inline-flex items-center justify-center shrink-0 cursor-pointer"
+                            >
+                              <span
+                                className="w-3 h-3 rounded-full"
+                                style={{ backgroundColor: item.color }}
+                                aria-hidden="true"
+                              />
+                            </button>
+                            <input
+                              type="text"
+                              data-testid={`step5-tip-edit-title-${idx}`}
+                              value={item.title}
+                              onChange={(e) =>
+                                setTipsDraft((prev) =>
+                                  prev.map((t, i) =>
+                                    i === idx ? { ...t, title: e.target.value } : t
+                                  )
+                                )
+                              }
+                              placeholder="Título breve (ej. Todo toma el doble:)"
+                              className="min-w-0 flex-1 min-h-[32px] rounded-lg border border-[#DFD8C8] bg-[#FAF8F4] px-2.5 text-xs font-medium text-[#2D312E] placeholder:text-[#A39E93] focus:outline-none focus:border-[#6B8E78] select-text"
                             />
-                          </button>
+                            <button
+                              type="button"
+                              aria-label="Eliminar paso del checklist"
+                              data-testid={`step5-tip-delete-${idx}`}
+                              onClick={() =>
+                                setTipsDraft((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-lg text-[#7A3220] hover:bg-[#FAF0EC] transition-colors cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
                           <input
                             type="text"
-                            data-testid={`step5-tip-edit-title-${idx}`}
-                            value={item.title}
+                            data-testid={`step5-tip-edit-body-${idx}`}
+                            value={item.body}
                             onChange={(e) =>
                               setTipsDraft((prev) =>
                                 prev.map((t, i) =>
-                                  i === idx ? { ...t, title: e.target.value } : t
+                                  i === idx ? { ...t, body: e.target.value } : t
                                 )
                               )
                             }
-                            placeholder="Título breve (ej. Todo toma el doble:)"
-                            className="min-w-0 flex-1 min-h-[32px] rounded-lg border border-[#DFD8C8] bg-[#FAF8F4] px-2.5 text-xs font-medium text-[#2D312E] placeholder:text-[#A39E93] focus:outline-none focus:border-[#6B8E78]"
+                            placeholder="Detalle o recordatorio..."
+                            className="w-full min-h-[32px] rounded-lg border border-[#DFD8C8] bg-[#FAF8F4] px-2.5 text-xs text-[#4B514D] placeholder:text-[#A39E93] focus:outline-none focus:border-[#6B8E78] select-text"
                           />
-                          <button
-                            type="button"
-                            aria-label="Eliminar paso del checklist"
-                            data-testid={`step5-tip-delete-${idx}`}
-                            onClick={() =>
-                              setTipsDraft((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            className="min-h-[30px] min-w-[30px] inline-flex items-center justify-center rounded-lg text-[#7A3220] hover:bg-[#FAF0EC] transition-colors cursor-pointer shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
                         </div>
-                        <input
-                          type="text"
-                          data-testid={`step5-tip-edit-body-${idx}`}
-                          value={item.body}
-                          onChange={(e) =>
-                            setTipsDraft((prev) =>
-                              prev.map((t, i) =>
-                                i === idx ? { ...t, body: e.target.value } : t
-                              )
-                            )
-                          }
-                          placeholder="Detalle o recordatorio..."
-                          className="w-full min-h-[32px] rounded-lg border border-[#DFD8C8] bg-[#FAF8F4] px-2.5 text-xs text-[#4B514D] placeholder:text-[#A39E93] focus:outline-none focus:border-[#6B8E78]"
-                        />
-                      </div>
-                    ))}
+                      );
+                    })}
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <div className="flex flex-wrap items-center gap-1.5">
