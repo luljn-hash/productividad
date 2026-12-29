@@ -142,6 +142,7 @@ interface DayPlannerProps {
     targetDateKey: string,
     options: { groupId: string | null; syncToMatrix: boolean }
   ) => void;
+  onDeleteEntry?: (slotKey: string) => void;
 }
 
 export function DayPlanner({
@@ -174,6 +175,7 @@ export function DayPlanner({
   matrixGroups = [],
   onSendToTomorrow,
   onSendToDate,
+  onDeleteEntry,
 }: DayPlannerProps) {
   const [showFullDay, setShowFullDay] = useState(false);
   const [showAllModesMenu, setShowAllModesMenu] = useState(false);
@@ -396,6 +398,10 @@ export function DayPlanner({
     );
     const canDuplicate = Boolean(
       isSpecial !== 'tomorrow' && isSpecial !== 'yesterday' && (hasText || entry.mode)
+    );
+    const isExtraTodaySlot = isSpecial === 'today' && rowKey !== PLANNER_TODAY_KEY;
+    const canDelete = Boolean(
+      onDeleteEntry && (hasText || entry.mode || hasNote || entry.done || isExtraTodaySlot)
     );
     const isCurrent = !isSpecial && rowKey === currentSlotKey;
     const isDragging = draggingKey === rowKey;
@@ -1082,6 +1088,27 @@ export function DayPlanner({
               >
                 <CopyPlus className="w-3 h-3 shrink-0" aria-hidden="true" />
                 <span>Duplicar ↓</span>
+              </button>
+            ) : null}
+
+            {onDeleteEntry && (canDelete || openRowMenuKey === rowKey) ? (
+              <button
+                type="button"
+                data-testid={`planner-delete-btn-${rowKey}`}
+                disabled={!canDelete}
+                onClick={() => {
+                  onDeleteEntry(rowKey);
+                  setOpenRowMenuKey(null);
+                  if (openNoteKey === rowKey) setOpenNoteKey(null);
+                  if (openScheduleKey === rowKey) setOpenScheduleKey(null);
+                  if (editingModeKey === rowKey) setEditingModeKey(null);
+                }}
+                aria-label={`Borrar tarea de ${label}`}
+                title="Borrar texto, etiqueta y nota de esta actividad"
+                className="min-h-[26px] inline-flex items-center gap-1 rounded-full border border-[#E4C2B7] bg-white/80 hover:bg-[#FAF0EC] disabled:opacity-40 px-2 text-[10px] font-medium text-[#7A3220] transition-colors cursor-pointer disabled:cursor-default whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>Borrar</span>
               </button>
             ) : null}
             </div>

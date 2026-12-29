@@ -690,6 +690,22 @@ export function clearPlannerSlotAfterReschedule(
   return { entries: finalEntries, removed };
 }
 
+/**
+ * Deletes a planner entry completely (text, done, mode, note, recurring flag).
+ * If the key is a "Para hoy" row, compacts remaining extra para_hoy_* rows.
+ */
+export function deletePlannerEntry(
+  entries: PlannerEntries,
+  slotKey: string
+): PlannerEntries {
+  if (!(slotKey in entries)) return entries;
+  const next: PlannerEntries = { ...entries };
+  delete next[slotKey];
+  return isTodayPlannerKey(slotKey)
+    ? compactTodayPlannerEntries(next)
+    : next;
+}
+
 export function rolloverPlannerForNewDay(
   entries: PlannerEntries,
   recurringTaskTexts?: ReadonlyArray<string>

@@ -7,6 +7,7 @@ import {
   clearPlannerSlotAfterReschedule,
   computePlannerEnergySummary,
   countPlannerEntries,
+  deletePlannerEntry,
   duplicatePlannerSlotAndPush,
   ensureExtraTodayPlannerSlot,
   formatDurationEs,
@@ -536,6 +537,32 @@ test('clearPlannerSlotAfterReschedule clears slot and compacts extra Para hoy ro
   assert.equal(cleared.removed?.text, 'Uno');
   assert.equal(cleared.entries[PLANNER_TODAY_KEY].text, 'Dos');
   assert.equal(cleared.entries.para_hoy_2, undefined);
+});
+
+test('deletePlannerEntry removes timed, tomorrow, yesterday, and compacts extra Para hoy rows', () => {
+  const entries = {
+    [PLANNER_TODAY_KEY]: { text: 'Uno', done: false },
+    para_hoy_2: { text: 'Dos', done: false, mode: 'focus' as const },
+    '09:00': { text: 'Reunión', done: true, mode: 'personas' as const, note: 'Zoom' },
+    ayer_1: { text: 'Ayer pendiente', done: false },
+    [PLANNER_TOMORROW_KEY]: { text: 'Mañana tarea', done: false },
+  };
+
+  let next = deletePlannerEntry(entries, '09:00');
+  assert.equal(next['09:00'], undefined);
+
+  next = deletePlannerEntry(next, 'ayer_1');
+  assert.equal(next.ayer_1, undefined);
+
+  next = deletePlannerEntry(next, PLANNER_TOMORROW_KEY);
+  assert.equal(next[PLANNER_TOMORROW_KEY], undefined);
+
+  next = deletePlannerEntry(next, PLANNER_TODAY_KEY);
+  assert.equal(next[PLANNER_TODAY_KEY].text, 'Dos');
+  assert.equal(next.para_hoy_2, undefined);
+
+  // Deleting nonexistent key returns same reference
+  assert.equal(deletePlannerEntry(next, '14:00'), next);
 });
 
 

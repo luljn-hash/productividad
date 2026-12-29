@@ -86,6 +86,7 @@ import {
   PlannerEntries,
   clearPlannerSlotAfterReschedule,
   computePlannerEnergySummary,
+  deletePlannerEntry,
   duplicatePlannerSlotAndPush,
   ensureExtraTodayPlannerSlot,
   generateHalfHourSlots,
@@ -4096,6 +4097,12 @@ export default function App() {
               onChangeText={handlePlannerChangeText}
               onChangeNote={handlePlannerChangeNote}
               onToggleDone={handlePlannerToggleDone}
+              onDeleteEntry={(slotKey) => {
+                const existed = slotKey in plannerEntries;
+                if (!existed) return;
+                setPlannerEntries((prev) => deletePlannerEntry(prev, slotKey));
+                showToast('Actividad borrada del planeador.');
+              }}
               onChangeMode={(slotKey, mode) =>
                 setPlannerEntries((prev) => {
                   const existing = prev[slotKey] ?? { text: '', done: false };
