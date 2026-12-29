@@ -1214,6 +1214,159 @@ export function collectTasksForDate(
   return Array.from(byNormalized.values());
 }
 
+/**
+ * Picks the best default matrix group for a task's energy mode so sending an
+ * hourly task to tomorrow or a calendar date lands in the most natural area
+ * without forcing extra clicks.
+ */
+export function findDefaultMatrixGroupForMode(
+  matrix: MonthlyMatrixState,
+  mode?: PlannerEnergyMode
+): string | null {
+  if (matrix.groups.length === 0) return null;
+  if (mode === 'focus') {
+    const match = matrix.groups.find(
+      (g) =>
+        g.id === 'grp-focus' ||
+        g.label.toLowerCase().includes('enfoque') ||
+        g.label.toLowerCase().includes('focus')
+    );
+    if (match) return match.id;
+  }
+  if (mode === 'habitos') {
+    const match = matrix.groups.find(
+      (g) =>
+        g.label.toLowerCase().includes('hábito') ||
+        g.label.toLowerCase().includes('habito') ||
+        g.label.toLowerCase().includes('personal')
+    );
+    if (match) return match.id;
+  }
+  if (mode === 'urgente') {
+    const match = matrix.groups.find(
+      (g) =>
+        g.id === 'grp-key' ||
+        g.label.toLowerCase().includes('clave') ||
+        g.label.toLowerCase().includes('urgent')
+    );
+    if (match) return match.id;
+  }
+  return matrix.groups[0].id;
+}
+
+export interface ScheduleTaskOnDateResult {
+  state: PeriodPlannerState;
+  addedToByDate: boolean;
+  addedToMatrix: boolean;
+  matrixGroupId: string | null;
+  matrixGroupLabel: string | null;
+}
+
+/**
+ * Schedules a task onto a specific YYYY-MM-DD date inside byDate (for Weekly &
+ * Calendar views) AND optionally reflects it directly inside the Monthly Matrix
+ * Planner column for that date, avoiding case-insensitive duplicates and
+ * preserving the matrix spacer-row invariant.
+ */
+export function scheduleTaskOnDateAndMatrix(
+  state: PeriodPlannerState,
+  input: {
+    dateKey: string;
+    text: string;
+    mode?: PlannerEnergyMode;
+    groupId?: string | null;
+    syncToMatrix?: boolean;
+  }
+): ScheduleTaskOnDateResult {
+  const { dateKey, mode, groupId, syncToMatrix = true } = input;
+  const trimmed = input.text.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !trimmed) {
+    return {
+      state,
+      addedToByDate: false,
+      addedToMatrix: false,
+      matrixGroupId: null,
+      matrixGroupLabel: null,
+    };
+  }
+
+  const normalized = trimmed.toLowerCase();
+  let nextState = state;
+  let addedToByDate = false;
+
+  const existingDateTasks = nextState.byDate[dateKey] ?? [];
+  const existingIdx = existingDateTasks.findIndex(
+    (item) => item.text.trim().toLowerCase() === normalized
+  );
+  if (existingIdx === -1) {
+    nextState = addTaskForDate(nextState, dateKey, trimmed, undefined, mode);
+    addedToByDate = true;
+  } else if (mode && !existingDateTasks[existingIdx].mode) {
+    nextState = setTaskModeForDate(
+      nextState,
+      dateKey,
+      existingDateTasks[existingIdx].id,
+      mode
+    );
+  }
+
+  let addedToMatrix = false;
+  let matrixGroupId: string | null = null;
+  let matrixGroupLabel: string | null = null;
+
+  if (syncToMatrix) {
+    const matrix = getEffectiveMatrix(nextState);
+    const chosenGroupId =
+      groupId && matrix.groups.some((g) => g.id === groupId)
+        ? groupId
+        : findDefaultMatrixGroupForMode(matrix, mode);
+    const targetGroup = chosenGroupId
+      ? matrix.groups.find((g) => g.id === chosenGroupId)
+      : undefined;
+
+    if (targetGroup) {
+      matrixGroupId = targetGroup.id;
+      matrixGroupLabel = targetGroup.label;
+
+      // Avoid duplicating the same text on the exact same date across any matrix group
+      const alreadyInMatrixDate = matrix.groups.some((g) =>
+        g.rows.some(
+          (r) => (r.cells[dateKey] ?? '').trim().toLowerCase() === normalized
+        )
+      );
+
+      if (!alreadyInMatrixDate) {
+        const targetRow =
+          targetGroup.rows.find(
+            (r) => !isMatrixRowEmpty(r) && !(r.cells[dateKey] ?? '').trim()
+          ) ??
+          targetGroup.rows.find((r) => isMatrixRowEmpty(r)) ??
+          targetGroup.rows[targetGroup.rows.length - 1];
+
+        if (targetRow) {
+          nextState = setMatrixCellValue(
+            nextState,
+            targetGroup.id,
+            targetRow.id,
+            dateKey,
+            trimmed,
+            mode ? { mode } : undefined
+          );
+          addedToMatrix = true;
+        }
+      }
+    }
+  }
+
+  return {
+    state: nextState,
+    addedToByDate,
+    addedToMatrix,
+    matrixGroupId,
+    matrixGroupLabel,
+  };
+}
+
 export function setPreferredMonthlyView(
   state: PeriodPlannerState,
   view: MonthlyViewMode

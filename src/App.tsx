@@ -84,6 +84,7 @@ import {
 import {
   PLANNER_MODE_META,
   PlannerEntries,
+  clearPlannerSlotAfterReschedule,
   computePlannerEnergySummary,
   duplicatePlannerSlotAndPush,
   ensureExtraTodayPlannerSlot,
@@ -91,6 +92,7 @@ import {
   getActivePlannerBlock,
   getTimeOverrideMinutesFromSearch,
   isSpecialPlannerKey,
+  movePlannerSlotToTomorrow,
   parsePlannerEnergyMode,
   pickNextEasyPlannerTask,
   pushPlannerForward30Min,
@@ -181,7 +183,9 @@ import {
   sanitizeDialogueRows,
 } from './utils/dialogueTable';
 import {
+  MONTH_LABELS_ES,
   PeriodPlannerState,
+  addDays,
   addMatrixBacklogItem,
   addMatrixGroup,
   addMatrixRow,
@@ -191,10 +195,12 @@ import {
   collectTasksForDate,
   createEmptyPeriodPlannerState,
   flattenMatrixBacklogsForSheet,
+  formatLocalDateKey,
   getEffectiveMatrix,
   moveMatrixCell,
   moveMatrixGroup,
   moveMatrixRow,
+  parseLocalDateKey,
   placeMatrixBacklogItemInCell,
   removeMatrixBacklogItem,
   removeMatrixGroup,
@@ -202,6 +208,7 @@ import {
   removeMonthPriority,
   removeTaskForDate,
   sanitizePeriodPlannerState,
+  scheduleTaskOnDateAndMatrix,
   setDailyObjective,
   setMatrixCellMode,
   setMatrixCellValue,
@@ -3924,6 +3931,117 @@ export default function App() {
               onAddTodaySlot={() =>
                 setPlannerEntries((prev) => ensureExtraTodayPlannerSlot(prev).entries)
               }
+              matrixGroups={getEffectiveMatrix(periodPlanner).groups.map((g) => ({
+                id: g.id,
+                emoji: g.emoji,
+                label: g.label,
+              }))}
+              onSendToTomorrow={(slotKey, options) => {
+                const todayKey = getLocalDateKey();
+                const tomorrowKey = formatLocalDateKey(
+                  addDays(parseLocalDateKey(todayKey), 1)
+                );
+                const movedRes = movePlannerSlotToTomorrow(plannerEntries, slotKey);
+                if (!movedRes.moved) return;
+                const syncToMatrix = options?.syncToMatrix ?? true;
+                const matrixRes = scheduleTaskOnDateAndMatrix(periodPlanner, {
+                  dateKey: tomorrowKey,
+                  text: movedRes.moved.text,
+                  mode: movedRes.moved.mode,
+                  groupId: options?.groupId ?? null,
+                  syncToMatrix,
+                });
+                setPlannerEntries(movedRes.entries);
+                setPeriodPlanner(matrixRes.state);
+                if (syncToMatrix && matrixRes.matrixGroupLabel) {
+                  showToast(
+                    matrixRes.addedToMatrix
+                      ? `Enviada a Mañana y reflejada en Matriz (${matrixRes.matrixGroupLabel}).`
+                      : `Enviada a Mañana (ya estaba en Matriz para mañana).`
+                  );
+                } else {
+                  showToast('Enviada a Mañana y al calendario.');
+                }
+              }}
+              onSendToDate={(slotKey, targetDateKey, options) => {
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDateKey)) return;
+                const todayKey = getLocalDateKey();
+                const tomorrowKey = formatLocalDateKey(
+                  addDays(parseLocalDateKey(todayKey), 1)
+                );
+                const sourceEntry = plannerEntries[slotKey];
+                if (!sourceEntry || !sourceEntry.text.trim()) return;
+
+                if (targetDateKey === tomorrowKey) {
+                  const movedRes = movePlannerSlotToTomorrow(plannerEntries, slotKey);
+                  if (!movedRes.moved) return;
+                  const matrixRes = scheduleTaskOnDateAndMatrix(periodPlanner, {
+                    dateKey: tomorrowKey,
+                    text: movedRes.moved.text,
+                    mode: movedRes.moved.mode,
+                    groupId: options.groupId,
+                    syncToMatrix: options.syncToMatrix,
+                  });
+                  setPlannerEntries(movedRes.entries);
+                  setPeriodPlanner(matrixRes.state);
+                  if (options.syncToMatrix && matrixRes.matrixGroupLabel) {
+                    showToast(
+                      matrixRes.addedToMatrix
+                        ? `Enviada a Mañana y reflejada en Matriz (${matrixRes.matrixGroupLabel}).`
+                        : 'Enviada a Mañana (ya estaba en Matriz para mañana).'
+                    );
+                  } else {
+                    showToast('Enviada a Mañana y al calendario.');
+                  }
+                  return;
+                }
+
+                const parsedTarget = parseLocalDateKey(targetDateKey);
+                const friendlyDate = `${parsedTarget.getDate()} de ${MONTH_LABELS_ES[parsedTarget.getMonth()].toLowerCase()}`;
+
+                if (targetDateKey > todayKey) {
+                  const cleared = clearPlannerSlotAfterReschedule(plannerEntries, slotKey);
+                  if (!cleared.removed) return;
+                  const matrixRes = scheduleTaskOnDateAndMatrix(periodPlanner, {
+                    dateKey: targetDateKey,
+                    text: cleared.removed.text,
+                    mode: cleared.removed.mode,
+                    groupId: options.groupId,
+                    syncToMatrix: options.syncToMatrix,
+                  });
+                  setPlannerEntries(cleared.entries);
+                  setPeriodPlanner(matrixRes.state);
+                  if (options.syncToMatrix && matrixRes.matrixGroupLabel) {
+                    showToast(
+                      matrixRes.addedToMatrix
+                        ? `Enviada al ${friendlyDate} y reflejada en Matriz (${matrixRes.matrixGroupLabel}).`
+                        : `Enviada al ${friendlyDate} (ya estaba en Matriz).`
+                    );
+                  } else {
+                    showToast(`Enviada al ${friendlyDate} en el calendario.`);
+                  }
+                  return;
+                }
+
+                // Today or past date: reflect in matrix/calendar without erasing today's hourly block
+                const matrixRes = scheduleTaskOnDateAndMatrix(periodPlanner, {
+                  dateKey: targetDateKey,
+                  text: sourceEntry.text.trim(),
+                  mode: sourceEntry.mode,
+                  groupId: options.groupId,
+                  syncToMatrix: options.syncToMatrix,
+                });
+                setPeriodPlanner(matrixRes.state);
+                if (options.syncToMatrix && matrixRes.matrixGroupLabel) {
+                  showToast(
+                    matrixRes.addedToMatrix
+                      ? `Reflejada el ${friendlyDate} en Matriz (${matrixRes.matrixGroupLabel}).`
+                      : `Esa tarea ya estaba el ${friendlyDate} en Matriz.`
+                  );
+                } else {
+                  showToast(`Guardada el ${friendlyDate} en el calendario.`);
+                }
+              }}
               onApplyRecurringToday={() => {
                 const res = applyRecurringTasksToPlanner(
                   plannerEntries,

@@ -1,6 +1,8 @@
 import { DragEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
+  ArrowRight,
+  CalendarDays,
   Check,
   CopyPlus,
   GripVertical,
@@ -44,6 +46,47 @@ import {
   formatRecurringDaysLabel,
   isRecurringTaskExpired,
 } from '../utils/recurringTasks';
+import {
+  addDays,
+  formatLocalDateKey,
+  getMondayOfWeek,
+  parseLocalDateKey,
+} from '../utils/periodPlanner';
+
+function pickDefaultMatrixAreaId(
+  groups: ReadonlyArray<{ id: string; emoji: string; label: string }>,
+  mode?: PlannerEnergyMode
+): string {
+  if (groups.length === 0) return '';
+  if (mode === 'focus') {
+    const match = groups.find(
+      (g) =>
+        g.id === 'grp-focus' ||
+        g.label.toLowerCase().includes('enfoque') ||
+        g.label.toLowerCase().includes('focus')
+    );
+    if (match) return match.id;
+  }
+  if (mode === 'habitos') {
+    const match = groups.find(
+      (g) =>
+        g.label.toLowerCase().includes('hábito') ||
+        g.label.toLowerCase().includes('habito') ||
+        g.label.toLowerCase().includes('personal')
+    );
+    if (match) return match.id;
+  }
+  if (mode === 'urgente') {
+    const match = groups.find(
+      (g) =>
+        g.id === 'grp-key' ||
+        g.label.toLowerCase().includes('clave') ||
+        g.label.toLowerCase().includes('urgent')
+    );
+    if (match) return match.id;
+  }
+  return groups[0].id;
+}
 
 interface DayPlannerProps {
   entries: PlannerEntries;
@@ -89,6 +132,16 @@ interface DayPlannerProps {
   onRemoveRecurringTask?: (id: string) => void;
   onApplyRecurringToday?: () => void;
   onAddTodaySlot?: () => void;
+  matrixGroups?: ReadonlyArray<{ id: string; emoji: string; label: string }>;
+  onSendToTomorrow?: (
+    slotKey: string,
+    options?: { groupId?: string | null; syncToMatrix?: boolean }
+  ) => void;
+  onSendToDate?: (
+    slotKey: string,
+    targetDateKey: string,
+    options: { groupId: string | null; syncToMatrix: boolean }
+  ) => void;
 }
 
 export function DayPlanner({
@@ -118,11 +171,17 @@ export function DayPlanner({
   onRemoveRecurringTask,
   onApplyRecurringToday,
   onAddTodaySlot,
+  matrixGroups = [],
+  onSendToTomorrow,
+  onSendToDate,
 }: DayPlannerProps) {
   const [showFullDay, setShowFullDay] = useState(false);
   const [showAllModesMenu, setShowAllModesMenu] = useState(false);
   const [openRowMenuKey, setOpenRowMenuKey] = useState<string | null>(null);
   const [openNoteKey, setOpenNoteKey] = useState<string | null>(null);
+  const [openScheduleKey, setOpenScheduleKey] = useState<string | null>(null);
+  const [scheduleDateDraft, setScheduleDateDraft] = useState('');
+  const [scheduleAreaDraft, setScheduleAreaDraft] = useState('');
   const [editingModeKey, setEditingModeKey] = useState<string | null>(null);
   const [activeFocusDrawerMode, setActiveFocusDrawerMode] =
     useState<PlannerEnergyMode | null>(null);
@@ -194,20 +253,48 @@ export function DayPlanner({
     container.scrollTop = Math.max(0, offset);
   }, [currentSlotKey, slots]);
 
-  // Close individual row menu, note drawer, focus drawer, or expanded mode switch on Escape
+  const quickScheduleDates = useMemo(() => {
+    const base = todayKey ? parseLocalDateKey(todayKey) : new Date();
+    const tomorrow = formatLocalDateKey(addDays(base, 1));
+    const inTwoDays = formatLocalDateKey(addDays(base, 2));
+    const nextMonday = formatLocalDateKey(addDays(getMondayOfWeek(base), 7));
+    return { tomorrow, inTwoDays, nextMonday };
+  }, [todayKey]);
+
+  const openScheduleDrawerForRow = (rowKey: string, mode?: PlannerEnergyMode) => {
+    setOpenScheduleKey((prev) => {
+      if (prev === rowKey) return null;
+      setOpenNoteKey(null);
+      setOpenRowMenuKey(null);
+      setScheduleDateDraft(quickScheduleDates.tomorrow);
+      setScheduleAreaDraft(pickDefaultMatrixAreaId(matrixGroups, mode));
+      return rowKey;
+    });
+  };
+
+  // Close individual row menu, note drawer, schedule drawer, focus drawer, or expanded mode switch on Escape
   useEffect(() => {
-    if (!openRowMenuKey && !openNoteKey && !editingModeKey && !activeFocusDrawerMode) return;
+    if (
+      !openRowMenuKey &&
+      !openNoteKey &&
+      !openScheduleKey &&
+      !editingModeKey &&
+      !activeFocusDrawerMode
+    ) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setOpenRowMenuKey(null);
         setOpenNoteKey(null);
+        setOpenScheduleKey(null);
         setEditingModeKey(null);
         setActiveFocusDrawerMode(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [openRowMenuKey, openNoteKey, editingModeKey, activeFocusDrawerMode]);
+  }, [openRowMenuKey, openNoteKey, openScheduleKey, editingModeKey, activeFocusDrawerMode]);
 
   const drawerTasks = useMemo(() => {
     if (!activeFocusDrawerMode) return [];
@@ -302,7 +389,11 @@ export function DayPlanner({
     const hasText = entry.text.trim().length > 0;
     const hasNote = Boolean(entry.note && entry.note.trim().length > 0);
     const isNoteOpen = openNoteKey === rowKey;
+    const isScheduleOpen = openScheduleKey === rowKey;
     const isSpecial = options?.isSpecial;
+    const canSchedule = Boolean(
+      hasText && isSpecial !== 'tomorrow' && (onSendToTomorrow || onSendToDate)
+    );
     const canDuplicate = Boolean(
       isSpecial !== 'tomorrow' && isSpecial !== 'yesterday' && (hasText || entry.mode)
     );
@@ -531,9 +622,10 @@ export function DayPlanner({
             <button
               type="button"
               data-testid={`planner-note-btn-${rowKey}`}
-              onClick={() =>
-                setOpenNoteKey((prev) => (prev === rowKey ? null : rowKey))
-              }
+              onClick={() => {
+                setOpenScheduleKey(null);
+                setOpenNoteKey((prev) => (prev === rowKey ? null : rowKey));
+              }}
               aria-expanded={isNoteOpen}
               aria-label={
                 hasNote
@@ -553,6 +645,24 @@ export function DayPlanner({
                 fillOpacity={hasNote ? 0.18 : 0}
                 aria-hidden="true"
               />
+            </button>
+          ) : null}
+
+          {canSchedule ? (
+            <button
+              type="button"
+              data-testid={`planner-schedule-btn-${rowKey}`}
+              onClick={() => openScheduleDrawerForRow(rowKey, entry.mode)}
+              aria-expanded={isScheduleOpen}
+              aria-label={`Enviar tarea de ${label} a mañana o elegir fecha`}
+              title="Enviar a mañana o a una fecha (refleja en Matriz)"
+              className={`min-h-[24px] w-6 inline-flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
+                isScheduleOpen
+                  ? 'border-[#C9D9CE] bg-[#ECF2EE] text-[#2F4A39]'
+                  : 'border-transparent text-[#8A8F8B] hover:text-[#2D312E] hover:bg-black/5'
+              }`}
+            >
+              <CalendarDays className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             </button>
           ) : null}
 
@@ -616,6 +726,132 @@ export function DayPlanner({
               className="w-full resize-y rounded-lg border border-[#E2DDD2] bg-[#FAF8F4] px-2.5 py-1.5 text-xs text-[#2D312E] placeholder:text-[#A39E93] focus:outline-none focus:bg-white focus:ring-1 focus:ring-[#6B8E78]"
             />
           </div>
+        ) : null}
+
+        {/* Expandable schedule / send-to-tomorrow & calendar drawer */}
+        {isScheduleOpen && canSchedule ? (
+          <form
+            data-testid={`planner-schedule-drawer-${rowKey}`}
+            onDragStart={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const chosenDate = scheduleDateDraft || quickScheduleDates.tomorrow;
+              if (!chosenDate) return;
+              const syncToMatrix = scheduleAreaDraft !== '';
+              const groupId = syncToMatrix ? scheduleAreaDraft : null;
+              if (onSendToDate) {
+                onSendToDate(rowKey, chosenDate, { groupId, syncToMatrix });
+              } else if (
+                onSendToTomorrow &&
+                chosenDate === quickScheduleDates.tomorrow
+              ) {
+                onSendToTomorrow(rowKey, { groupId, syncToMatrix });
+              }
+              setOpenScheduleKey(null);
+            }}
+            className="mt-1.5 ml-[42px] mr-1 rounded-xl border border-[#C9D9CE] bg-white/95 p-2.5 space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-[#2F4A39]">
+                <CalendarDays className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Enviar tarea · {label}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenScheduleKey(null)}
+                className="text-[10px] font-medium text-[#587864] hover:text-[#2D312E] cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onSendToTomorrow ? (
+                <button
+                  type="button"
+                  data-testid={`planner-quick-tomorrow-${rowKey}`}
+                  onClick={() => {
+                    const syncToMatrix = scheduleAreaDraft !== '';
+                    onSendToTomorrow(rowKey, {
+                      groupId: syncToMatrix ? scheduleAreaDraft : null,
+                      syncToMatrix,
+                    });
+                    setOpenScheduleKey(null);
+                  }}
+                  className="min-h-[28px] inline-flex items-center gap-1 rounded-full bg-[#6B8E78] hover:bg-[#587864] px-2.5 text-[10.5px] font-medium text-white transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <span>A mañana</span>
+                  <ArrowRight className="w-3 h-3 shrink-0" aria-hidden="true" />
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={() => setScheduleDateDraft(quickScheduleDates.inTwoDays)}
+                className={`min-h-[28px] rounded-full border px-2.5 text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  scheduleDateDraft === quickScheduleDates.inTwoDays
+                    ? 'border-[#6B8E78] bg-[#ECF2EE] text-[#2F4A39]'
+                    : 'border-[#DFD8C8] bg-[#FAF8F4] hover:bg-[#EFECE4] text-[#4B514D]'
+                }`}
+              >
+                Pasado mañana
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setScheduleDateDraft(quickScheduleDates.nextMonday)}
+                className={`min-h-[28px] rounded-full border px-2.5 text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  scheduleDateDraft === quickScheduleDates.nextMonday
+                    ? 'border-[#6B8E78] bg-[#ECF2EE] text-[#2F4A39]'
+                    : 'border-[#DFD8C8] bg-[#FAF8F4] hover:bg-[#EFECE4] text-[#4B514D]'
+                }`}
+              >
+                Próx. lunes
+              </button>
+            </div>
+
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+              <input
+                type="date"
+                data-testid={`planner-schedule-date-${rowKey}`}
+                aria-label={`Fecha para mover la tarea de ${label}`}
+                value={scheduleDateDraft}
+                onChange={(e) => setScheduleDateDraft(e.target.value)}
+                onDragStart={(e) => e.stopPropagation()}
+                className="min-h-[30px] rounded-lg border border-[#DFD8C8] bg-[#FAF8F4] px-2 text-[11px] text-[#2D312E] focus:outline-none focus:bg-white focus:ring-1 focus:ring-[#6B8E78] flex-1 min-w-[130px]"
+              />
+              {matrixGroups.length > 0 ? (
+                <select
+                  data-testid={`planner-schedule-area-${rowKey}`}
+                  aria-label="Área en matriz mensual"
+                  value={scheduleAreaDraft}
+                  onChange={(e) => setScheduleAreaDraft(e.target.value)}
+                  className="min-h-[30px] rounded-lg border border-[#DFD8C8] bg-[#FAF8F4] px-2 text-[11px] text-[#2D312E] focus:outline-none focus:bg-white focus:ring-1 focus:ring-[#6B8E78] cursor-pointer flex-1 min-w-[130px]"
+                >
+                  {matrixGroups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.emoji} {g.label}
+                    </option>
+                  ))}
+                  <option value="">Solo calendario (sin matriz)</option>
+                </select>
+              ) : null}
+              <button
+                type="submit"
+                data-testid={`planner-schedule-submit-${rowKey}`}
+                disabled={!scheduleDateDraft}
+                className="min-h-[30px] rounded-full bg-[#2D312E] hover:bg-[#1F2220] disabled:opacity-40 px-3 text-[11px] font-medium text-[#F7F5F0] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Enviar
+              </button>
+            </div>
+
+            <p className="text-[10px] text-[#757C77]">
+              {scheduleAreaDraft !== ''
+                ? 'Se reflejará en la columna de esa fecha en Matriz mensual y en el calendario.'
+                : 'Se guardará solo en el calendario y vista semanal.'}
+            </p>
+          </form>
         ) : null}
 
         {/* Full labeled 5-category switch (shown when clicking a collapsed pill or toggling Modos) */}
@@ -771,6 +1007,39 @@ export function DayPlanner({
                   );
                 })}
               </div>
+            ) : null}
+
+            {canSchedule && onSendToTomorrow ? (
+              <button
+                type="button"
+                data-testid={`planner-send-tomorrow-${rowKey}`}
+                onClick={() => {
+                  const defaultArea = pickDefaultMatrixAreaId(matrixGroups, entry.mode);
+                  onSendToTomorrow(rowKey, {
+                    groupId: defaultArea || null,
+                    syncToMatrix: defaultArea !== '',
+                  });
+                  setOpenRowMenuKey(null);
+                }}
+                title="Enviar esta tarea a Mañana y reflejar en Matriz mensual"
+                className="min-h-[26px] inline-flex items-center gap-1 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-2 text-[10px] font-medium text-[#2F4A39] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Mañana</span>
+                <ArrowRight className="w-3 h-3 shrink-0" aria-hidden="true" />
+              </button>
+            ) : null}
+
+            {canSchedule ? (
+              <button
+                type="button"
+                data-testid={`planner-open-calendar-${rowKey}`}
+                onClick={() => openScheduleDrawerForRow(rowKey, entry.mode)}
+                title="Elegir fecha en el calendario y área de la Matriz"
+                className="min-h-[26px] inline-flex items-center gap-1 rounded-full border border-[#DFD8C8] bg-white/80 hover:bg-[#EFECE4] px-2 text-[10px] font-medium text-[#2D312E] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <CalendarDays className="w-3 h-3 shrink-0" aria-hidden="true" />
+                <span>Fecha…</span>
+              </button>
             ) : null}
 
             {hasText ? (

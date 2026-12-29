@@ -9,9 +9,11 @@ import {
   applySheetAreaTaskRowsToMatrix,
   collectTasksForDate,
   createEmptyPeriodPlannerState,
+  findDefaultMatrixGroupForMode,
   flattenMatrixBacklogsForSheet,
   formatMonthSpanTitle,
   formatWeekRangeTitle,
+  scheduleTaskOnDateAndMatrix,
   getDaysInMonthDescriptors,
   getMonthCalendarCells,
   getMondayOfWeek,
@@ -451,4 +453,63 @@ test('area backlog CRUD, envío a celda con etiqueta y mapeo ida/vuelta con Shee
   const afterRemove = removeMatrixBacklogItem(reapplied, 'grp-focus', 'bl-2');
   assert.equal(afterRemove.matrix!.groups[0].backlog?.length, 1);
 });
+
+test('scheduleTaskOnDateAndMatrix reflects task in byDate and matrix without duplicates and preserves spacer invariant', () => {
+  let state = createEmptyPeriodPlannerState();
+  assert.equal(findDefaultMatrixGroupForMode(state.matrix!, 'focus'), 'grp-focus');
+  assert.equal(findDefaultMatrixGroupForMode(state.matrix!, 'urgente'), 'grp-key');
+
+  // Schedule with mode focus -> lands in Enfoque + byDate
+  const res1 = scheduleTaskOnDateAndMatrix(state, {
+    dateKey: '2026-12-30',
+    text: 'Escribir reporte trimestral',
+    mode: 'focus',
+  });
+  assert.equal(res1.addedToByDate, true);
+  assert.equal(res1.addedToMatrix, true);
+  assert.equal(res1.matrixGroupId, 'grp-focus');
+  assert.equal(res1.state.byDate['2026-12-30']?.[0].text, 'Escribir reporte trimestral');
+  assert.equal(res1.state.byDate['2026-12-30']?.[0].mode, 'focus');
+
+  const focusGroup = res1.state.matrix!.groups.find((g) => g.id === 'grp-focus')!;
+  assert.equal(focusGroup.rows[0].cells['2026-12-30'], 'Escribir reporte trimestral');
+  assert.equal(focusGroup.rows[0].cellModes?.['2026-12-30'], 'focus');
+  // Spacer row invariant maintained
+  assert.equal(isMatrixRowEmpty(focusGroup.rows[focusGroup.rows.length - 1]), true);
+
+  // Re-scheduling same task (different case) does not duplicate
+  const resDup = scheduleTaskOnDateAndMatrix(res1.state, {
+    dateKey: '2026-12-30',
+    text: 'escribir reporte trimestral',
+    mode: 'focus',
+    groupId: 'grp-home',
+  });
+  assert.equal(resDup.addedToByDate, false);
+  assert.equal(resDup.addedToMatrix, false);
+  assert.equal(resDup.state.byDate['2026-12-30']?.length, 1);
+
+  // Scheduling explicitly into Casa with syncToMatrix: true places it there
+  const resHome = scheduleTaskOnDateAndMatrix(res1.state, {
+    dateKey: '2026-12-31',
+    text: 'Comprar despensa',
+    groupId: 'grp-home',
+    mode: 'facil',
+  });
+  assert.equal(resHome.addedToMatrix, true);
+  assert.equal(resHome.matrixGroupId, 'grp-home');
+  const homeGroup = resHome.state.matrix!.groups.find((g) => g.id === 'grp-home')!;
+  assert.equal(homeGroup.rows[0].cells['2026-12-31'], 'Comprar despensa');
+  assert.equal(homeGroup.rows[0].cellModes?.['2026-12-31'], 'facil');
+
+  // syncToMatrix: false updates only byDate (calendar/weekly)
+  const resCalOnly = scheduleTaskOnDateAndMatrix(resHome.state, {
+    dateKey: '2027-01-02',
+    text: 'Llamar dentista',
+    syncToMatrix: false,
+  });
+  assert.equal(resCalOnly.addedToByDate, true);
+  assert.equal(resCalOnly.addedToMatrix, false);
+  assert.equal(resCalOnly.state.byDate['2027-01-02']?.[0].text, 'Llamar dentista');
+});
+
 

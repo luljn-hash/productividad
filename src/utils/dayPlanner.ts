@@ -623,6 +623,73 @@ export function duplicatePlannerSlotAndPush(
   };
 }
 
+/**
+ * Explicitly moves a task from any slot (timed, Para hoy, or Ayer) to the pinned
+ * "Mañana" row, preserving text, mode, and note. Unlike automatic overflow, this
+ * honors explicit user intent even if the entry was originally created from a
+ * recurring task template. Extra empty "Para hoy" slots collapse automatically.
+ */
+export function movePlannerSlotToTomorrow(
+  entries: PlannerEntries,
+  sourceKey: string
+): { entries: PlannerEntries; moved: PlannerEntry | null } {
+  if (sourceKey === PLANNER_TOMORROW_KEY) {
+    return { entries, moved: null };
+  }
+  const sourceEntry = entries[sourceKey];
+  if (!sourceEntry || sourceEntry.text.trim().length === 0) {
+    return { entries, moved: null };
+  }
+
+  const cleanEntry: PlannerEntry = {
+    text: sourceEntry.text.trim(),
+    done: false,
+    ...(sourceEntry.mode ? { mode: sourceEntry.mode } : {}),
+    ...(sourceEntry.note?.trim() ? { note: sourceEntry.note.trim() } : {}),
+  };
+
+  const next: PlannerEntries = { ...entries };
+  delete next[sourceKey];
+  appendOverflowToTomorrow(next, cleanEntry);
+  const finalEntries = isTodayPlannerKey(sourceKey)
+    ? compactTodayPlannerEntries(next)
+    : next;
+
+  return { entries: finalEntries, moved: cleanEntry };
+}
+
+/**
+ * Clears a planner slot after explicitly scheduling its task on a future
+ * calendar date (beyond tomorrow), returning the cleaned task payload.
+ */
+export function clearPlannerSlotAfterReschedule(
+  entries: PlannerEntries,
+  sourceKey: string
+): { entries: PlannerEntries; removed: PlannerEntry | null } {
+  if (sourceKey === PLANNER_TOMORROW_KEY) {
+    return { entries, removed: null };
+  }
+  const sourceEntry = entries[sourceKey];
+  if (!sourceEntry || sourceEntry.text.trim().length === 0) {
+    return { entries, removed: null };
+  }
+
+  const removed: PlannerEntry = {
+    text: sourceEntry.text.trim(),
+    done: false,
+    ...(sourceEntry.mode ? { mode: sourceEntry.mode } : {}),
+    ...(sourceEntry.note?.trim() ? { note: sourceEntry.note.trim() } : {}),
+  };
+
+  const next: PlannerEntries = { ...entries };
+  delete next[sourceKey];
+  const finalEntries = isTodayPlannerKey(sourceKey)
+    ? compactTodayPlannerEntries(next)
+    : next;
+
+  return { entries: finalEntries, removed };
+}
+
 export function rolloverPlannerForNewDay(
   entries: PlannerEntries,
   recurringTaskTexts?: ReadonlyArray<string>

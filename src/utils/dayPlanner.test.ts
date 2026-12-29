@@ -4,6 +4,7 @@ import {
   EVENING_REMINDER_MESSAGE,
   PLANNER_TODAY_KEY,
   PLANNER_TOMORROW_KEY,
+  clearPlannerSlotAfterReschedule,
   computePlannerEnergySummary,
   countPlannerEntries,
   duplicatePlannerSlotAndPush,
@@ -19,6 +20,7 @@ import {
   getYesterdayPlannerKeys,
   isSpecialPlannerKey,
   isYesterdayPlannerKey,
+  movePlannerSlotToTomorrow,
   parsePlannerEnergyMode,
   pickNextEasyPlannerTask,
   pushPlannerForward30Min,
@@ -480,4 +482,60 @@ test('task notes are preserved on export, duplicate, push overflow, and rollover
   assert.equal(rolled[PLANNER_TODAY_KEY].note, 'Tamaño A5 punteada');
   assert.equal(rolled['ayer_1'].note, 'Revisar métricas Q4');
 });
+
+test('movePlannerSlotToTomorrow moves entry preserving mode/note, merges cleanly, and honors recurring tasks', () => {
+  const entries = {
+    [PLANNER_TODAY_KEY]: { text: 'Primera de hoy', done: false, mode: 'facil' as const },
+    para_hoy_2: {
+      text: 'Segunda de hoy',
+      done: false,
+      mode: 'focus' as const,
+      note: 'Llevar borrador',
+    },
+    '10:00': {
+      text: 'Revisar correos',
+      done: false,
+      mode: 'urgente' as const,
+      recurring: true,
+      note: 'Inbox cero',
+    },
+  };
+
+  // Moving para_hoy_2 collapses extra para_hoy slot cleanly
+  const move1 = movePlannerSlotToTomorrow(entries, 'para_hoy_2');
+  assert.equal(move1.moved?.text, 'Segunda de hoy');
+  assert.equal(move1.entries.para_hoy_2, undefined);
+  assert.equal(move1.entries[PLANNER_TOMORROW_KEY].text, 'Segunda de hoy');
+  assert.equal(move1.entries[PLANNER_TOMORROW_KEY].mode, 'focus');
+  assert.equal(move1.entries[PLANNER_TOMORROW_KEY].note, 'Llevar borrador');
+
+  // Moving a recurring instance explicitly still sends it to Mañana and appends cleanly
+  const move2 = movePlannerSlotToTomorrow(move1.entries, '10:00');
+  assert.equal(move2.moved?.text, 'Revisar correos');
+  assert.equal(move2.entries['10:00'], undefined);
+  assert.equal(
+    move2.entries[PLANNER_TOMORROW_KEY].text,
+    'Segunda de hoy · Revisar correos'
+  );
+  assert.equal(
+    move2.entries[PLANNER_TOMORROW_KEY].note,
+    'Llevar borrador\nInbox cero'
+  );
+
+  // Moving from Mañana itself or empty slot is a no-op
+  assert.equal(movePlannerSlotToTomorrow(move2.entries, PLANNER_TOMORROW_KEY).moved, null);
+  assert.equal(movePlannerSlotToTomorrow(move2.entries, '11:00').moved, null);
+});
+
+test('clearPlannerSlotAfterReschedule clears slot and compacts extra Para hoy rows', () => {
+  const entries = {
+    [PLANNER_TODAY_KEY]: { text: 'Uno', done: false },
+    para_hoy_2: { text: 'Dos', done: true, mode: 're' as const, note: 'Nota dos' },
+  };
+  const cleared = clearPlannerSlotAfterReschedule(entries, PLANNER_TODAY_KEY);
+  assert.equal(cleared.removed?.text, 'Uno');
+  assert.equal(cleared.entries[PLANNER_TODAY_KEY].text, 'Dos');
+  assert.equal(cleared.entries.para_hoy_2, undefined);
+});
+
 
