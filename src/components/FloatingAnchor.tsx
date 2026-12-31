@@ -743,7 +743,7 @@ export function FloatingAnchor({
       <div
         ref={widgetRef}
         style={{ left: `${position.x}px`, top: `${position.y}px` }}
-        className="fixed z-40 touch-none select-none"
+        className="hidden md:block fixed z-40 touch-none select-none"
         data-testid="floating-anchor-widget"
       >
         {!expanded ? (

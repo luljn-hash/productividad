@@ -32,10 +32,10 @@ export function ActiveHabitsStrip({
   return (
     <section
       aria-label="Hábitos activos de hoy"
-      className="grid grid-cols-1 md:grid-cols-2 gap-3"
+      className="grid grid-cols-1 md:grid-cols-2 gap-2 sm:gap-3"
     >
       {/* Card 1: Single most important priority habit */}
-      <div className="bg-white rounded-2xl border border-[#E7E3DA] px-4 py-3 shadow-[0_2px_12px_rgba(45,49,46,0.025)] flex items-center gap-3 min-w-0">
+      <div className="bg-white rounded-2xl border border-[#E7E3DA] px-3 py-2 sm:px-4 sm:py-3 shadow-[0_2px_12px_rgba(45,49,46,0.025)] flex items-center gap-2 sm:gap-3 min-w-0">
         {priorityActive.habit ? (
           <button
             type="button"
@@ -46,7 +46,7 @@ export function ActiveHabitsStrip({
                 ? `Desmarcar hábito prioritario: ${priorityActive.habit.text}`
                 : `Completar hábito prioritario: ${priorityActive.habit.text}`
             }
-            className="min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center rounded-full cursor-pointer shrink-0"
+            className="min-h-[38px] min-w-[38px] sm:min-h-[44px] sm:min-w-[44px] -ml-1.5 flex items-center justify-center rounded-full cursor-pointer shrink-0"
           >
             <span
               className={`w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${
@@ -63,7 +63,7 @@ export function ActiveHabitsStrip({
         ) : null}
 
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 text-[11px] text-[#656C67]">
+          <div className="flex items-center gap-1.5 sm:gap-2 text-[10.5px] sm:text-[11px] text-[#656C67]">
             <span className="font-medium text-[#587864]">Hábito fundamental</span>
             <span aria-hidden="true">·</span>
             <span className="tabular-nums">
@@ -71,7 +71,7 @@ export function ActiveHabitsStrip({
             </span>
           </div>
           <p
-            className={`text-sm font-medium leading-snug line-clamp-2 break-words ${
+            className={`text-[13px] sm:text-sm font-medium leading-snug line-clamp-1 sm:line-clamp-2 break-words ${
               priorityActive.allDone ? 'text-[#656C67]' : 'text-[#2D312E]'
             }`}
             title={priorityActive.habit && !priorityActive.allDone ? priorityActive.habit.text : undefined}
@@ -88,7 +88,7 @@ export function ActiveHabitsStrip({
         <button
           type="button"
           onClick={() => onOpenModal('priority')}
-          className="min-h-[40px] inline-flex items-center gap-1 rounded-full bg-[#FAF8F4] hover:bg-[#F0ECE3] border border-[#E5E1D8] px-3 py-1.5 text-xs font-medium text-[#2D312E] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="min-h-[34px] sm:min-h-[40px] inline-flex items-center gap-0.5 sm:gap-1 rounded-full bg-[#FAF8F4] hover:bg-[#F0ECE3] border border-[#E5E1D8] px-2.5 sm:px-3 py-1 sm:py-1.5 text-xs font-medium text-[#2D312E] transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           <span>Lista</span>
           <ChevronRight className="w-3.5 h-3.5 text-[#656C67]" aria-hidden="true" />
@@ -96,7 +96,7 @@ export function ActiveHabitsStrip({
       </div>
 
       {/* Card 2: Single hourly / scheduled habit */}
-      <div className="bg-white rounded-2xl border border-[#E7E3DA] px-4 py-3 shadow-[0_2px_12px_rgba(45,49,46,0.025)] flex items-center gap-3 min-w-0">
+      <div className="bg-white rounded-2xl border border-[#E7E3DA] px-3 py-2 sm:px-4 sm:py-3 shadow-[0_2px_12px_rgba(45,49,46,0.025)] flex items-center gap-2 sm:gap-3 min-w-0">
         {hourlyActive.habit ? (
           <button
             type="button"
@@ -107,7 +107,7 @@ export function ActiveHabitsStrip({
                 ? `Desmarcar hábito por hora: ${hourlyActive.habit.text}`
                 : `Completar hábito por hora: ${hourlyActive.habit.text}`
             }
-            className="min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center rounded-full cursor-pointer shrink-0"
+            className="min-h-[38px] min-w-[38px] sm:min-h-[44px] sm:min-w-[44px] -ml-1.5 flex items-center justify-center rounded-full cursor-pointer shrink-0"
           >
             <span
               className={`w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${
@@ -124,7 +124,7 @@ export function ActiveHabitsStrip({
         ) : null}
 
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5 text-[11px] text-[#656C67]">
+          <div className="flex items-center gap-1.5 text-[10.5px] sm:text-[11px] text-[#656C67]">
             <Clock className="w-3 h-3 text-[#587864] shrink-0" aria-hidden="true" />
             <span className="font-medium text-[#587864]">
               {hourlyActive.habit
@@ -137,7 +137,7 @@ export function ActiveHabitsStrip({
             </span>
           </div>
           <p
-            className={`text-sm font-medium leading-snug line-clamp-2 break-words ${
+            className={`text-[13px] sm:text-sm font-medium leading-snug line-clamp-1 sm:line-clamp-2 break-words ${
               hourlyActive.allDone ? 'text-[#656C67]' : 'text-[#2D312E]'
             }`}
             title={hourlyActive.habit && !hourlyActive.allDone ? hourlyActive.habit.text : undefined}
@@ -154,7 +154,7 @@ export function ActiveHabitsStrip({
         <button
           type="button"
           onClick={() => onOpenModal('hourly')}
-          className="min-h-[40px] inline-flex items-center gap-1 rounded-full bg-[#FAF8F4] hover:bg-[#F0ECE3] border border-[#E5E1D8] px-3 py-1.5 text-xs font-medium text-[#2D312E] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          className="min-h-[34px] sm:min-h-[40px] inline-flex items-center gap-0.5 sm:gap-1 rounded-full bg-[#FAF8F4] hover:bg-[#F0ECE3] border border-[#E5E1D8] px-2.5 sm:px-3 py-1 sm:py-1.5 text-xs font-medium text-[#2D312E] transition-colors cursor-pointer whitespace-nowrap shrink-0"
         >
           <span>Horarios</span>
           <ChevronRight className="w-3.5 h-3.5 text-[#656C67]" aria-hidden="true" />

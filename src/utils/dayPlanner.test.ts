@@ -28,6 +28,7 @@ import {
   reorderPlannerRows,
   rolloverPlannerForNewDay,
   shouldShowEveningReminder,
+  swapPlannerSlots,
   syncScheduledTasksIntoToday,
 } from './dayPlanner';
 
@@ -565,4 +566,38 @@ test('deletePlannerEntry removes timed, tomorrow, yesterday, and compacts extra 
   assert.equal(deletePlannerEntry(next, '14:00'), next);
 });
 
+test('swapPlannerSlots moves into empty slot, swaps occupied slots with metadata, and ignores no-ops', () => {
+  const entries = {
+    '09:00': {
+      text: 'Preparar demo',
+      done: true,
+      mode: 'focus' as const,
+      note: 'Abrir slides',
+      recurring: true,
+    },
+    '10:00': {
+      text: 'Revisar correos',
+      done: false,
+      mode: 'facil' as const,
+      note: 'Inbox cero',
+    },
+    '10:30': { text: 'Bloque fijo', done: false },
+  };
+
+  // Same slot or two empty slots return identical reference
+  assert.equal(swapPlannerSlots(entries, '09:00', '09:00'), entries);
+  assert.equal(swapPlannerSlots(entries, '09:30', '11:00'), entries);
+
+  // Move to empty slot leaves source undefined and preserves all metadata
+  const moved = swapPlannerSlots(entries, '09:00', '09:30');
+  assert.equal(moved['09:00'], undefined);
+  assert.deepEqual(moved['09:30'], entries['09:00']);
+  assert.deepEqual(moved['10:30'], entries['10:30']);
+
+  // Swap two occupied slots leaves unrelated slots completely untouched
+  const swapped = swapPlannerSlots(moved, '09:30', '10:00');
+  assert.deepEqual(swapped['09:30'], entries['10:00']);
+  assert.deepEqual(swapped['10:00'], entries['09:00']);
+  assert.deepEqual(swapped['10:30'], entries['10:30']);
+});
 

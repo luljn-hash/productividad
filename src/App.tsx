@@ -10,6 +10,7 @@ import { FloatingAnchor } from './components/FloatingAnchor';
 import { HabitColumnsBoard } from './components/HabitColumnsBoard';
 import { HabitsModal } from './components/HabitsModal';
 import { LearningObjectivesPanel } from './components/LearningObjectivesPanel';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { PeriodPlannerPanel } from './components/PeriodPlannerPanel';
 import {
   PomodoroCard,
@@ -56,6 +57,7 @@ import {
   computeFastingTargetTimestamp,
   createDefaultCompass,
   createDefaultTtsConfig,
+  formatTime12Hour,
   getDurationSeconds,
   getMovementSeconds,
   getTimerOverrideSecondsFromSearch,
@@ -100,6 +102,7 @@ import {
   reorderPlannerRows,
   rolloverPlannerForNewDay,
   shouldShowEveningReminder,
+  swapPlannerSlots,
   syncScheduledTasksIntoToday,
 } from './utils/dayPlanner';
 import {
@@ -2928,13 +2931,30 @@ export default function App() {
         sheetUrl={sheetsSyncConfig.sheetUrl}
       />
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-28 space-y-3">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-3.5 sm:px-6 py-3 sm:py-6 pb-24 md:pb-28 space-y-2.5 sm:space-y-3">
         <DailyPlannerWindowStrip
           entries={plannerEntries}
           minutesOfDay={effectiveMinutesOfDay}
           onChangeText={handlePlannerChangeText}
           onToggleDone={handlePlannerToggleDone}
           onChangeNote={handlePlannerChangeNote}
+          onSwapSlots={(fromSlotKey, toSlotKey) => {
+            if (fromSlotKey === toSlotKey) return;
+            const next = swapPlannerSlots(plannerEntries, fromSlotKey, toSlotKey);
+            if (next === plannerEntries) return;
+            const targetHadContent = Boolean(
+              plannerEntries[toSlotKey] &&
+                (plannerEntries[toSlotKey].text.trim().length > 0 ||
+                  plannerEntries[toSlotKey].mode ||
+                  plannerEntries[toSlotKey].note?.trim())
+            );
+            setPlannerEntries(next);
+            showToast(
+              targetHadContent
+                ? `Intercambiado: ${formatTime12Hour(fromSlotKey)} ↔ ${formatTime12Hour(toSlotKey)}.`
+                : `Movido a ${formatTime12Hour(toSlotKey)}.`
+            );
+          }}
           onOpenFullPlanner={handleOpenFullPlanner}
         />
 
@@ -3020,10 +3040,10 @@ export default function App() {
           }}
         />
 
-        {/* Clean segmented toggle: keeps ONLY one focal view visible at a time */}
-        <div className="mb-4">
+        {/* Clean segmented toggle: single scrollable row on mobile, wrapped on desktop */}
+        <div className="mb-3.5 sm:mb-4 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 overflow-x-auto no-scrollbar">
           <div
-            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-3xl sm:rounded-full bg-[#ECE8DF] border border-[#E2DDD2]"
+            className="inline-flex flex-nowrap sm:flex-wrap items-center gap-1 p-1 rounded-full sm:rounded-3xl md:rounded-full bg-[#ECE8DF] border border-[#E2DDD2]"
             role="tablist"
             aria-label="Modo de enfoque"
           >
@@ -3032,7 +3052,7 @@ export default function App() {
               role="tab"
               aria-selected={viewMode === 'planner'}
               onClick={() => setViewMode('planner')}
-              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 min-h-[36px] sm:min-h-[38px] rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'planner'
                   ? 'bg-white text-[#2D312E] shadow-xs'
                   : 'text-[#656C67] hover:text-[#2D312E]'
@@ -3045,7 +3065,7 @@ export default function App() {
               role="tab"
               aria-selected={viewMode === 'routine'}
               onClick={() => setViewMode('routine')}
-              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 min-h-[36px] sm:min-h-[38px] rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'routine'
                   ? 'bg-white text-[#2D312E] shadow-xs'
                   : 'text-[#656C67] hover:text-[#2D312E]'
@@ -3058,7 +3078,7 @@ export default function App() {
               role="tab"
               aria-selected={viewMode === 'pomodoro'}
               onClick={handleSelectPomodoroTab}
-              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 min-h-[36px] sm:min-h-[38px] rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'pomodoro'
                   ? 'bg-white text-[#2D312E] shadow-xs'
                   : 'text-[#656C67] hover:text-[#2D312E]'
@@ -3071,7 +3091,7 @@ export default function App() {
               role="tab"
               aria-selected={viewMode === 'habits'}
               onClick={() => setViewMode('habits')}
-              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 min-h-[36px] sm:min-h-[38px] rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'habits'
                   ? 'bg-white text-[#2D312E] shadow-xs'
                   : 'text-[#656C67] hover:text-[#2D312E]'
@@ -3084,7 +3104,7 @@ export default function App() {
               role="tab"
               aria-selected={viewMode === 'areas'}
               onClick={() => setViewMode('areas')}
-              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 min-h-[36px] sm:min-h-[38px] rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'areas'
                   ? 'bg-white text-[#2D312E] shadow-xs'
                   : 'text-[#656C67] hover:text-[#2D312E]'
@@ -3097,7 +3117,7 @@ export default function App() {
               role="tab"
               aria-selected={viewMode === 'dashboard'}
               onClick={() => setViewMode('dashboard')}
-              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 min-h-[36px] sm:min-h-[38px] rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'dashboard'
                   ? 'bg-white text-[#2D312E] shadow-xs'
                   : 'text-[#656C67] hover:text-[#2D312E]'
@@ -3110,7 +3130,7 @@ export default function App() {
               role="tab"
               aria-selected={viewMode === 'closing'}
               onClick={() => setViewMode('closing')}
-              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 min-h-[36px] sm:min-h-[38px] rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'closing'
                   ? 'bg-white text-[#2D312E] shadow-xs'
                   : 'text-[#656C67] hover:text-[#2D312E]'
@@ -3123,7 +3143,7 @@ export default function App() {
               role="tab"
               aria-selected={viewMode === 'sunday'}
               onClick={() => setViewMode('sunday')}
-              className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 min-h-[36px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'sunday'
                   ? 'bg-white text-[#2D312E] shadow-xs'
                   : 'text-[#656C67] hover:text-[#2D312E]'
@@ -3142,7 +3162,7 @@ export default function App() {
               role="tab"
               aria-selected={viewMode === 'dialogue'}
               onClick={() => setViewMode('dialogue')}
-              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 min-h-[36px] sm:min-h-[38px] rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'dialogue'
                   ? 'bg-white text-[#2D312E] shadow-xs'
                   : 'text-[#656C67] hover:text-[#2D312E]'
@@ -3155,7 +3175,7 @@ export default function App() {
               role="tab"
               aria-selected={viewMode === 'script'}
               onClick={() => setViewMode('script')}
-              className={`min-h-[38px] rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              className={`shrink-0 min-h-[36px] sm:min-h-[38px] rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 viewMode === 'script'
                   ? 'bg-white text-[#2D312E] shadow-xs'
                   : 'text-[#656C67] hover:text-[#2D312E]'
@@ -4395,6 +4415,18 @@ export default function App() {
       <ToastBanner
         message={toastMessage}
         onDismiss={() => setToastMessage(null)}
+      />
+      <MobileBottomNav
+        activeView={viewMode}
+        pomodoroRunning={pomodoroRunning}
+        onSelectView={(nextView) => {
+          if (nextView === 'pomodoro') {
+            handleSelectPomodoroTab();
+          } else {
+            setViewMode(nextView);
+          }
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
       />
       <OfflineIndicator />
     </div>

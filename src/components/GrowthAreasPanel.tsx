@@ -241,22 +241,22 @@ export function GrowthAreasPanel({
     <section
       aria-label="Áreas para mejorar"
       data-testid="growth-areas-panel"
-      className="min-w-0 max-w-full overflow-hidden bg-white rounded-3xl border border-[#E7E3DA] p-4 sm:p-6 shadow-[0_4px_24px_rgba(45,49,46,0.04)] animate-gentle-in space-y-5"
+      className="min-w-0 max-w-full overflow-hidden bg-white rounded-3xl border border-[#E7E3DA] p-3.5 sm:p-6 shadow-[0_4px_24px_rgba(45,49,46,0.04)] animate-gentle-in space-y-3.5 sm:space-y-5"
     >
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-        <div className="space-y-1 min-w-0">
-          <p className="text-xs font-medium text-[#6B8E78] tracking-wide">
+      <div className="flex items-start justify-between gap-2.5 sm:gap-3">
+        <div className="space-y-0.5 sm:space-y-1 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-[#6B8E78] tracking-wide">
             Crecimiento continuo · {columns.length}{' '}
             {columns.length === 1 ? 'columna' : 'columnas'}
           </p>
           <h1
-            className="font-display text-2xl sm:text-[28px] font-medium text-[#2D312E] leading-tight"
+            className="font-display text-xl sm:text-[28px] font-medium text-[#2D312E] leading-tight"
             style={{ fontFamily: 'var(--font-display)' }}
           >
             🌱 Áreas
           </h1>
-          <p className="text-xs sm:text-sm text-[#656C67]">
+          <p className="hidden sm:block text-xs sm:text-sm text-[#656C67]">
             Cada hábito se asigna a una sola área y no vuelve a salir al repartirlos. Puedes arrastrarlo a otra área cuando quieras.
           </p>
         </div>
@@ -265,7 +265,7 @@ export function GrowthAreasPanel({
           type="button"
           data-testid="areas-add-column-toggle"
           onClick={() => setAddingColumn((prev) => !prev)}
-          className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#6B8E78] hover:bg-[#587864] text-white px-4 text-xs sm:text-sm font-medium cursor-pointer shrink-0 self-start"
+          className="min-h-[36px] sm:min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#6B8E78] hover:bg-[#587864] text-white px-3 sm:px-4 text-xs sm:text-sm font-medium cursor-pointer shrink-0 whitespace-nowrap"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
           <span>Nueva área</span>
@@ -342,13 +342,13 @@ export function GrowthAreasPanel({
       <div
         role="group"
         aria-label="Filtrar áreas por etiqueta"
-        className="flex flex-wrap items-center gap-1.5"
+        className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1 pb-0.5"
       >
         <button
           type="button"
           aria-pressed={statusFilter === 'all'}
           onClick={() => setStatusFilter('all')}
-          className={`min-h-[32px] inline-flex items-center gap-1.5 rounded-full border px-3 text-xs font-medium cursor-pointer transition-colors ${
+          className={`shrink-0 whitespace-nowrap min-h-[32px] inline-flex items-center gap-1.5 rounded-full border px-3 text-xs font-medium cursor-pointer transition-colors ${
             statusFilter === 'all'
               ? 'bg-[#2D312E] border-[#2D312E] text-white'
               : 'bg-[#FAF8F4] border-[#E2DDD2] text-[#4B514D] hover:bg-[#EFECE4]'
@@ -370,7 +370,7 @@ export function GrowthAreasPanel({
               data-testid={`areas-filter-${statusKey}`}
               aria-pressed={active}
               onClick={() => setStatusFilter(active ? 'all' : statusKey)}
-              className={`min-h-[32px] inline-flex items-center gap-1.5 rounded-full border px-3 text-xs font-medium cursor-pointer transition-all ${
+              className={`shrink-0 whitespace-nowrap min-h-[32px] inline-flex items-center gap-1.5 rounded-full border px-3 text-xs font-medium cursor-pointer transition-all ${
                 active
                   ? `${meta.badgeClasses} ring-2 ring-offset-1 ${meta.activeRing}`
                   : 'bg-[#FAF8F4] border-[#E2DDD2] text-[#4B514D] hover:bg-[#EFECE4]'

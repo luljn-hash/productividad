@@ -467,15 +467,15 @@ export function DayPlanner({
         onDragOver={(e) => handleDragOver(e, rowKey)}
         onDrop={(e) => handleDrop(e, rowKey)}
         onDragEnd={handleDragEnd}
-        className={`py-1.5 px-1.5 -mx-0.5 rounded-xl transition-colors ${
+        className={`py-1.5 px-1 sm:px-1.5 -mx-0.5 rounded-xl transition-colors ${
           isDragging ? 'opacity-45' : ''
         } ${rowBgClass}`}
       >
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1">
+        <div className="flex items-center gap-1 min-w-0">
           <span
             title="Arrastra para reordenar"
             aria-hidden="true"
-            className="inline-flex items-center justify-center w-3.5 h-6 text-[#A39E93] hover:text-[#587864] cursor-grab active:cursor-grabbing shrink-0"
+            className="hidden sm:inline-flex items-center justify-center w-3.5 h-6 text-[#A39E93] hover:text-[#587864] cursor-grab active:cursor-grabbing shrink-0"
           >
             <GripVertical className="w-3.5 h-3.5" />
           </span>
@@ -506,7 +506,7 @@ export function DayPlanner({
           </button>
 
           <span
-            className={`text-[10.5px] sm:text-[11px] w-[54px] sm:w-[58px] shrink-0 whitespace-nowrap ${
+            className={`text-[10.5px] sm:text-[11px] w-[50px] sm:w-[58px] shrink-0 whitespace-nowrap ${
               isSpecial === 'yesterday'
                 ? 'font-semibold text-[#7A3220]'
                 : isSpecial
@@ -545,7 +545,7 @@ export function DayPlanner({
             onDragStart={(e) => e.stopPropagation()}
             aria-label={`Tarea para ${label}`}
             placeholder={placeholder}
-            className={`flex-1 min-w-[100px] bg-transparent text-xs sm:text-[13px] placeholder:text-[#A39E93] focus:outline-none py-1 px-1.5 rounded-lg focus:bg-white/90 focus:ring-1 focus:ring-[#6B8E78]/40 ${
+            className={`flex-1 min-w-0 bg-transparent text-[13px] placeholder:text-[#A39E93] focus:outline-none py-1 px-1.5 rounded-lg focus:bg-white/90 focus:ring-1 focus:ring-[#6B8E78]/40 ${
               entry.done && hasText
                 ? 'line-through text-[#8A8F8B]'
                 : 'text-[#2D312E]'
@@ -577,7 +577,7 @@ export function DayPlanner({
               role="group"
               aria-label={`Elegir categoría para ${label}`}
               data-slot-mode-dots={rowKey}
-              className="inline-flex items-center rounded-full bg-white/75 border border-[#DFD8C8] px-1 py-0.5 gap-1 shrink-0 ml-[44px] sm:ml-0 order-last sm:order-none"
+              className="hidden sm:inline-flex items-center rounded-full bg-white/75 border border-[#DFD8C8] px-1 py-0.5 gap-1 shrink-0"
             >
               {PLANNER_MODE_ORDER.map((modeKey) => {
                 const meta = PLANNER_MODE_META[modeKey];
@@ -662,7 +662,7 @@ export function DayPlanner({
               aria-expanded={isScheduleOpen}
               aria-label={`Enviar tarea de ${label} a mañana o elegir fecha`}
               title="Enviar a mañana o a una fecha (refleja en Matriz)"
-              className={`min-h-[24px] w-6 inline-flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
+              className={`hidden sm:inline-flex min-h-[24px] w-6 items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
                 isScheduleOpen
                   ? 'border-[#C9D9CE] bg-[#ECF2EE] text-[#2F4A39]'
                   : 'border-transparent text-[#8A8F8B] hover:text-[#2D312E] hover:bg-black/5'
@@ -695,7 +695,7 @@ export function DayPlanner({
           <div
             data-testid={`planner-note-drawer-${rowKey}`}
             onDragStart={(e) => e.stopPropagation()}
-            className="mt-1.5 ml-[42px] mr-1 rounded-xl border border-[#C9D9CE] bg-white/95 p-2 space-y-1.5"
+            className="mt-1.5 ml-2 sm:ml-[42px] mr-1 rounded-xl border border-[#C9D9CE] bg-white/95 p-2 space-y-1.5"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#2F4A39]">
@@ -755,7 +755,7 @@ export function DayPlanner({
               }
               setOpenScheduleKey(null);
             }}
-            className="mt-1.5 ml-[42px] mr-1 rounded-xl border border-[#C9D9CE] bg-white/95 p-2.5 space-y-2"
+            className="mt-1.5 ml-2 sm:ml-[42px] mr-1 rounded-xl border border-[#C9D9CE] bg-white/95 p-2.5 space-y-2"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-[#2F4A39]">
@@ -866,7 +866,7 @@ export function DayPlanner({
             role="group"
             aria-label={`Tipo de bloque para ${label}`}
             data-slot-mode-switch={rowKey}
-            className="mt-1.5 ml-[42px] mr-1 flex flex-wrap items-center gap-1"
+            className="mt-1.5 ml-2 sm:ml-[42px] mr-1 flex flex-wrap items-center gap-1"
           >
             <div className="inline-flex flex-wrap items-center rounded-2xl sm:rounded-full bg-white/75 border border-[#DFD8C8] p-0.5 gap-0.5">
               {PLANNER_MODE_ORDER.map((modeKey) => {
@@ -905,7 +905,7 @@ export function DayPlanner({
         {isRowMenuVisible ? (
           <div
             data-slot-menu={rowKey}
-            className="mt-1.5 ml-[42px] mr-1 space-y-1.5 pt-1.5 border-t border-black/5"
+            className="mt-1.5 ml-2 sm:ml-[42px] mr-1 space-y-1.5 pt-1.5 border-t border-black/5"
           >
             {/* Quick picker from Focus Task List on every row menu */}
             {openRowMenuKey === rowKey ? (
@@ -1122,9 +1122,9 @@ export function DayPlanner({
     <section
       ref={sectionRef}
       aria-label="Planeador del día por media hora"
-      className="bg-white rounded-3xl border border-[#E7E3DA] p-5 sm:p-6 shadow-[0_2px_16px_rgba(45,49,46,0.03)] space-y-3"
+      className="bg-white rounded-3xl border border-[#E7E3DA] p-3.5 sm:p-6 shadow-[0_2px_16px_rgba(45,49,46,0.03)] space-y-2.5 sm:space-y-3"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2.5">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 sm:gap-2.5">
         <div className="space-y-0.5 min-w-0">
           <h2
             className="font-display text-lg font-medium text-[#2D312E]"
@@ -1134,12 +1134,12 @@ export function DayPlanner({
           </h2>
           <p className="text-xs text-[#656C67] leading-relaxed">
             {filled > 0
-              ? `${done}/${filled} completadas · arrastra para reordenar`
-              : 'Arrastra para reordenar o empuja todo +30 min.'}
+              ? `${done}/${filled} completadas · toca ··· para opciones`
+              : 'Arrastra o toca ··· para modo y opciones.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+        <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1 max-w-full">
           {onAddRecurringTask ? (
             <button
               type="button"
@@ -1629,7 +1629,7 @@ export function DayPlanner({
       <div className="space-y-2">
         <div
           data-testid="planner-energy-summary"
-          className="flex flex-wrap items-center gap-1.5 text-[10px]"
+          className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 text-[10px] overflow-x-auto no-scrollbar -mx-1 px-1 max-w-full"
         >
           {PLANNER_MODE_ORDER.map((modeKey) => {
             const meta = PLANNER_MODE_META[modeKey];

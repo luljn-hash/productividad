@@ -207,7 +207,7 @@ export function PointsBar({
   return (
     <section
       aria-label="Puntaje diario y revisión por hora"
-      className="rounded-xl border border-[#E7E3DA] bg-white px-3 py-2.5 sm:px-4"
+      className="rounded-3xl border border-[#E7E3DA] bg-white px-3.5 py-2.5 sm:px-4 shadow-[0_2px_12px_rgba(45,49,46,0.03)]"
     >
       <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         <div className="flex min-w-0 items-center gap-2 sm:flex-1">
@@ -278,7 +278,7 @@ export function PointsBar({
           </div>
         </div>
 
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <div className="flex w-full shrink-0 items-center justify-between gap-1.5 sm:ml-auto sm:w-auto sm:justify-start">
           <button
             type="button"
             onClick={() => handleTogglePanel('hourly')}

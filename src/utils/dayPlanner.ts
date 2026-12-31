@@ -706,6 +706,37 @@ export function deletePlannerEntry(
     : next;
 }
 
+/**
+ * Swaps two planner entries (preserving text, done, mode, note, and recurring).
+ * Used in the compact "Ahora en tu día" strip so dragging between visible
+ * half-hour slots never unexpectedly shifts unrelated blocks.
+ */
+export function swapPlannerSlots(
+  entries: PlannerEntries,
+  fromKey: string,
+  toKey: string
+): PlannerEntries {
+  if (fromKey === toKey) return entries;
+  const fromEntry = entries[fromKey];
+  const toEntry = entries[toKey];
+  const fromHasData = hasEntryData(fromEntry);
+  const toHasData = hasEntryData(toEntry);
+  if (!fromHasData && !toHasData) return entries;
+
+  const next: PlannerEntries = { ...entries };
+  if (fromHasData) {
+    next[toKey] = { ...fromEntry };
+  } else {
+    delete next[toKey];
+  }
+  if (toHasData) {
+    next[fromKey] = { ...toEntry };
+  } else {
+    delete next[fromKey];
+  }
+  return next;
+}
+
 export function rolloverPlannerForNewDay(
   entries: PlannerEntries,
   recurringTaskTexts?: ReadonlyArray<string>

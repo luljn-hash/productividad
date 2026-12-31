@@ -215,7 +215,7 @@ export function MonthlyMatrixPlanner({
 
   const getStickyLeftWidth = () => {
     const container = scrollContainerRef.current;
-    if (!container) return window.innerWidth >= 640 ? 396 : 280;
+    if (!container) return window.innerWidth >= 640 ? 396 : 232;
     const headerCells = Array.from(
       container.querySelectorAll<HTMLTableCellElement>('thead tr:first-child th')
     );
@@ -227,7 +227,7 @@ export function MonthlyMatrixPlanner({
         break;
       }
     }
-    return total > 0 ? total : window.innerWidth >= 640 ? 396 : 280;
+    return total > 0 ? total : window.innerWidth >= 640 ? 396 : 232;
   };
 
   const maybeAutoScrollHorizontal = (clientX: number) => {
@@ -272,7 +272,7 @@ export function MonthlyMatrixPlanner({
         stickyOffset += cell.getBoundingClientRect().width;
       }
     }
-    const fallbackOffset = window.innerWidth >= 640 ? 396 : 280;
+    const fallbackOffset = window.innerWidth >= 640 ? 396 : 232;
     const targetLeft = Math.max(
       0,
       th.offsetLeft - Math.round(stickyOffset || fallbackOffset)
@@ -349,17 +349,18 @@ export function MonthlyMatrixPlanner({
   return (
     <div data-testid="monthly-matrix-view" className="min-w-0 max-w-full space-y-3">
       {/* Compact toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-[#656C67]">
-          Vista corrida de {monthSpans.length} meses. Toca cualquier celda para escribir, arrastra el contenido hacia los lados, arriba o abajo para moverlo (o intercambiarlo), o arrastra filas desde los puntos.
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
+        <p className="text-[11px] sm:text-xs text-[#656C67]">
+          <span className="sm:hidden">Desliza horizontalmente para ver los días. Toca una celda para escribir.</span>
+          <span className="hidden sm:inline">Vista corrida de {monthSpans.length} meses. Toca cualquier celda para escribir, arrastra el contenido hacia los lados, arriba o abajo para moverlo (o intercambiarlo), o arrastra filas desde los puntos.</span>
         </p>
 
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+        <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1 max-w-full">
           {monthSpans.length > 1 ? (
             <div
               role="group"
               aria-label="Saltar a mes en la matriz"
-              className="inline-flex items-center gap-1 rounded-full bg-[#ECE8DF] border border-[#E2DDD2] p-0.5"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#ECE8DF] border border-[#E2DDD2] p-0.5"
             >
               {monthSpans.map((span) => (
                 <button
@@ -367,7 +368,7 @@ export function MonthlyMatrixPlanner({
                   type="button"
                   data-testid={`matrix-jump-month-${span.monthKey}`}
                   onClick={() => scrollToMonthStart(span.monthKey)}
-                  className="min-h-[28px] rounded-full px-2.5 text-[11px] font-medium text-[#4B514D] hover:bg-white hover:text-[#2D312E] transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[28px] rounded-full px-2 sm:px-2.5 text-[11px] font-medium text-[#4B514D] hover:bg-white hover:text-[#2D312E] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   {span.shortLabel}
                 </button>
@@ -380,9 +381,9 @@ export function MonthlyMatrixPlanner({
               type="button"
               data-testid="matrix-jump-today-btn"
               onClick={() => scrollToTodayColumn(true)}
-              className="min-h-[34px] inline-flex items-center gap-1.5 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-3 text-xs font-medium text-[#2F4A39] cursor-pointer whitespace-nowrap"
+              className="shrink-0 min-h-[32px] sm:min-h-[34px] inline-flex items-center gap-1 sm:gap-1.5 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-2.5 sm:px-3 text-[11px] sm:text-xs font-medium text-[#2F4A39] cursor-pointer whitespace-nowrap"
             >
-              <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" />
+              <CalendarDays className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>Ir a hoy</span>
             </button>
           ) : null}
@@ -391,10 +392,11 @@ export function MonthlyMatrixPlanner({
             type="button"
             data-testid="matrix-add-group-toggle"
             onClick={() => setAddingGroup((prev) => !prev)}
-            className="min-h-[34px] inline-flex items-center gap-1.5 rounded-full bg-[#6B8E78] hover:bg-[#587864] text-white px-3 text-xs font-medium cursor-pointer whitespace-nowrap"
+            className="shrink-0 min-h-[32px] sm:min-h-[34px] inline-flex items-center gap-1 sm:gap-1.5 rounded-full bg-[#6B8E78] hover:bg-[#587864] text-white px-2.5 sm:px-3 text-[11px] sm:text-xs font-medium cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Nuevo grupo</span>
+            <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="sm:hidden">Grupo</span>
+            <span className="hidden sm:inline">Nuevo grupo</span>
           </button>
         </div>
       </div>
@@ -483,19 +485,20 @@ export function MonthlyMatrixPlanner({
             <tr className="bg-[#FAF8F4] text-[11px] font-semibold text-[#4B514D]">
               <th
                 rowSpan={2}
-                className="sticky left-0 z-30 bg-[#FAF8F4] border-b border-r border-[#E5E1D8] px-2 sm:px-3 py-2.5 w-[116px] max-w-[116px] min-w-[116px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px]"
+                className="sticky left-0 z-30 bg-[#FAF8F4] border-b border-r border-[#E5E1D8] px-1.5 sm:px-3 py-2 sm:py-2.5 w-[108px] max-w-[108px] min-w-[108px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px] text-[10.5px] sm:text-[11px]"
               >
-                Proyecto / Área
+                <span className="sm:hidden">Área</span>
+                <span className="hidden sm:inline">Proyecto / Área</span>
               </th>
               <th
                 rowSpan={2}
-                className="sticky left-[116px] sm:left-[172px] z-30 bg-[#FBF3D6] border-b border-r border-[#E5E1D8] px-1.5 sm:px-2.5 py-2.5 w-[82px] max-w-[82px] min-w-[82px] sm:w-[112px] sm:max-w-[112px] sm:min-w-[112px] text-center text-[#5C450A]"
+                className="sticky left-[108px] sm:left-[172px] z-30 bg-[#FBF3D6] border-b border-r border-[#E5E1D8] px-1 sm:px-2.5 py-2 sm:py-2.5 w-[62px] max-w-[62px] min-w-[62px] sm:w-[112px] sm:max-w-[112px] sm:min-w-[112px] text-center text-[10px] sm:text-[11px] text-[#5C450A]"
               >
                 ASAP
               </th>
               <th
                 rowSpan={2}
-                className="sticky left-[198px] sm:left-[284px] z-30 bg-[#ECF2EE] border-b border-r-2 border-r-[#D4CFC4] border-b-[#E5E1D8] shadow-[4px_0_8px_-4px_rgba(45,49,46,0.16)] px-1.5 sm:px-2.5 py-2.5 w-[82px] max-w-[82px] min-w-[82px] sm:w-[112px] sm:max-w-[112px] sm:min-w-[112px] text-center text-[#2F4A39]"
+                className="sticky left-[170px] sm:left-[284px] z-30 bg-[#ECF2EE] border-b border-r-2 border-r-[#D4CFC4] border-b-[#E5E1D8] shadow-[4px_0_8px_-4px_rgba(45,49,46,0.16)] px-1 sm:px-2.5 py-2 sm:py-2.5 w-[62px] max-w-[62px] min-w-[62px] sm:w-[112px] sm:max-w-[112px] sm:min-w-[112px] text-center text-[10px] sm:text-[11px] text-[#2F4A39]"
               >
                 Relax
               </th>
@@ -508,7 +511,7 @@ export function MonthlyMatrixPlanner({
                     MONTH_BAND_STYLES[spanIdx % MONTH_BAND_STYLES.length]
                   } ${spanIdx > 0 ? 'border-l-2 border-l-[#6B8E78]/60' : ''}`}
                 >
-                  <span className="sticky left-[280px] sm:left-[396px] z-10 inline-flex items-baseline gap-1.5 px-3 py-1.5 whitespace-nowrap">
+                  <span className="sticky left-[232px] sm:left-[396px] z-10 inline-flex items-baseline gap-1.5 px-2.5 sm:px-3 py-1.5 whitespace-nowrap">
                     <span>{span.label}</span>
                     <span className="font-mono text-[10px] font-normal opacity-75 tabular-nums">
                       {span.year}
@@ -564,14 +567,14 @@ export function MonthlyMatrixPlanner({
               data-matrix-pinned="true"
               className="bg-[#ECF2EE]"
             >
-              <td className="sticky left-0 z-20 bg-[#ECF2EE] border-r border-b-2 border-[#6B8E78]/45 px-2 sm:px-2.5 py-2 align-middle w-[116px] max-w-[116px] min-w-[116px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px]">
-                <div className="flex items-center gap-1.5">
-                  <Target className="w-3.5 h-3.5 text-[#2F4A39] shrink-0" aria-hidden="true" />
+              <td className="sticky left-0 z-20 bg-[#ECF2EE] border-r border-b-2 border-[#6B8E78]/45 px-1.5 sm:px-2.5 py-1.5 sm:py-2 align-middle w-[108px] max-w-[108px] min-w-[108px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px]">
+                <div className="flex items-center gap-1 sm:gap-1.5">
+                  <Target className="w-3 sm:w-3.5 h-3 sm:h-3.5 text-[#2F4A39] shrink-0" aria-hidden="true" />
                   <div className="min-w-0">
-                    <p className="text-[10.5px] sm:text-[11px] font-semibold text-[#2F4A39] leading-tight truncate">
-                      Objetivos principales
+                    <p className="text-[10px] sm:text-[11px] font-semibold text-[#2F4A39] leading-tight truncate">
+                      Objetivos
                     </p>
-                    <p className="text-[9px] sm:text-[9.5px] text-[#466351] leading-tight">
+                    <p className="text-[8.5px] sm:text-[9.5px] text-[#466351] leading-tight truncate">
                       Fija · por día
                     </p>
                   </div>
@@ -579,9 +582,10 @@ export function MonthlyMatrixPlanner({
               </td>
               <td
                 colSpan={2}
-                className="sticky left-[116px] sm:left-[172px] z-20 bg-[#ECF2EE] border-r-2 border-r-[#C9D9CE] border-b-2 border-b-[#6B8E78]/45 shadow-[4px_0_8px_-4px_rgba(45,49,46,0.14)] px-2 sm:px-2.5 py-2 align-middle text-[9.5px] sm:text-[10px] text-[#466351] italic"
+                className="sticky left-[108px] sm:left-[172px] z-20 bg-[#ECF2EE] border-r-2 border-r-[#C9D9CE] border-b-2 border-b-[#6B8E78]/45 shadow-[4px_0_8px_-4px_rgba(45,49,46,0.14)] px-1.5 sm:px-2.5 py-1.5 sm:py-2 align-middle text-[9px] sm:text-[10px] text-[#466351] italic"
               >
-                Sincroniza objetivo y tareas de hoy
+                <span className="sm:hidden">Meta del día</span>
+                <span className="hidden sm:inline">Sincroniza objetivo y tareas de hoy</span>
               </td>
               {days.map((day, dayIdx) => {
                 const isToday = day.dateKey === todayKey;
@@ -968,7 +972,7 @@ export function MonthlyMatrixPlanner({
                   >
                     {/* Sticky left group label / drag handle / row actions */}
                     <td
-                      className={`sticky left-0 z-10 border-r border-b border-[#E5E1D8] px-1.5 sm:px-2 py-1.5 align-top w-[116px] max-w-[116px] min-w-[116px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px] ${
+                      className={`sticky left-0 z-10 border-r border-b border-[#E5E1D8] px-1.5 sm:px-2 py-1.5 align-top w-[108px] max-w-[108px] min-w-[108px] sm:w-[172px] sm:max-w-[172px] sm:min-w-[172px] ${
                         isDragOver
                           ? 'bg-[#ECF2EE] border-t-2 border-t-[#6B8E78]'
                           : isEmptyRow
@@ -1243,17 +1247,17 @@ export function MonthlyMatrixPlanner({
                     {/* ASAP fixed sticky shelf */}
                     {renderCell(
                       'asap',
-                      `sticky left-[116px] sm:left-[172px] z-10 ${
+                      `sticky left-[108px] sm:left-[172px] z-10 ${
                         isEmptyRow ? 'bg-[#FAF8F4]' : 'bg-white'
-                      } w-[82px] max-w-[82px] min-w-[82px] sm:w-[112px] sm:max-w-[112px] sm:min-w-[112px]`
+                      } w-[62px] max-w-[62px] min-w-[62px] sm:w-[112px] sm:max-w-[112px] sm:min-w-[112px]`
                     )}
 
                     {/* Relax fixed sticky shelf */}
                     {renderCell(
                       'relax',
-                      `sticky left-[198px] sm:left-[284px] z-10 ${
+                      `sticky left-[170px] sm:left-[284px] z-10 ${
                         isEmptyRow ? 'bg-[#FAF8F4]' : 'bg-white'
-                      } border-r-2 border-r-[#D4CFC4] shadow-[4px_0_8px_-4px_rgba(45,49,46,0.16)] w-[82px] max-w-[82px] min-w-[82px] sm:w-[112px] sm:max-w-[112px] sm:min-w-[112px]`
+                      } border-r-2 border-r-[#D4CFC4] shadow-[4px_0_8px_-4px_rgba(45,49,46,0.16)] w-[62px] max-w-[62px] min-w-[62px] sm:w-[112px] sm:max-w-[112px] sm:min-w-[112px]`
                     )}
 
                     {/* Full rolling multi-month day columns */}

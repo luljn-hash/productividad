@@ -1,5 +1,8 @@
+import { useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Download,
   ExternalLink,
@@ -92,20 +95,59 @@ export function TopBarAndCompass({
   sheetUrl,
 }: TopBarAndCompassProps) {
   const showProgressDots = currentStep >= 1 && currentStep <= 5;
+  const [secondaryOpenMobile, setSecondaryOpenMobile] = useState(false);
+  const secondaryDoneCount = compass.secondaryGoals.filter((g) => g.done).length;
+  const secondaryFilledCount = compass.secondaryGoals.filter((g) => g.text.trim().length > 0).length;
+
+  const fastingPill = fastingActive ? (
+    <div
+      className="flex items-center justify-between sm:justify-start gap-2 rounded-full bg-[#ECF2EE] border border-[#C9D9CE] px-3 py-1 sm:px-3.5 sm:py-1.5 text-xs text-[#2D312E]"
+      data-testid="fasting-top-pill"
+    >
+      <span className="flex items-center gap-2 min-w-0">
+        <Clock className="w-3.5 h-3.5 text-[#587864] shrink-0" aria-hidden="true" />
+        <span className="font-medium truncate">
+          {fastingRemainingSeconds > 0 ? (
+            <>
+              Ayuno ·{' '}
+              <span className="font-mono tabular-nums">
+                {formatDurationHMS(fastingRemainingSeconds)}
+              </span>{' '}
+              <span className="text-[#656C67]">
+                (hasta {formatTime12Hour(fastingTargetTimeHHMM)})
+              </span>
+            </>
+          ) : (
+            <>
+              Ventana cumplida ({formatTime12Hour(fastingTargetTimeHHMM)})
+            </>
+          )}
+        </span>
+      </span>
+      <button
+        type="button"
+        onClick={onStopFasting}
+        className="ml-1 text-[11px] text-[#656C67] hover:text-[#2D312E] underline underline-offset-2 whitespace-nowrap cursor-pointer shrink-0"
+        aria-label="Finalizar seguimiento de ayuno"
+      >
+        Cerrar
+      </button>
+    </div>
+  ) : null;
 
   return (
-    <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-3 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-4">
+    <header className="w-full max-w-6xl mx-auto px-3.5 sm:px-6 pt-3 pb-2 sm:pt-5 sm:pb-3 space-y-2.5 sm:space-y-4">
+      <div className="flex items-center justify-between gap-2 sm:gap-3">
+        <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
           <span
-            className="font-display text-xl sm:text-2xl font-medium tracking-tight text-[#2D312E] whitespace-nowrap"
+            className="font-display text-lg sm:text-2xl font-medium tracking-tight text-[#2D312E] whitespace-nowrap"
             style={{ fontFamily: 'var(--font-display)' }}
           >
             ANCLA
           </span>
           {showProgressDots ? (
             <div
-              className="flex items-center gap-2"
+              className="flex items-center gap-1.5 sm:gap-2"
               role="progressbar"
               aria-valuemin={1}
               aria-valuemax={5}
@@ -121,10 +163,10 @@ export function TopBarAndCompass({
                     key={dotStep}
                     className={`block rounded-full transition-all duration-300 ${
                       isActive
-                        ? 'w-5 h-2 bg-[#6B8E78]'
+                        ? 'w-4 sm:w-5 h-1.5 sm:h-2 bg-[#6B8E78]'
                         : isDone
-                          ? 'w-2 h-2 bg-[#6B8E78]/60'
-                          : 'w-2 h-2 bg-[#DDD8CE]'
+                          ? 'w-1.5 sm:w-2 h-1.5 sm:h-2 bg-[#6B8E78]/60'
+                          : 'w-1.5 sm:w-2 h-1.5 sm:h-2 bg-[#DDD8CE]'
                     }`}
                   />
                 );
@@ -133,40 +175,8 @@ export function TopBarAndCompass({
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {fastingActive ? (
-            <div
-              className="flex items-center gap-2.5 rounded-full bg-[#ECF2EE] border border-[#C9D9CE] px-3.5 py-1.5 text-xs text-[#2D312E]"
-              data-testid="fasting-top-pill"
-            >
-              <Clock className="w-3.5 h-3.5 text-[#587864] shrink-0" aria-hidden="true" />
-              <span className="font-medium whitespace-nowrap">
-                {fastingRemainingSeconds > 0 ? (
-                  <>
-                    Ayuno ·{' '}
-                    <span className="font-mono tabular-nums">
-                      {formatDurationHMS(fastingRemainingSeconds)}
-                    </span>{' '}
-                    <span className="text-[#656C67]">
-                      (hasta {formatTime12Hour(fastingTargetTimeHHMM)})
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    Ventana de ayuno cumplida ({formatTime12Hour(fastingTargetTimeHHMM)})
-                  </>
-                )}
-              </span>
-              <button
-                type="button"
-                onClick={onStopFasting}
-                className="ml-1 text-[11px] text-[#656C67] hover:text-[#2D312E] underline underline-offset-2 whitespace-nowrap cursor-pointer"
-                aria-label="Finalizar seguimiento de ayuno"
-              >
-                Cerrar
-              </button>
-            </div>
-          ) : null}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="hidden md:block">{fastingPill}</div>
 
           <PWAInstallButton />
 
@@ -178,10 +188,10 @@ export function TopBarAndCompass({
               data-testid="open-sheets-topbar-link"
               aria-label="Abrir tu hoja de Google Sheets"
               title="Abrir tu hoja de Google Sheets"
-              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-3 py-1.5 text-xs font-medium text-[#2F4A39] transition-colors whitespace-nowrap"
+              className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-0 sm:px-3 py-1.5 text-xs font-medium text-[#2F4A39] transition-colors whitespace-nowrap shrink-0"
             >
               <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Sheets</span>
+              <span className="hidden sm:inline">Sheets</span>
             </a>
           ) : null}
 
@@ -191,10 +201,10 @@ export function TopBarAndCompass({
             data-testid="export-full-sheet-topbar-btn"
             aria-label="Exportar todo el Sheet (.xls)"
             title="Exportar todo el Sheet con todas las pestañas (.xls)"
-            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-3 py-1.5 text-xs font-medium text-[#2F4A39] transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-0 sm:px-3 py-1.5 text-xs font-medium text-[#2F4A39] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Exportar Sheet</span>
+            <span className="hidden sm:inline">Exportar Sheet</span>
           </button>
 
           <button
@@ -203,7 +213,7 @@ export function TopBarAndCompass({
             data-testid="open-settings-btn"
             aria-label="Configuración y Google Sheets"
             title="Configuración y Google Sheets"
-            className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] text-[#4B514D] transition-colors cursor-pointer shrink-0"
+            className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-[38px] inline-flex items-center justify-center rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] text-[#4B514D] transition-colors cursor-pointer shrink-0"
           >
             <Settings className="w-4 h-4 text-[#587864]" aria-hidden="true" />
           </button>
@@ -216,7 +226,7 @@ export function TopBarAndCompass({
               theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'
             }
             title={theme === 'dark' ? 'Modo claro' : 'Modo oscuro'}
-            className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] text-[#4B514D] transition-colors cursor-pointer shrink-0"
+            className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-[38px] inline-flex items-center justify-center rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] text-[#4B514D] transition-colors cursor-pointer shrink-0"
           >
             {theme === 'dark' ? (
               <Sun className="w-4 h-4 text-[#9AC0A8]" aria-hidden="true" />
@@ -229,7 +239,7 @@ export function TopBarAndCompass({
             type="button"
             onClick={onToggleFloating}
             aria-pressed={isPipOpen}
-            className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            className={`hidden md:inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
               isPipOpen
                 ? 'border-[#C9D9CE] bg-[#ECF2EE] text-[#2F4A39]'
                 : 'border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] text-[#4B514D]'
@@ -242,13 +252,17 @@ export function TopBarAndCompass({
           <button
             type="button"
             onClick={onFinishDayAndExport}
-            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] px-3 py-1.5 text-xs font-medium text-[#4B514D] transition-colors cursor-pointer whitespace-nowrap"
+            aria-label="Cerrar día y descargar resumen"
+            title="Cerrar día y descargar resumen"
+            className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] px-0 sm:px-3 py-1.5 text-xs font-medium text-[#4B514D] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Download className="w-3.5 h-3.5 text-[#587864]" aria-hidden="true" />
-            <span>Cerrar día</span>
+            <Download className="w-3.5 h-3.5 text-[#587864] shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">Cerrar día</span>
           </button>
         </div>
       </div>
+
+      {fastingPill ? <div className="md:hidden">{fastingPill}</div> : null}
 
       {pendingExportDateKey ? (
         <div
@@ -293,9 +307,9 @@ export function TopBarAndCompass({
 
       <section
         aria-label="Objetivo diario y objetivos secundarios"
-        className="bg-white rounded-3xl border border-[#E7E3DA] px-4 py-3.5 sm:px-5 sm:py-4 shadow-[0_2px_14px_rgba(45,49,46,0.03)]"
+        className="bg-white rounded-2xl sm:rounded-3xl border border-[#E7E3DA] px-3.5 py-2.5 sm:px-5 sm:py-4 shadow-[0_2px_14px_rgba(45,49,46,0.03)]"
       >
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 sm:gap-3">
           <button
             type="button"
             onClick={onToggleObjectiveDone}
@@ -305,7 +319,7 @@ export function TopBarAndCompass({
                 ? 'Marcar objetivo diario como pendiente'
                 : 'Marcar objetivo diario como completado'
             }
-            className={`min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center rounded-full transition-colors cursor-pointer shrink-0 ${
+            className={`min-h-[38px] min-w-[38px] sm:min-h-[44px] sm:min-w-[44px] -ml-1.5 flex items-center justify-center rounded-full transition-colors cursor-pointer shrink-0 ${
               compass.objectiveDone ? 'text-[#587864]' : 'text-[#A8A398] hover:text-[#6B8E78]'
             }`}
           >
@@ -321,26 +335,49 @@ export function TopBarAndCompass({
           </button>
 
           <div className="flex-1 min-w-0">
-            <label
-              htmlFor="daily-objective-input"
-              className="block text-[11px] font-medium text-[#6B8E78] tracking-wide"
-            >
-              Objetivo diario
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="daily-objective-input"
+                className="block text-[11px] font-medium text-[#6B8E78] tracking-wide"
+              >
+                Objetivo diario
+              </label>
+              <button
+                type="button"
+                data-testid="toggle-secondary-goals-mobile"
+                aria-expanded={secondaryOpenMobile}
+                onClick={() => setSecondaryOpenMobile((prev) => !prev)}
+                className="sm:hidden inline-flex items-center gap-1 rounded-full bg-[#FAF8F4] border border-[#E5E1D8] px-2 py-0.5 text-[10.5px] font-medium text-[#4B514D] cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>
+                  Secundarios · {secondaryDoneCount}/{compass.secondaryGoals.length}
+                  {secondaryFilledCount > 0 && !secondaryOpenMobile ? '' : ''}
+                </span>
+                {secondaryOpenMobile ? (
+                  <ChevronUp className="w-3 h-3 text-[#656C67]" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-3 h-3 text-[#656C67]" aria-hidden="true" />
+                )}
+              </button>
+            </div>
             <input
               id="daily-objective-input"
               type="text"
               value={compass.objective}
               onChange={(e) => onChangeObjective(e.target.value)}
               placeholder="Tu enfoque principal para hoy..."
-              className={`w-full bg-transparent text-[15px] sm:text-base font-medium placeholder:text-[#A39E93] focus:outline-none py-0.5 ${
+              className={`w-full bg-transparent text-base sm:text-base font-medium placeholder:text-[#A39E93] focus:outline-none py-0.5 ${
                 compass.objectiveDone ? 'line-through text-[#8A8F8B]' : 'text-[#2D312E]'
               }`}
             />
           </div>
         </div>
 
-        <div className="mt-2.5 pt-2.5 border-t border-[#F0ECE3] grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3">
+        <div
+          className={`${
+            secondaryOpenMobile ? 'grid' : 'hidden sm:grid'
+          } mt-2.5 pt-2.5 border-t border-[#F0ECE3] grid-cols-1 sm:grid-cols-3 gap-1.5 sm:gap-3`}
+        >
           {compass.secondaryGoals.map((goal, index) => (
             <div key={goal.id} className="flex items-center gap-2 min-w-0">
               <button
@@ -370,7 +407,7 @@ export function TopBarAndCompass({
                 value={goal.text}
                 onChange={(e) => onChangeSecondaryGoal(goal.id, e.target.value)}
                 placeholder={`Secundario ${index + 1}`}
-                className={`w-full min-w-0 bg-transparent text-xs sm:text-[13px] placeholder:text-[#ACA79D] focus:outline-none py-1 ${
+                className={`w-full min-w-0 bg-transparent text-sm sm:text-[13px] placeholder:text-[#ACA79D] focus:outline-none py-1 ${
                   goal.done ? 'line-through text-[#8A8F8B]' : 'text-[#4B514D]'
                 }`}
               />

@@ -43,11 +43,13 @@ html.dark body {
   color-scheme: dark;
 }
 
-html.dark .bg-\[\#F7F5F0\] {
+html.dark .bg-\[\#F7F5F0\],
+html.dark .bg-\[\#F7F5F0\]\/95 {
   background-color: #151816;
 }
 html.dark .bg-white,
 html.dark .bg-white\/95,
+html.dark .bg-white\/90,
 html.dark .bg-white\/80,
 html.dark .bg-white\/75 {
   background-color: #1E2320;
@@ -65,7 +67,8 @@ html.dark .bg-\[\#FAF8F4\]\/35,
 html.dark .focus\:bg-white\/90:focus {
   background-color: #262C28;
 }
-html.dark .bg-\[\#ECE8DF\] {
+html.dark .bg-\[\#ECE8DF\],
+html.dark .bg-\[\#EDE9DF\] {
   background-color: #2A312C;
 }
 html.dark .bg-\[\#F2EFE7\],
@@ -434,4 +437,15 @@ html.dark .calm-range-input::-moz-range-thumb {
   }
 }
 
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
