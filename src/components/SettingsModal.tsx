@@ -33,6 +33,7 @@ interface SettingsModalProps {
   config: SheetsSyncConfig;
   isSyncing: boolean;
   remoteSyncBlocked?: boolean;
+  remoteSyncError?: string | null;
   onClose: () => void;
   onSaveConfig: (next: Partial<SheetsSyncConfig>) => void;
   onDisconnect: () => void;
@@ -65,6 +66,7 @@ export function SettingsModal({
   config,
   isSyncing,
   remoteSyncBlocked = false,
+  remoteSyncError = null,
   onClose,
   onSaveConfig,
   onDisconnect,
@@ -545,8 +547,18 @@ export function SettingsModal({
                 data-testid="sheets-pull-first-blocked"
                 className="rounded-2xl bg-[#FAF0EC] border border-[#E4C2B7] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#7A3220]"
               >
-                <span className="leading-snug flex-1 min-w-0">
-                  No se pudo revisar tu hoja todavía. La subida automática está en pausa para no sobrescribir tus datos en la nube.
+                <span className="leading-snug flex-1 min-w-0 space-y-1">
+                  <span className="block">
+                    No se pudo revisar tu hoja todavía. La subida automática está en pausa para no sobrescribir tus datos en la nube.
+                  </span>
+                  {remoteSyncError ? (
+                    <span
+                      data-testid="sheets-pull-first-error-detail"
+                      className="block text-[11px] opacity-90"
+                    >
+                      Motivo: {remoteSyncError}
+                    </span>
+                  ) : null}
                 </span>
                 {onRetryRemoteCheck ? (
                   <button

@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
   Check,
+  ExternalLink,
   LifeBuoy,
   Pause,
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Trash2,
   Wind,
@@ -15,10 +17,15 @@ import {
   RegulationChecklistState,
   getBreathingPhase,
 } from '../utils/regulationChecklist';
+import { isValidGoogleSheetUrl } from '../utils/sheetsSync';
 
 interface EmergencyRegulationModalProps {
   isOpen: boolean;
   state: RegulationChecklistState;
+  sheetsConfigured?: boolean;
+  sheetsUrl?: string;
+  isRefreshingFromSheets?: boolean;
+  isSavingToSheets?: boolean;
   onClose: () => void;
   onToggleItem: (id: string) => void;
   onAddItem: (text: string) => void;
@@ -26,11 +33,17 @@ interface EmergencyRegulationModalProps {
   onRemoveItem: (id: string) => void;
   onResetChecks: () => void;
   onRestoreDefaults: () => void;
+  onRefreshFromSheets?: () => void;
+  onFinishEdit?: () => void;
 }
 
 export function EmergencyRegulationModal({
   isOpen,
   state,
+  sheetsConfigured = false,
+  sheetsUrl = '',
+  isRefreshingFromSheets = false,
+  isSavingToSheets = false,
   onClose,
   onToggleItem,
   onAddItem,
@@ -38,6 +51,8 @@ export function EmergencyRegulationModal({
   onRemoveItem,
   onResetChecks,
   onRestoreDefaults,
+  onRefreshFromSheets,
+  onFinishEdit,
 }: EmergencyRegulationModalProps) {
   const [editMode, setEditMode] = useState(false);
   const [newText, setNewText] = useState('');
@@ -196,7 +211,34 @@ export function EmergencyRegulationModal({
             >
               Checklist · {doneCount}/{totalCount}
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {sheetsConfigured && isValidGoogleSheetUrl(sheetsUrl) ? (
+                <a
+                  href={sheetsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="emergency-open-sheets-link"
+                  className="min-h-[34px] inline-flex items-center gap-1 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] text-[#2F4A39] text-[11px] font-medium px-2.5 whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  <span>Sheets</span>
+                </a>
+              ) : null}
+              {sheetsConfigured && onRefreshFromSheets ? (
+                <button
+                  type="button"
+                  data-testid="emergency-refresh-sheets-btn"
+                  disabled={isRefreshingFromSheets || isSavingToSheets}
+                  onClick={onRefreshFromSheets}
+                  className="min-h-[34px] inline-flex items-center gap-1 rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] disabled:opacity-50 text-[#4B514D] text-[11px] font-medium px-2.5 cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 ${isRefreshingFromSheets ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>Actualizar</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 data-testid="emergency-reset-btn"
@@ -210,7 +252,15 @@ export function EmergencyRegulationModal({
                 type="button"
                 data-testid="emergency-edit-toggle"
                 aria-pressed={editMode}
-                onClick={() => setEditMode((prev) => !prev)}
+                disabled={isSavingToSheets}
+                onClick={() => {
+                  if (editMode) {
+                    setEditMode(false);
+                    onFinishEdit?.();
+                  } else {
+                    setEditMode(true);
+                  }
+                }}
                 className={`min-h-[34px] inline-flex items-center gap-1 rounded-full border text-[11px] font-medium px-3 cursor-pointer whitespace-nowrap transition-colors ${
                   editMode
                     ? 'border-[#C9D9CE] bg-[#ECF2EE] text-[#2F4A39]'
@@ -218,7 +268,13 @@ export function EmergencyRegulationModal({
                 }`}
               >
                 <Pencil className="w-3 h-3" aria-hidden="true" />
-                <span>{editMode ? 'Listo' : 'Editar lista'}</span>
+                <span>
+                  {editMode
+                    ? isSavingToSheets
+                      ? 'Guardando...'
+                      : 'Guardar'
+                    : 'Editar lista'}
+                </span>
               </button>
             </div>
           </div>
@@ -328,6 +384,10 @@ export function EmergencyRegulationModal({
               </button>
             </div>
           ) : null}
+
+          <p className="text-[11px] text-[#757C77] leading-relaxed">
+            Puedes editar esta lista aquí o desde la pestaña «Emergencia» de Google Sheets (tras actualizar el script en Configuración → Google Sheets).
+          </p>
         </div>
 
         {/* Footer */}

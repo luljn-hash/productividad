@@ -4,6 +4,7 @@ import {
   DEFAULT_REGULATION_TEXTS,
   addRegulationItem,
   createDefaultRegulationState,
+  finalizeRegulationState,
   getBreathingPhase,
   removeRegulationItem,
   resetRegulationChecks,
@@ -36,7 +37,7 @@ test('regulation checklist default state and sanitization', () => {
   assert.notEqual(sanitized.items[1].id, 'r1');
 });
 
-test('regulation checklist mutations: toggle, add, update, remove, reset, restore', () => {
+test('regulation checklist mutations: toggle, add, update (with spaces), finalize, remove, reset, restore', () => {
   let state = createDefaultRegulationState();
   state = toggleRegulationItem(state, 'reg-1');
   assert.equal(state.items[0].checked, true);
@@ -48,8 +49,15 @@ test('regulation checklist mutations: toggle, add, update, remove, reset, restor
   state = addRegulationItem(state, '   ');
   assert.equal(state.items.at(-1)?.id, 'reg-custom');
 
+  // Typing a trailing space must be preserved so users can enter multi-word items
+  state = updateRegulationItem(state, 'reg-custom', 'Abrir ventana ');
+  assert.equal(state.items.at(-1)?.text, 'Abrir ventana ');
+
   state = updateRegulationItem(state, 'reg-custom', 'Abrir ventana y mirar el cielo');
   assert.equal(state.items.at(-1)?.text, 'Abrir ventana y mirar el cielo');
+
+  state = updateRegulationItem(state, 'reg-custom', '  Pausa corta  ');
+  assert.equal(finalizeRegulationState(state).items.at(-1)?.text, 'Pausa corta');
 
   state = resetRegulationChecks(state);
   assert.ok(state.items.every((i) => !i.checked));

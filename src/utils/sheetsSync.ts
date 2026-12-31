@@ -31,9 +31,11 @@ import {
   sanitizeHabitColumns,
 } from './habitColumns';
 import {
+  DEFAULT_PRIORITY_HABITS,
   HourlyHabit,
   PriorityHabit,
   clampPomodoroMinutes,
+  sanitizePriorityHabits,
 } from './habitsAndExport';
 import {
   DialogueRow,
@@ -82,6 +84,16 @@ import {
   sanitizeDayClosingChecks,
   sanitizeDayClosingItems,
 } from './dayClosingChecklist';
+import {
+  DEFAULT_REGULATION_TEXTS,
+  RegulationChecklistItem,
+  RegulationChecklistState,
+  sanitizeRegulationState,
+} from './regulationChecklist';
+import {
+  PresenceState,
+  sanitizePresenceState,
+} from './presenceTracker';
 import { SundayChecklistItem } from './sundayChecklist';
 
 export interface SheetsSyncConfig {
@@ -127,6 +139,8 @@ export interface AnclaSyncSnapshot {
   dayClosingChecks?: DayClosingCheckState;
   gamification?: GamificationState;
   growthAreas?: GrowthAreaColumn[];
+  regulationChecklist?: RegulationChecklistState;
+  presenceState?: PresenceState;
 }
 
 export const SHEETS_TOKEN_PLACEHOLDER = 'PON_TU_TOKEN_AQUI';
@@ -534,6 +548,8 @@ export function sanitizeImportedSyncState(
     'planningTipsChecks' in obj ||
     'dayClosingItems' in obj ||
     'dayClosingChecks' in obj ||
+    'regulationChecklist' in obj ||
+    'presenceState' in obj ||
     'gamification' in obj ||
     'growthAreas' in obj;
   if (!hasKnownShape) return null;
@@ -731,6 +747,12 @@ export function sanitizeImportedSyncState(
     growthAreas: obj.growthAreas
       ? sanitizeGrowthAreas(obj.growthAreas)
       : undefined,
+    regulationChecklist: obj.regulationChecklist
+      ? sanitizeRegulationState(obj.regulationChecklist)
+      : undefined,
+    presenceState: obj.presenceState
+      ? sanitizePresenceState(obj.presenceState)
+      : undefined,
   };
 }
 
@@ -823,6 +845,8 @@ function doPost(e) {
         const saved = loadRawState_(ss);
         const tips = readTipsSheet_(ss);
         const dayClosing = readDayClosingSheet_(ss);
+        const emergency = readEmergencySheet_(ss);
+        const priorityHabits = readPriorityHabitsSheet_(ss);
         if (!saved) {
           return jsonResponse_({
             ok: true,
@@ -830,6 +854,8 @@ function doPost(e) {
             state: null,
             tips: tips,
             dayClosing: dayClosing,
+            emergency: emergency,
+            priorityHabits: priorityHabits,
             spreadsheetUrl: spreadsheetUrl,
           });
         }
@@ -840,6 +866,8 @@ function doPost(e) {
           state: saved.state,
           tips: tips,
           dayClosing: dayClosing,
+          emergency: emergency,
+          priorityHabits: priorityHabits,
         });
       }
 
@@ -875,6 +903,42 @@ function doPost(e) {
         return jsonResponse_({
           ok: true,
           items: savedClosing,
+          spreadsheetUrl: spreadsheetUrl,
+        });
+      }
+
+      if (action === 'pullEmergency') {
+        ensureEmergencySheetSeeded_(ss);
+        return jsonResponse_({
+          ok: true,
+          items: readEmergencySheet_(ss),
+          spreadsheetUrl: spreadsheetUrl,
+        });
+      }
+
+      if (action === 'saveEmergency') {
+        const savedEmergency = writeEmergencySheet_(ss, body.items);
+        return jsonResponse_({
+          ok: true,
+          items: savedEmergency,
+          spreadsheetUrl: spreadsheetUrl,
+        });
+      }
+
+      if (action === 'pullPriorityHabits') {
+        ensurePriorityHabitsSheetSeeded_(ss);
+        return jsonResponse_({
+          ok: true,
+          items: readPriorityHabitsSheet_(ss),
+          spreadsheetUrl: spreadsheetUrl,
+        });
+      }
+
+      if (action === 'savePriorityHabits') {
+        const savedPriorityHabits = writePriorityHabitsSheet_(ss, body.items);
+        return jsonResponse_({
+          ok: true,
+          items: savedPriorityHabits,
           spreadsheetUrl: spreadsheetUrl,
         });
       }
@@ -948,7 +1012,11 @@ function loadRawUpdatedAt_(ss) {
   const sheet = ss.getSheetByName(STATE_SHEET);
   if (!sheet || sheet.getLastRow() < 2) return null;
   const val = sheet.getRange(2, 3).getValue();
-  return val ? String(val) : '';
+  if (!val) return '';
+  if (val instanceof Date && typeof val.toISOString === 'function') {
+    return val.toISOString();
+  }
+  return String(val);
 }
 
 function loadRawState_(ss) {
@@ -1272,6 +1340,39 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
 
   // 13. Cierre_Dia (editable en Sheets: conserva Tarea/Nota y actualiza solo Hecho hoy/Fecha)
   syncDayClosingChecksToSheet_(ss, state.dayClosingChecks, state.activeDate);
+
+  // 14. Emergencia (editable en Sheets: pasos de regulación rápida)
+  if (state.regulationChecklist && Array.isArray(state.regulationChecklist.items)) {
+    writeEmergencySheet_(ss, state.regulationChecklist.items);
+  } else {
+    ensureEmergencySheetSeeded_(ss);
+  }
+
+  // 15. Habitos_Prioritarios (respaldo y orden editable en Sheets)
+  if (Array.isArray(state.priorityHabits)) {
+    writePriorityHabitsSheet_(ss, state.priorityHabits);
+  } else {
+    ensurePriorityHabitsSheetSeeded_(ss);
+  }
+
+  // 16. Presencia (sesiones del contador de presencia)
+  const pres = state.presenceState || {};
+  const presSessions = Array.isArray(pres.sessions) ? pres.sessions : [];
+  const presRows = [['Fecha', 'Segundos', 'Duración', 'Checklist', 'Nota']];
+  presSessions.forEach(function(s) {
+    const secs = Math.max(0, Math.round(Number(s.durationSeconds) || 0));
+    const mm = Math.floor(secs / 60);
+    const ssRem = secs % 60;
+    const formatted = (mm < 10 ? '0' : '') + mm + ':' + (ssRem < 10 ? '0' : '') + ssRem;
+    presRows.push([
+      safeCell_(s.dateKey || ''),
+      secs,
+      formatted,
+      safeCell_((s.checkedCount || 0) + '/' + (s.checklistTotal || 0)),
+      safeCell_(s.note || ''),
+    ]);
+  });
+  writeTable_(ss, 'Presencia', presRows);
 }
 
 function ensureTipsSheetSeeded_(ss) {
@@ -1470,6 +1571,121 @@ function writeDayClosingSheet_(ss, rawItems, checks) {
   return saved;
 }
 
+function ensureEmergencySheetSeeded_(ss) {
+  let sheet = ss.getSheetByName('Emergencia');
+  if (!sheet) sheet = ss.insertSheet('Emergencia');
+  if (sheet.getLastRow() >= 2) {
+    return sheet;
+  }
+  const seed = [
+    ['Paso', 'Hecho'],
+    ${DEFAULT_REGULATION_TEXTS.map(
+      (text) => `[${JSON.stringify(text)}, 'No']`
+    ).join(',\n    ')},
+  ];
+  sheet.clearContents();
+  sheet.getRange(1, 1, seed.length, 2).setValues(seed);
+  return sheet;
+}
+
+function readEmergencySheet_(ss) {
+  const sheet = ensureEmergencySheetSeeded_(ss);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  const values = sheet.getRange(2, 1, lastRow - 1, 2).getValues();
+  const out = [];
+  for (let i = 0; i < values.length; i++) {
+    const text = String(values[i][0] || '').trim();
+    if (!text) continue;
+    const doneRaw = String(values[i][1] || '').trim().toLowerCase();
+    const checked = doneRaw === 'sí' || doneRaw === 'si' || doneRaw === 'true' || doneRaw === '1' || doneRaw === 'x' || values[i][1] === true;
+    out.push({ id: 'reg-' + (out.length + 1), text: text, checked: checked });
+  }
+  return out;
+}
+
+function writeEmergencySheet_(ss, rawItems) {
+  let sheet = ss.getSheetByName('Emergencia');
+  if (!sheet) sheet = ss.insertSheet('Emergencia');
+  const rows = [['Paso', 'Hecho']];
+  const saved = [];
+  if (Array.isArray(rawItems)) {
+    for (let i = 0; i < rawItems.length; i++) {
+      const item = rawItems[i];
+      if (!item || typeof item !== 'object') continue;
+      const text = String(item.text || '').trim();
+      if (!text) continue;
+      const checked = Boolean(item.checked);
+      const nextId = 'reg-' + (saved.length + 1);
+      rows.push([safeCell_(text), checked ? 'Sí' : 'No']);
+      saved.push({ id: nextId, text: text, checked: checked });
+    }
+  }
+  sheet.clearContents();
+  sheet.getRange(1, 1, rows.length, 2).setValues(rows);
+  return saved;
+}
+
+function ensurePriorityHabitsSheetSeeded_(ss) {
+  let sheet = ss.getSheetByName('Habitos_Prioritarios');
+  if (!sheet) sheet = ss.insertSheet('Habitos_Prioritarios');
+  if (sheet.getLastRow() >= 2) {
+    return sheet;
+  }
+  const seed = [
+    ['Orden', 'ID', 'Hábito', 'Hecho'],
+    ${DEFAULT_PRIORITY_HABITS.map(
+      (h, idx) => `[${idx + 1}, ${JSON.stringify(h.id)}, ${JSON.stringify(h.text)}, 'No']`
+    ).join(',\n    ')},
+  ];
+  sheet.clearContents();
+  sheet.getRange(1, 1, seed.length, 4).setValues(seed);
+  return sheet;
+}
+
+function readPriorityHabitsSheet_(ss) {
+  const sheet = ensurePriorityHabitsSheetSeeded_(ss);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  const values = sheet.getRange(2, 1, lastRow - 1, 4).getValues();
+  const out = [];
+  for (let i = 0; i < values.length; i++) {
+    const idRaw = String(values[i][1] || '').trim();
+    const text = String(values[i][2] || '').trim();
+    if (!text) continue;
+    const doneRaw = String(values[i][3] || '').trim().toLowerCase();
+    const done = doneRaw === 'sí' || doneRaw === 'si' || doneRaw === 'true' || doneRaw === '1' || doneRaw === 'x' || values[i][3] === true;
+    out.push({
+      id: idRaw || ('ph-sheet-' + (out.length + 1)),
+      text: text,
+      done: done,
+    });
+  }
+  return out;
+}
+
+function writePriorityHabitsSheet_(ss, rawItems) {
+  let sheet = ss.getSheetByName('Habitos_Prioritarios');
+  if (!sheet) sheet = ss.insertSheet('Habitos_Prioritarios');
+  const rows = [['Orden', 'ID', 'Hábito', 'Hecho']];
+  const saved = [];
+  if (Array.isArray(rawItems)) {
+    for (let i = 0; i < rawItems.length; i++) {
+      const item = rawItems[i];
+      if (!item || typeof item !== 'object') continue;
+      const text = String(item.text || '').trim();
+      if (!text) continue;
+      const id = String(item.id || '').trim() || ('ph-sheet-' + (saved.length + 1));
+      const done = Boolean(item.done);
+      rows.push([saved.length + 1, safeCell_(id), safeCell_(text), done ? 'Sí' : 'No']);
+      saved.push({ id: id, text: text, done: done });
+    }
+  }
+  sheet.clearContents();
+  sheet.getRange(1, 1, rows.length, 4).setValues(rows);
+  return saved;
+}
+
 function ensureAreaTasksSheet_(ss) {
   let sheet = ss.getSheetByName('Tareas_Areas');
   if (!sheet) sheet = ss.insertSheet('Tareas_Areas');
@@ -1557,13 +1773,23 @@ async function postToAppsScript(
   endpointUrl: string,
   payload: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
-  const response = await fetch(endpointUrl.trim(), {
-    method: 'POST',
-    redirect: 'follow',
-    // text/plain avoids CORS OPTIONS preflight which Google Apps Script rejects
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload),
-  });
+  let response: Response;
+  try {
+    response = await fetch(endpointUrl.trim(), {
+      method: 'POST',
+      redirect: 'follow',
+      // text/plain avoids CORS OPTIONS preflight which Google Apps Script rejects
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error(
+        'No se pudo conectar con /exec. Revisa que en Apps Script esté «Quién tiene acceso: Cualquier persona», que el enlace termine en /exec y tu conexión.'
+      );
+    }
+    throw err;
+  }
 
   if (!response.ok) {
     throw new Error(`Google Sheets respondió con error (${response.status}).`);
@@ -1651,7 +1877,11 @@ export async function checkSheetsVersion(config: SheetsSyncConfig): Promise<{
     const data = await postToAppsScript(config.endpointUrl, payload);
     if (!data.ok) {
       const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
-      if (/no reconocida|no soportada/i.test(serverErr)) {
+      if (
+        /no reconocida|no soportada|desconocida|unknown action|invalid action/i.test(
+          serverErr
+        )
+      ) {
         return { ok: false, unsupported: true, message: serverErr };
       }
       return {
@@ -2087,6 +2317,240 @@ export async function saveDayClosingToSheets(
         err instanceof Error
           ? err.message
           : 'No se pudo guardar en Google Sheets (quedó guardado en este navegador).',
+    };
+  }
+}
+
+export async function pullEmergencyFromSheets(config: SheetsSyncConfig): Promise<{
+  ok: boolean;
+  message: string;
+  items?: RegulationChecklistItem[];
+  spreadsheetUrl?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return {
+      ok: false,
+      message: 'Configura Google Sheets primero para leer la pestaña «Emergencia».',
+    };
+  }
+  try {
+    const data = await postToAppsScript(config.endpointUrl, {
+      action: 'pullEmergency',
+      app: 'ANCLA',
+      token: config.token.trim(),
+    });
+    if (!data.ok) {
+      const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
+      if (/no reconocida|no soportada|desconocida|unknown action/i.test(serverErr)) {
+        return {
+          ok: false,
+          message:
+            'Actualiza e implementa nuevamente tu Google Apps Script desde Configuración → Google Sheets para leer la pestaña Emergencia.',
+        };
+      }
+      return {
+        ok: false,
+        message:
+          serverErr || 'No se pudo cargar la lista de emergencia desde Google Sheets.',
+      };
+    }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
+    const clean = sanitizeRegulationState({ items: data.items });
+    return {
+      ok: true,
+      message: `Lista de emergencia actualizada desde «Emergencia» (${clean.items.length}).`,
+      items: clean.items,
+      spreadsheetUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo conectar con Google Sheets para actualizar la lista de emergencia.',
+    };
+  }
+}
+
+export async function saveEmergencyToSheets(
+  config: SheetsSyncConfig,
+  items: ReadonlyArray<RegulationChecklistItem>
+): Promise<{
+  ok: boolean;
+  message: string;
+  items?: RegulationChecklistItem[];
+  spreadsheetUrl?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return {
+      ok: false,
+      message: 'Guardado solo en este navegador (Google Sheets no está configurado).',
+    };
+  }
+  try {
+    const clean = sanitizeRegulationState({ items });
+    const data = await postToAppsScript(config.endpointUrl, {
+      action: 'saveEmergency',
+      app: 'ANCLA',
+      token: config.token.trim(),
+      items: clean.items,
+    });
+    if (!data.ok) {
+      const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
+      if (/no reconocida|no soportada|desconocida|unknown action/i.test(serverErr)) {
+        return {
+          ok: false,
+          message:
+            'Guardado localmente. Para sincronizar la pestaña Emergencia, actualiza e implementa nuevamente el script desde Configuración → Google Sheets.',
+        };
+      }
+      return {
+        ok: false,
+        message:
+          serverErr || 'No se pudo guardar la lista de emergencia en Google Sheets.',
+      };
+    }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
+    const saved = Array.isArray(data.items)
+      ? sanitizeRegulationState({ items: data.items }).items
+      : clean.items;
+    return {
+      ok: true,
+      message: `Lista guardada en la pestaña «Emergencia» (${saved.length}).`,
+      items: saved,
+      spreadsheetUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo guardar en Google Sheets (quedó guardado en este navegador).',
+    };
+  }
+}
+
+export async function pullPriorityHabitsFromSheets(config: SheetsSyncConfig): Promise<{
+  ok: boolean;
+  message: string;
+  items?: PriorityHabit[];
+  spreadsheetUrl?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return {
+      ok: false,
+      message: 'Configura Google Sheets primero para leer «Habitos_Prioritarios».',
+    };
+  }
+  try {
+    const data = await postToAppsScript(config.endpointUrl, {
+      action: 'pullPriorityHabits',
+      app: 'ANCLA',
+      token: config.token.trim(),
+    });
+    if (!data.ok) {
+      const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
+      if (/no reconocida|no soportada|desconocida|unknown action/i.test(serverErr)) {
+        return {
+          ok: false,
+          message:
+            'Actualiza e implementa nuevamente tu Google Apps Script desde Configuración → Google Sheets para leer la pestaña Habitos_Prioritarios.',
+        };
+      }
+      return {
+        ok: false,
+        message:
+          serverErr || 'No se pudieron cargar los hábitos prioritarios desde Google Sheets.',
+      };
+    }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
+    const clean = sanitizePriorityHabits(data.items);
+    return {
+      ok: true,
+      message: `Hábitos prioritarios cargados desde «Habitos_Prioritarios» (${clean.length}).`,
+      items: clean,
+      spreadsheetUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo conectar con Google Sheets para actualizar los hábitos prioritarios.',
+    };
+  }
+}
+
+export async function savePriorityHabitsToSheets(
+  config: SheetsSyncConfig,
+  items: ReadonlyArray<PriorityHabit>
+): Promise<{
+  ok: boolean;
+  message: string;
+  items?: PriorityHabit[];
+  spreadsheetUrl?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return {
+      ok: false,
+      message: 'Guardado solo en este navegador (Google Sheets no está configurado).',
+    };
+  }
+  try {
+    const clean = sanitizePriorityHabits(items);
+    const data = await postToAppsScript(config.endpointUrl, {
+      action: 'savePriorityHabits',
+      app: 'ANCLA',
+      token: config.token.trim(),
+      items: clean,
+    });
+    if (!data.ok) {
+      const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
+      if (/no reconocida|no soportada|desconocida|unknown action/i.test(serverErr)) {
+        return {
+          ok: false,
+          message:
+            'Guardado localmente. Para respaldar en «Habitos_Prioritarios», actualiza e implementa nuevamente el script desde Configuración → Google Sheets.',
+        };
+      }
+      return {
+        ok: false,
+        message:
+          serverErr || 'No se pudieron respaldar los hábitos prioritarios en Google Sheets.',
+      };
+    }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
+    const saved = Array.isArray(data.items)
+      ? sanitizePriorityHabits(data.items)
+      : clean;
+    return {
+      ok: true,
+      message: `Hábitos prioritarios respaldados en «Habitos_Prioritarios» (${saved.length}).`,
+      items: saved,
+      spreadsheetUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo respaldar en Google Sheets (quedó guardado en este navegador).',
     };
   }
 }

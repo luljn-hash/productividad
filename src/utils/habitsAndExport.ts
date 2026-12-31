@@ -332,3 +332,65 @@ export function clampPomodoroMinutes(minutes: number): number {
   }
   return Math.min(120, Math.max(1, Math.round(minutes)));
 }
+
+export function reorderPriorityHabits(
+  habits: ReadonlyArray<PriorityHabit>,
+  draggedId: string,
+  targetId: string
+): PriorityHabit[] {
+  if (!draggedId || !targetId || draggedId === targetId) {
+    return [...habits];
+  }
+  const fromIndex = habits.findIndex((h) => h.id === draggedId);
+  const toIndex = habits.findIndex((h) => h.id === targetId);
+  if (fromIndex === -1 || toIndex === -1) {
+    return [...habits];
+  }
+  const next = [...habits];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+
+export function movePriorityHabitByOffset(
+  habits: ReadonlyArray<PriorityHabit>,
+  id: string,
+  delta: -1 | 1
+): PriorityHabit[] {
+  const fromIndex = habits.findIndex((h) => h.id === id);
+  if (fromIndex === -1) return [...habits];
+  const toIndex = fromIndex + delta;
+  if (toIndex < 0 || toIndex >= habits.length) return [...habits];
+  const next = [...habits];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+
+export function sanitizePriorityHabits(raw: unknown): PriorityHabit[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PriorityHabit[] = [];
+  const seenIds = new Set<string>();
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as { id?: unknown; text?: unknown; done?: unknown };
+    const text = typeof obj.text === 'string' ? obj.text.trim() : '';
+    if (!text) continue;
+    let id =
+      typeof obj.id === 'string' && obj.id.trim()
+        ? obj.id.trim()
+        : `ph-sheet-${i + 1}`;
+    if (seenIds.has(id)) {
+      id = `${id}-${i + 1}`;
+    }
+    seenIds.add(id);
+    const doneRaw = obj.done;
+    const done =
+      doneRaw === true ||
+      (typeof doneRaw === 'string' &&
+        ['sí', 'si', 'true', '1', 'x'].includes(doneRaw.trim().toLowerCase()));
+    out.push({ id, text, done });
+  }
+  return out;
+}

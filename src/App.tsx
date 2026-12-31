@@ -7,11 +7,13 @@ import { DayPlanner } from './components/DayPlanner';
 import { DayReviewBar } from './components/DayReviewBar';
 import { DialogueTablePanel } from './components/DialogueTablePanel';
 import { EmergencyRegulationModal } from './components/EmergencyRegulationModal';
+import { PresenceCounterModal } from './components/PresenceCounterModal';
 import { FloatingAnchor } from './components/FloatingAnchor';
 import { HabitColumnsBoard } from './components/HabitColumnsBoard';
 import { HabitsModal } from './components/HabitsModal';
 import { LearningObjectivesPanel } from './components/LearningObjectivesPanel';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { DesktopNavBar, DesktopNavViewMode } from './components/DesktopNavBar';
 import { PeriodPlannerPanel } from './components/PeriodPlannerPanel';
 import {
   PomodoroCard,
@@ -81,6 +83,7 @@ import {
   hasAnyDayActivity,
   isLegacyDefaultHourlyHabits,
   isLegacyDefaultPriorityHabits,
+  reorderPriorityHabits,
   shouldAutoRolloverDay,
   triggerTextFileDownload,
 } from './utils/habitsAndExport';
@@ -165,12 +168,16 @@ import {
   parseShareableSyncHash,
   pullAreaTasksFromSheets,
   pullDayClosingFromSheets,
+  pullEmergencyFromSheets,
+  pullPriorityHabitsFromSheets,
   pullSnapshotFromSheets,
   pullTipsFromSheets,
   pushSnapshotToSheets,
   sanitizeSheetsSyncConfig,
   saveAreaTasksToSheets,
   saveDayClosingToSheets,
+  saveEmergencyToSheets,
+  savePriorityHabitsToSheets,
   saveTipsToSheets,
   shouldApplyRemoteSnapshot,
 } from './utils/sheetsSync';
@@ -179,6 +186,7 @@ import {
   RegulationChecklistState,
   addRegulationItem,
   createDefaultRegulationState,
+  finalizeRegulationState,
   removeRegulationItem,
   resetRegulationChecks,
   restoreDefaultRegulationItems,
@@ -186,6 +194,21 @@ import {
   toggleRegulationItem,
   updateRegulationItem,
 } from './utils/regulationChecklist';
+import {
+  PRESENCE_STORAGE_KEY,
+  PresenceState,
+  addPresenceChecklistItem,
+  addPresenceSession,
+  createDefaultPresenceState,
+  finalizePresenceChecklist,
+  removePresenceChecklistItem,
+  removePresenceSession,
+  resetPresenceChecklistChecks,
+  restoreDefaultPresenceChecklist,
+  sanitizePresenceState,
+  togglePresenceChecklistItem,
+  updatePresenceChecklistItem,
+} from './utils/presenceTracker';
 import {
   DayClosingItem,
   cloneDefaultDayClosingItems,
@@ -336,6 +359,7 @@ const STORAGE_KEYS = {
   gamification: 'ancla_gamification_v1',
   growthAreas: 'ancla_growth_areas_v1',
   regulationChecklist: REGULATION_STORAGE_KEY,
+  presence: PRESENCE_STORAGE_KEY,
 } as const;
 
 interface PomodoroSession {
@@ -916,6 +940,16 @@ function readStoredRegulationChecklist(): RegulationChecklistState {
   }
 }
 
+function readStoredPresenceState(): PresenceState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.presence);
+    if (!raw) return createDefaultPresenceState();
+    return sanitizePresenceState(JSON.parse(raw));
+  } catch {
+    return createDefaultPresenceState();
+  }
+}
+
 function readStoredGamification(todayKey: string): GamificationState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.gamification);
@@ -1110,12 +1144,27 @@ export default function App() {
     readStoredGamification(getLocalDateKey())
   );
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
+  const settingsModalOpenRef = useRef<boolean>(false);
+  settingsModalOpenRef.current = settingsModalOpen;
   const [emergencyModalOpen, setEmergencyModalOpen] = useState<boolean>(false);
   const [regulationState, setRegulationState] = useState<RegulationChecklistState>(() =>
     readStoredRegulationChecklist()
   );
+  const [presenceModalOpen, setPresenceModalOpen] = useState<boolean>(false);
+  const [presenceState, setPresenceState] = useState<PresenceState>(() =>
+    readStoredPresenceState()
+  );
+  const [presenceRunning, setPresenceRunning] = useState<boolean>(false);
+  const [presenceElapsedSeconds, setPresenceElapsedSeconds] = useState<number>(0);
+  const presenceStartMsRef = useRef<number | null>(null);
+  const presenceAccumulatedMsRef = useRef<number>(0);
+  const [isRefreshingEmergency, setIsRefreshingEmergency] = useState<boolean>(false);
+  const [isSavingEmergency, setIsSavingEmergency] = useState<boolean>(false);
+  const [isRefreshingPriorityHabits, setIsRefreshingPriorityHabits] = useState<boolean>(false);
+  const [isSavingPriorityHabits, setIsSavingPriorityHabits] = useState<boolean>(false);
   const [isSheetsSyncing, setIsSheetsSyncing] = useState<boolean>(false);
   const [remoteSyncBlocked, setRemoteSyncBlocked] = useState<boolean>(false);
+  const [remoteSyncError, setRemoteSyncError] = useState<string | null>(null);
   const isTodaySunday = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('day') === 'sunday' || params.get('mode') === 'sunday') return true;
@@ -1803,6 +1852,55 @@ export default function App() {
     }
   }, [regulationState]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.presence,
+        JSON.stringify(presenceState)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [presenceState]);
+
+  useEffect(() => {
+    if (!presenceRunning) return;
+    const tick = () => {
+      const start = presenceStartMsRef.current;
+      if (start === null) return;
+      const totalMs = presenceAccumulatedMsRef.current + Math.max(0, Date.now() - start);
+      setPresenceElapsedSeconds(Math.floor(totalMs / 1000));
+    };
+    tick();
+    const id = window.setInterval(tick, 250);
+    return () => window.clearInterval(id);
+  }, [presenceRunning]);
+
+  const handleStartPresence = useCallback(() => {
+    if (presenceRunning) return;
+    presenceStartMsRef.current = Date.now();
+    setPresenceRunning(true);
+  }, [presenceRunning]);
+
+  const handleStopPresence = useCallback((): number => {
+    const start = presenceStartMsRef.current;
+    const extraMs = start !== null ? Math.max(0, Date.now() - start) : 0;
+    const totalMs = presenceAccumulatedMsRef.current + extraMs;
+    presenceAccumulatedMsRef.current = totalMs;
+    presenceStartMsRef.current = null;
+    const capturedSeconds = Math.floor(totalMs / 1000);
+    setPresenceElapsedSeconds(capturedSeconds);
+    setPresenceRunning(false);
+    return capturedSeconds;
+  }, []);
+
+  const handleResetPresenceTimer = useCallback(() => {
+    presenceStartMsRef.current = null;
+    presenceAccumulatedMsRef.current = 0;
+    setPresenceElapsedSeconds(0);
+    setPresenceRunning(false);
+  }, []);
+
   // 1-tap iPhone / Mac setup via #ancla_sync=... URL hash (never sent to HTTP servers)
   useEffect(() => {
     const parsed = parseShareableSyncHash(window.location.hash);
@@ -1822,6 +1920,7 @@ export default function App() {
     lastSyncedRemoteISORef.current = null;
     lastLocalEditISORef.current = null;
     setRemoteSyncBlocked(false);
+    setRemoteSyncError(null);
     setSheetsSyncConfig((prev) => ({
       ...prev,
       endpointUrl: parsed.endpointUrl,
@@ -2042,6 +2141,8 @@ export default function App() {
       },
       gamification,
       growthAreas,
+      regulationChecklist: finalizeRegulationState(regulationState),
+      presenceState: finalizePresenceChecklist(presenceState),
     };
   }, [
     theme,
@@ -2071,6 +2172,8 @@ export default function App() {
     dayClosingCheckedIds,
     gamification,
     growthAreas,
+    regulationState,
+    presenceState,
   ]);
 
   const syncDataFingerprint = useMemo(
@@ -2103,6 +2206,7 @@ export default function App() {
         dayClosingCheckedIds,
         gamification,
         growthAreas,
+        presenceState: finalizePresenceChecklist(presenceState),
       }),
     [
       theme,
@@ -2132,6 +2236,7 @@ export default function App() {
       dayClosingCheckedIds,
       gamification,
       growthAreas,
+      presenceState,
     ]
   );
 
@@ -2186,6 +2291,12 @@ export default function App() {
       }
       if (snap.growthAreas) {
         setGrowthAreas(snap.growthAreas);
+      }
+      if (snap.regulationChecklist) {
+        setRegulationState(snap.regulationChecklist);
+      }
+      if (snap.presenceState) {
+        setPresenceState(snap.presenceState);
       }
     },
     []
@@ -2326,6 +2437,7 @@ export default function App() {
               // Sheet is genuinely blank: safe to unlock auto-push for future edits
               remoteSyncReadyRef.current = true;
               setRemoteSyncBlocked(false);
+              setRemoteSyncError(null);
               return;
             }
             remoteVersionISO = ver.updatedAtISO ?? null;
@@ -2339,15 +2451,18 @@ export default function App() {
             });
           } else {
             // Network/CORS/server error: keep auto-push locked so we never wipe the cloud
+            const reason =
+              ver.message?.trim() || 'No se pudo comprobar la hoja.';
             if (!remoteSyncReadyRef.current) {
               setRemoteSyncBlocked(true);
+              setRemoteSyncError(reason);
             }
-            if (options?.showToastOnError || isFirstDeviceSync) {
+            if ((options?.showToastOnError || isFirstDeviceSync) && !settingsModalOpenRef.current) {
               const now = Date.now();
               if (now - lastSyncErrorToastMsRef.current > 20000) {
                 lastSyncErrorToastMsRef.current = now;
                 showToast(
-                  'No se pudo revisar Google Sheets. Tus cambios locales no sobrescribirán la hoja hasta conectar.'
+                  `Google Sheets: ${reason} (subida en pausa para proteger tu hoja).`
                 );
               }
             }
@@ -2358,6 +2473,7 @@ export default function App() {
         if (!shouldFetchFull) {
           remoteSyncReadyRef.current = true;
           setRemoteSyncBlocked(false);
+          setRemoteSyncError(null);
           return;
         }
 
@@ -2368,17 +2484,21 @@ export default function App() {
             // Confirmed genuinely empty sheet on legacy script
             remoteSyncReadyRef.current = true;
             setRemoteSyncBlocked(false);
+            setRemoteSyncError(null);
             return;
           }
+          const reason =
+            res.message?.trim() || 'No se pudo leer la hoja.';
           if (!remoteSyncReadyRef.current) {
             setRemoteSyncBlocked(true);
+            setRemoteSyncError(reason);
           }
-          if (options?.showToastOnError || isFirstDeviceSync) {
+          if ((options?.showToastOnError || isFirstDeviceSync) && !settingsModalOpenRef.current) {
             const now = Date.now();
             if (now - lastSyncErrorToastMsRef.current > 20000) {
               lastSyncErrorToastMsRef.current = now;
               showToast(
-                'No se pudo revisar Google Sheets. Tus cambios locales no sobrescribirán la hoja hasta conectar.'
+                `Google Sheets: ${reason} (subida en pausa para proteger tu hoja).`
               );
             }
           }
@@ -2402,6 +2522,7 @@ export default function App() {
         ) {
           remoteSyncReadyRef.current = true;
           setRemoteSyncBlocked(false);
+          setRemoteSyncError(null);
           return;
         }
 
@@ -2413,6 +2534,7 @@ export default function App() {
         lastSyncedRemoteISORef.current = resolvedRemoteISO;
         remoteSyncReadyRef.current = true;
         setRemoteSyncBlocked(false);
+        setRemoteSyncError(null);
         setSheetsSyncConfig((prev) => ({
           ...prev,
           lastPullISO: new Date().toISOString(),
@@ -2440,6 +2562,7 @@ export default function App() {
       !isSheetsSyncConfigured(sheetsSyncConfig)
     ) {
       setRemoteSyncBlocked(false);
+      setRemoteSyncError(null);
       return;
     }
 
@@ -2492,6 +2615,7 @@ export default function App() {
         lastSyncedRemoteISORef.current = confirmedISO;
         remoteSyncReadyRef.current = true;
         setRemoteSyncBlocked(false);
+        setRemoteSyncError(null);
         setSheetsSyncConfig((prev) => ({
           ...prev,
           ...target,
@@ -2517,6 +2641,7 @@ export default function App() {
         if (res.empty) {
           remoteSyncReadyRef.current = true;
           setRemoteSyncBlocked(false);
+          setRemoteSyncError(null);
         }
         return { ok: false, message: res.message };
       }
@@ -2530,6 +2655,7 @@ export default function App() {
       lastLocalEditISORef.current = null;
       remoteSyncReadyRef.current = true;
       setRemoteSyncBlocked(false);
+      setRemoteSyncError(null);
       applyRemoteSnapshot(res.snapshot);
       setSheetsSyncConfig((prev) => ({
         ...prev,
@@ -2640,6 +2766,84 @@ export default function App() {
     },
     [sheetsSyncConfig, dayClosingCheckedIds, showToast]
   );
+
+  const handleRefreshEmergencyFromSheets = useCallback(async () => {
+    setIsRefreshingEmergency(true);
+    const res = await pullEmergencyFromSheets(sheetsSyncConfig);
+    setIsRefreshingEmergency(false);
+    if (res.ok && res.items) {
+      skipNextAutoPushRef.current = true;
+      setRegulationState({ items: res.items });
+      if (res.spreadsheetUrl) {
+        setSheetsSyncConfig((prev) => ({ ...prev, sheetUrl: res.spreadsheetUrl }));
+      }
+    }
+    showToast(res.message);
+  }, [sheetsSyncConfig, showToast]);
+
+  const handleSaveEmergencyToSheets = useCallback(
+    async (nextState?: RegulationChecklistState) => {
+      const clean = finalizeRegulationState(nextState ?? regulationState);
+      setRegulationState(clean);
+      if (!isSheetsSyncConfigured(sheetsSyncConfig)) {
+        showToast('Lista de emergencia guardada en este dispositivo.');
+        return;
+      }
+      setIsSavingEmergency(true);
+      const res = await saveEmergencyToSheets(sheetsSyncConfig, clean.items);
+      setIsSavingEmergency(false);
+      if (res.ok && res.items) {
+        skipNextAutoPushRef.current = true;
+        setRegulationState({ items: res.items });
+        if (res.spreadsheetUrl) {
+          setSheetsSyncConfig((prev) => ({ ...prev, sheetUrl: res.spreadsheetUrl }));
+        }
+      }
+      showToast(res.message);
+    },
+    [regulationState, sheetsSyncConfig, showToast]
+  );
+
+  const handleReorderPriorityHabits = useCallback(
+    (draggedId: string, targetId: string) => {
+      setPriorityHabits((prev) => reorderPriorityHabits(prev, draggedId, targetId));
+    },
+    []
+  );
+
+  const handleRefreshPriorityHabitsFromSheets = useCallback(async () => {
+    setIsRefreshingPriorityHabits(true);
+    const res = await pullPriorityHabitsFromSheets(sheetsSyncConfig);
+    setIsRefreshingPriorityHabits(false);
+    if (res.ok && res.items) {
+      skipNextAutoPushRef.current = true;
+      setPriorityHabits(res.items);
+      if (res.spreadsheetUrl) {
+        setSheetsSyncConfig((prev) => ({ ...prev, sheetUrl: res.spreadsheetUrl }));
+      }
+    }
+    showToast(res.message);
+  }, [sheetsSyncConfig, showToast]);
+
+  const handleSavePriorityHabitsToSheets = useCallback(async () => {
+    if (!isSheetsSyncConfigured(sheetsSyncConfig)) {
+      showToast('Configura Google Sheets primero para respaldar tus hábitos prioritarios.');
+      return;
+    }
+    setIsSavingPriorityHabits(true);
+    const res = await savePriorityHabitsToSheets(sheetsSyncConfig, priorityHabits);
+    setIsSavingPriorityHabits(false);
+    if (res.ok) {
+      skipNextAutoPushRef.current = true;
+      if (res.items) {
+        setPriorityHabits(res.items);
+      }
+      if (res.spreadsheetUrl) {
+        setSheetsSyncConfig((prev) => ({ ...prev, sheetUrl: res.spreadsheetUrl }));
+      }
+    }
+    showToast(res.message);
+  }, [priorityHabits, sheetsSyncConfig, showToast]);
 
   const handlePullAreaTasksFromSheet = useCallback(async () => {
     setAreaTasksSyncBusy(true);
@@ -3314,7 +3518,37 @@ export default function App() {
         onOpenSettings={() => setSettingsModalOpen(true)}
         onExportFullSheet={handleExportFullSheet}
         onOpenEmergency={() => setEmergencyModalOpen(true)}
+        onOpenPresence={() => setPresenceModalOpen(true)}
+        presenceRunning={presenceRunning}
+        presenceElapsedSeconds={presenceElapsedSeconds}
         sheetUrl={sheetsSyncConfig.sheetUrl}
+        desktopNav={
+          <DesktopNavBar
+            activeView={viewMode}
+            pomodoroRunning={pomodoroRunning}
+            isTodaySunday={isTodaySunday}
+            onSelectView={(nextView: DesktopNavViewMode) => {
+              const alreadyOnSame = viewMode === nextView;
+              if (nextView === 'pomodoro') {
+                handleSelectPomodoroTab();
+              } else {
+                setViewMode(nextView);
+              }
+              window.requestAnimationFrame(() => {
+                if (nextView === 'routine' && alreadyOnSame) {
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  return;
+                }
+                const anchor = document.getElementById('main-view-anchor');
+                if (anchor) {
+                  anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                } else {
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              });
+            }}
+          />
+        }
       />
 
       <main className="flex-1 w-full max-w-6xl mx-auto px-3.5 sm:px-6 py-3 sm:py-6 pb-24 md:pb-28 space-y-2.5 sm:space-y-3">
@@ -3426,13 +3660,13 @@ export default function App() {
           }}
         />
 
-        {/* Clean segmented toggle: single scrollable row on mobile, wrapped on desktop */}
-        <div
-          id="main-view-anchor"
-          className="scroll-mt-3 mb-3.5 sm:mb-4 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 overflow-x-auto no-scrollbar"
-        >
+        {/* Anchor used by both DesktopNavBar and MobileBottomNav smooth scrolling */}
+        <div id="main-view-anchor" className="scroll-mt-4" />
+
+        {/* Clean segmented toggle: single scrollable row on mobile (desktop uses DesktopNavBar above) */}
+        <div className="md:hidden mb-3.5 sm:mb-4 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 overflow-x-auto no-scrollbar">
           <div
-            className="inline-flex flex-nowrap sm:flex-wrap items-center gap-1 p-1 rounded-full sm:rounded-3xl md:rounded-full bg-[#ECE8DF] border border-[#E2DDD2]"
+            className="inline-flex flex-nowrap sm:flex-wrap items-center gap-1 p-1 rounded-full sm:rounded-3xl bg-[#ECE8DF] border border-[#E2DDD2]"
             role="tablist"
             aria-label="Modo de enfoque"
           >
@@ -3874,6 +4108,17 @@ export default function App() {
             onDeletePriority={(id) =>
               setPriorityHabits((prev) => prev.filter((h) => h.id !== id))
             }
+            onReorderPriority={handleReorderPriorityHabits}
+            sheetsConfigured={isSheetsSyncConfigured(sheetsSyncConfig)}
+            sheetsUrl={sheetsSyncConfig.sheetUrl || ''}
+            isRefreshingPriorityFromSheets={isRefreshingPriorityHabits}
+            isSavingPriorityToSheets={isSavingPriorityHabits}
+            onRefreshPriorityFromSheets={() => {
+              void handleRefreshPriorityHabitsFromSheets();
+            }}
+            onSavePriorityToSheets={() => {
+              void handleSavePriorityHabitsToSheets();
+            }}
             onToggleColumnItem={(columnKey, id) =>
               setHabitColumns((prev) =>
                 toggleHabitInColumn(prev, columnKey, id)
@@ -4701,6 +4946,17 @@ export default function App() {
         onDeletePriority={(id) =>
           setPriorityHabits((prev) => prev.filter((h) => h.id !== id))
         }
+        onReorderPriority={handleReorderPriorityHabits}
+        sheetsConfigured={isSheetsSyncConfigured(sheetsSyncConfig)}
+        sheetsUrl={sheetsSyncConfig.sheetUrl || ''}
+        isRefreshingPriorityFromSheets={isRefreshingPriorityHabits}
+        isSavingPriorityToSheets={isSavingPriorityHabits}
+        onRefreshPriorityFromSheets={() => {
+          void handleRefreshPriorityHabitsFromSheets();
+        }}
+        onSavePriorityToSheets={() => {
+          void handleSavePriorityHabitsToSheets();
+        }}
         onToggleHourly={(id) =>
           setHourlyHabits((prev) =>
             prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
@@ -4790,6 +5046,7 @@ export default function App() {
         config={sheetsSyncConfig}
         isSyncing={isSheetsSyncing}
         remoteSyncBlocked={remoteSyncBlocked}
+        remoteSyncError={remoteSyncError}
         onClose={() => setSettingsModalOpen(false)}
         onSaveConfig={(patch) => {
           const prev = sheetsSyncConfigRef.current;
@@ -4812,6 +5069,7 @@ export default function App() {
             lastLocalEditISORef.current = null;
             versionCheckUnsupportedRef.current = false;
             setRemoteSyncBlocked(false);
+            setRemoteSyncError(null);
             lastKnownFingerprintRef.current = syncDataFingerprintRef.current;
           }
           setSheetsSyncConfig((current) => ({
@@ -4833,11 +5091,13 @@ export default function App() {
           versionCheckUnsupportedRef.current = false;
           remoteSyncReadyRef.current = false;
           setRemoteSyncBlocked(false);
+          setRemoteSyncError(null);
           setSheetsSyncConfig(createDefaultSheetsSyncConfig());
         }}
         onPushNow={handlePushToSheetsNow}
         onPullNow={handlePullFromSheetsNow}
         onRetryRemoteCheck={() => {
+          lastSyncErrorToastMsRef.current = 0;
           void checkAndPullIfNewer({
             showToastOnUpdate: true,
             showToastOnError: true,
@@ -4849,7 +5109,14 @@ export default function App() {
       <EmergencyRegulationModal
         isOpen={emergencyModalOpen}
         state={regulationState}
-        onClose={() => setEmergencyModalOpen(false)}
+        sheetsConfigured={isSheetsSyncConfigured(sheetsSyncConfig)}
+        sheetsUrl={sheetsSyncConfig.sheetUrl || ''}
+        isRefreshingFromSheets={isRefreshingEmergency}
+        isSavingToSheets={isSavingEmergency}
+        onClose={() => {
+          setRegulationState((prev) => finalizeRegulationState(prev));
+          setEmergencyModalOpen(false);
+        }}
         onToggleItem={(id) =>
           setRegulationState((prev) => toggleRegulationItem(prev, id))
         }
@@ -4868,10 +5135,56 @@ export default function App() {
         onRestoreDefaults={() =>
           setRegulationState(restoreDefaultRegulationItems())
         }
+        onRefreshFromSheets={handleRefreshEmergencyFromSheets}
+        onFinishEdit={() => {
+          void handleSaveEmergencyToSheets();
+        }}
+      />
+
+      <PresenceCounterModal
+        isOpen={presenceModalOpen}
+        state={presenceState}
+        isRunning={presenceRunning}
+        elapsedSeconds={presenceElapsedSeconds}
+        onClose={() => {
+          setPresenceState((prev) => finalizePresenceChecklist(prev));
+          setPresenceModalOpen(false);
+        }}
+        onStart={handleStartPresence}
+        onStop={handleStopPresence}
+        onResetTimer={handleResetPresenceTimer}
+        onSaveSession={(durationSeconds, note) => {
+          setPresenceState((prev) =>
+            addPresenceSession(prev, { durationSeconds, note })
+          );
+          showToast('Sesión de presencia guardada.');
+        }}
+        onDeleteSession={(sessionId) =>
+          setPresenceState((prev) => removePresenceSession(prev, sessionId))
+        }
+        onToggleChecklistItem={(id) =>
+          setPresenceState((prev) => togglePresenceChecklistItem(prev, id))
+        }
+        onAddChecklistItem={(text) =>
+          setPresenceState((prev) => addPresenceChecklistItem(prev, text))
+        }
+        onUpdateChecklistItem={(id, text) =>
+          setPresenceState((prev) => updatePresenceChecklistItem(prev, id, text))
+        }
+        onRemoveChecklistItem={(id) =>
+          setPresenceState((prev) => removePresenceChecklistItem(prev, id))
+        }
+        onResetChecklistChecks={() =>
+          setPresenceState((prev) => resetPresenceChecklistChecks(prev))
+        }
+        onRestoreChecklistDefaults={() =>
+          setPresenceState((prev) => restoreDefaultPresenceChecklist(prev))
+        }
       />
 
       <ToastBanner
         message={toastMessage}
+        position={emergencyModalOpen || presenceModalOpen ? 'top' : 'bottom'}
         onDismiss={() => setToastMessage(null)}
       />
       <MobileBottomNav

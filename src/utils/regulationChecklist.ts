@@ -99,13 +99,18 @@ export function updateRegulationItem(
   id: string,
   text: string
 ): RegulationChecklistState {
-  const trimmed = text.trim();
-  if (!trimmed) return state;
+  // Preserve leading/trailing spaces while the user is typing so the spacebar works normally.
   return {
     items: state.items.map((item) =>
-      item.id === id ? { ...item, text: trimmed.slice(0, 180) } : item
+      item.id === id ? { ...item, text: text.slice(0, 180) } : item
     ),
   };
+}
+
+export function finalizeRegulationState(
+  state: RegulationChecklistState
+): RegulationChecklistState {
+  return sanitizeRegulationState(state);
 }
 
 export function removeRegulationItem(

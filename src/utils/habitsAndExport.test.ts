@@ -11,6 +11,9 @@ import {
   isLegacyDefaultHourlyHabits,
   isLegacyDefaultPriorityHabits,
   parseTimeToMinutes,
+  movePriorityHabitByOffset,
+  reorderPriorityHabits,
+  sanitizePriorityHabits,
   shouldAutoRolloverDay,
   sortHourlyHabits,
 } from './habitsAndExport';
@@ -151,4 +154,64 @@ test('legacy default detection upgrades untouched old defaults without overwriti
   );
   assert.equal(isLegacyDefaultHourlyHabits(DEFAULT_HOURLY_HABITS), false);
 });
+
+test('reorderPriorityHabits, movePriorityHabitByOffset, and sanitizePriorityHabits work cleanly', () => {
+  const list = [
+    { id: 'a', text: 'Primero', done: false },
+    { id: 'b', text: 'Segundo', done: true },
+    { id: 'c', text: 'Tercero', done: false },
+  ];
+
+  // Reorder forward
+  assert.deepEqual(
+    reorderPriorityHabits(list, 'a', 'c').map((h) => h.id),
+    ['b', 'c', 'a']
+  );
+  // Reorder backward
+  assert.deepEqual(
+    reorderPriorityHabits(list, 'c', 'a').map((h) => h.id),
+    ['c', 'a', 'b']
+  );
+  // Same or unknown ids leave order untouched
+  assert.deepEqual(
+    reorderPriorityHabits(list, 'b', 'b').map((h) => h.id),
+    ['a', 'b', 'c']
+  );
+  assert.deepEqual(
+    reorderPriorityHabits(list, 'missing', 'a').map((h) => h.id),
+    ['a', 'b', 'c']
+  );
+  // Move by offset
+  assert.deepEqual(
+    movePriorityHabitByOffset(list, 'b', -1).map((h) => h.id),
+    ['b', 'a', 'c']
+  );
+  assert.deepEqual(
+    movePriorityHabitByOffset(list, 'a', -1).map((h) => h.id),
+    ['a', 'b', 'c']
+  );
+  assert.deepEqual(
+    movePriorityHabitByOffset(list, 'c', 1).map((h) => h.id),
+    ['a', 'b', 'c']
+  );
+  // Original array not mutated
+  assert.deepEqual(
+    list.map((h) => h.id),
+    ['a', 'b', 'c']
+  );
+
+  // Sanitize preserves IDs, deduplicates, trims, drops blanks, and parses Spanish booleans
+  const clean = sanitizePriorityHabits([
+    { id: 'ph-1', text: '  Agua fresca  ', done: 'Sí' },
+    { id: 'ph-1', text: 'Duplicado', done: false },
+    { id: '', text: 'Sin id', done: true },
+    { id: 'blank', text: '   ', done: false },
+  ]);
+  assert.equal(clean.length, 3);
+  assert.deepEqual(clean[0], { id: 'ph-1', text: 'Agua fresca', done: true });
+  assert.equal(clean[1].id, 'ph-1-2');
+  assert.equal(clean[2].id, 'ph-sheet-3');
+  assert.equal(clean[2].done, true);
+});
+
 

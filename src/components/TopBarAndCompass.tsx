@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { ReactNode, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -6,6 +6,7 @@ import {
   Clock,
   Download,
   ExternalLink,
+  Eye,
   FileSpreadsheet,
   LifeBuoy,
   Moon,
@@ -13,6 +14,7 @@ import {
   Settings,
   Sun,
   Sunset,
+  X,
 } from 'lucide-react';
 import {
   DailyCompass,
@@ -22,6 +24,7 @@ import {
 } from '../utils/anclaLogic';
 import { EVENING_REMINDER_MESSAGE } from '../utils/dayPlanner';
 import { HourlyHabit, PriorityHabit } from '../utils/habitsAndExport';
+import { formatPresenceDuration } from '../utils/presenceTracker';
 import { isValidGoogleSheetUrl } from '../utils/sheetsSync';
 import { ActiveHabitsStrip, HabitListTab } from './ActiveHabitsStrip';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -64,7 +67,11 @@ interface TopBarAndCompassProps {
   onOpenSettings: () => void;
   onExportFullSheet: () => void;
   onOpenEmergency: () => void;
+  onOpenPresence: () => void;
+  presenceRunning?: boolean;
+  presenceElapsedSeconds?: number;
   sheetUrl?: string;
+  desktopNav?: ReactNode;
 }
 
 export function TopBarAndCompass({
@@ -95,7 +102,11 @@ export function TopBarAndCompass({
   onOpenSettings,
   onExportFullSheet,
   onOpenEmergency,
+  onOpenPresence,
+  presenceRunning = false,
+  presenceElapsedSeconds = 0,
   sheetUrl,
+  desktopNav,
 }: TopBarAndCompassProps) {
   const showProgressDots = currentStep >= 1 && currentStep <= 5;
   const [secondaryOpenMobile, setSecondaryOpenMobile] = useState(false);
@@ -193,6 +204,36 @@ export function TopBarAndCompass({
             <span className="hidden sm:inline">Regularme</span>
           </button>
 
+          <button
+            type="button"
+            onClick={onOpenPresence}
+            data-testid="presence-counter-btn"
+            aria-label={
+              presenceRunning
+                ? `Contador de presencia activo: ${formatPresenceDuration(presenceElapsedSeconds)}`
+                : 'Abrir contador de presencia'
+            }
+            title="Contador de presencia (ver la pared)"
+            className={`relative min-h-[34px] min-w-[34px] sm:min-h-[38px] sm:min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full border px-0 sm:px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 touch-manipulation ${
+              presenceRunning
+                ? 'border-[#6B8E78] bg-[#6B8E78] hover:bg-[#587864] text-white'
+                : 'border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] text-[#2F4A39]'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">
+              {presenceRunning
+                ? formatPresenceDuration(presenceElapsedSeconds)
+                : 'Presencia'}
+            </span>
+            {presenceRunning ? (
+              <span
+                aria-hidden="true"
+                className="sm:hidden absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-white ring-2 ring-[#6B8E78] animate-pulse"
+              />
+            ) : null}
+          </button>
+
           <PWAInstallButton />
 
           {sheetUrl && isValidGoogleSheetUrl(sheetUrl) ? (
@@ -279,29 +320,34 @@ export function TopBarAndCompass({
 
       {fastingPill ? <div className="md:hidden">{fastingPill}</div> : null}
 
+      {desktopNav}
+
       {pendingExportDateKey ? (
         <div
           role="status"
-          className="rounded-2xl bg-[#ECF2EE] border border-[#C9D9CE] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#2D312E]"
+          data-testid="pending-export-banner"
+          className="rounded-xl bg-[#ECF2EE]/80 border border-[#C9D9CE] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[#2D312E]"
         >
-          <span>
-            Se guardó tu resumen del día anterior ({pendingExportDateKey}).
+          <span className="text-[#4B514D]">
+            Resumen anterior guardado ({pendingExportDateKey})
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={onDownloadPendingExport}
-              className="min-h-[36px] inline-flex items-center gap-1 rounded-full bg-[#6B8E78] hover:bg-[#587864] text-white font-medium px-3 py-1 cursor-pointer whitespace-nowrap"
+              className="min-h-[28px] inline-flex items-center gap-1 rounded-full bg-[#6B8E78] hover:bg-[#587864] text-white font-medium px-2.5 py-0.5 text-[11px] cursor-pointer whitespace-nowrap"
             >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Descargar resumen</span>
+              <Download className="w-3 h-3" aria-hidden="true" />
+              <span>Descargar</span>
             </button>
             <button
               type="button"
               onClick={onDismissPendingExport}
-              className="min-h-[36px] px-2 text-[#656C67] hover:text-[#2D312E] underline underline-offset-2 cursor-pointer"
+              aria-label="Ocultar aviso de resumen anterior"
+              title="Ocultar"
+              className="min-h-[28px] min-w-[28px] inline-flex items-center justify-center rounded-full text-[#656C67] hover:text-[#2D312E] hover:bg-black/5 cursor-pointer"
             >
-              Ocultar
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>

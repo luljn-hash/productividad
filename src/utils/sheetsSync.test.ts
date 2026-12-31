@@ -537,5 +537,54 @@ test('pull-first protection: first device sync always pulls remote and canAutoPu
     }),
     true
   );
+
+  const code = buildAppsScriptCode('ancla_emergency_token_1234');
+  assert.ok(code.includes("action === 'pullEmergency'"));
+  assert.ok(code.includes("action === 'saveEmergency'"));
+  assert.ok(code.includes("getSheetByName('Emergencia')"));
+  assert.ok(code.includes('writeEmergencySheet_'));
+
+  const withEmergency = sanitizeImportedSyncState(
+    {
+      regulationChecklist: {
+        items: [{ id: 'reg-1', text: 'Tomar agua', checked: true }],
+      },
+    },
+    '2026-12-31'
+  );
+  assert.equal(withEmergency?.regulationChecklist?.items.length, 1);
+  assert.equal(withEmergency?.regulationChecklist?.items[0].text, 'Tomar agua');
+  assert.equal(withEmergency?.regulationChecklist?.items[0].checked, true);
+
+  assert.ok(code.includes("action === 'pullPriorityHabits'"));
+  assert.ok(code.includes("action === 'savePriorityHabits'"));
+  assert.ok(code.includes("getSheetByName('Habitos_Prioritarios')"));
+  assert.ok(code.includes('writePriorityHabitsSheet_'));
+  assert.ok(code.includes('priorityHabits: priorityHabits'));
+
+  assert.ok(code.includes("writeTable_(ss, 'Presencia', presRows)"));
+  const withPresence = sanitizeImportedSyncState(
+    {
+      presenceState: {
+        sessions: [
+          {
+            id: 'ps-1',
+            createdAtISO: '2026-12-30T10:00:00.000Z',
+            dateKey: '2026-12-30',
+            durationSeconds: 125,
+            note: 'Pared blanca',
+            checkedCount: 3,
+            checklistTotal: 5,
+          },
+        ],
+        checklist: [{ id: 'prs-1', text: 'Mirada suave', checked: true }],
+      },
+    },
+    '2026-12-31'
+  );
+  assert.equal(withPresence?.presenceState?.sessions.length, 1);
+  assert.equal(withPresence?.presenceState?.sessions[0].durationSeconds, 125);
+  assert.equal(withPresence?.presenceState?.checklist[0].text, 'Mirada suave');
+  assert.equal(withPresence?.presenceState?.checklist[0].checked, true);
 });
 

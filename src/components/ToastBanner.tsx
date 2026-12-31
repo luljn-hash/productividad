@@ -3,18 +3,28 @@ import { X } from 'lucide-react';
 interface ToastBannerProps {
   message: string | null;
   onDismiss: () => void;
+  position?: 'bottom' | 'top';
 }
 
-export function ToastBanner({ message, onDismiss }: ToastBannerProps) {
+export function ToastBanner({
+  message,
+  onDismiss,
+  position = 'bottom',
+}: ToastBannerProps) {
   if (!message) {
     return null;
   }
+
+  const positionClass =
+    position === 'top'
+      ? 'top-3 left-1/2 -translate-x-1/2 sm:top-4 sm:right-5 sm:left-auto sm:translate-x-0'
+      : 'bottom-20 left-1/2 -translate-x-1/2 md:bottom-5 md:right-5 md:left-auto md:translate-x-0';
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2rem)] max-w-md bg-[#2D312E] text-[#F7F5F0] rounded-2xl px-4 py-3 shadow-lg flex items-center justify-between gap-3 animate-gentle-in"
+      className={`fixed ${positionClass} z-[60] w-[calc(100%-2rem)] max-w-md sm:max-w-sm bg-[#2D312E] text-[#F7F5F0] rounded-2xl px-4 py-3 shadow-lg flex items-center justify-between gap-3 animate-gentle-in`}
     >
       <p className="text-xs sm:text-sm leading-snug">{message}</p>
       <button

@@ -1,10 +1,22 @@
 import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check, Download, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import {
+  Check,
+  CloudUpload,
+  Download,
+  ExternalLink,
+  GripVertical,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   HourlyHabit,
   PriorityHabit,
   sortHourlyHabits,
 } from '../utils/habitsAndExport';
+import { isValidGoogleSheetUrl } from '../utils/sheetsSync';
 import { HabitListTab } from './ActiveHabitsStrip';
 
 function AutoResizeHabitInput({
@@ -62,6 +74,13 @@ interface HabitsModalProps {
   onUpdatePriorityText: (id: string, text: string) => void;
   onAddPriority: (text: string) => void;
   onDeletePriority: (id: string) => void;
+  onReorderPriority?: (draggedId: string, targetId: string) => void;
+  sheetsConfigured?: boolean;
+  sheetsUrl?: string;
+  isRefreshingPriorityFromSheets?: boolean;
+  isSavingPriorityToSheets?: boolean;
+  onRefreshPriorityFromSheets?: () => void;
+  onSavePriorityToSheets?: () => void;
   onToggleHourly: (id: string) => void;
   onUpdateHourly: (id: string, patch: { timeHHMM?: string; text?: string }) => void;
   onAddHourly: (timeHHMM: string, text: string) => void;
@@ -80,6 +99,13 @@ export function HabitsModal({
   onUpdatePriorityText,
   onAddPriority,
   onDeletePriority,
+  onReorderPriority,
+  sheetsConfigured = false,
+  sheetsUrl = '',
+  isRefreshingPriorityFromSheets = false,
+  isSavingPriorityToSheets = false,
+  onRefreshPriorityFromSheets,
+  onSavePriorityToSheets,
   onToggleHourly,
   onUpdateHourly,
   onAddHourly,
@@ -91,6 +117,9 @@ export function HabitsModal({
   const [newPriorityText, setNewPriorityText] = useState('');
   const [newHourlyTime, setNewHourlyTime] = useState('09:00');
   const [newHourlyText, setNewHourlyText] = useState('');
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const pointerDragRef = useRef<{ draggedId: string; lastOverId: string | null } | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -208,55 +237,216 @@ export function HabitsModal({
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
           {activeTab === 'priority' ? (
             <>
-              <ul className="space-y-2">
-                {priorityHabits.map((habit, idx) => (
-                  <li
-                    key={habit.id}
-                    className="flex items-center gap-2 rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] px-2.5 py-1.5"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onTogglePriority(habit.id)}
-                      aria-pressed={habit.done}
-                      aria-label={
-                        habit.done
-                          ? `Desmarcar "${habit.text}"`
-                          : `Marcar "${habit.text}"`
-                      }
-                      className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full cursor-pointer shrink-0"
-                    >
-                      <span
-                        className={`w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${
-                          habit.done
-                            ? 'bg-[#6B8E78] border-[#6B8E78] text-white'
-                            : 'border-[#CFCAC0] bg-white'
-                        }`}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                <span className="text-[11px] text-[#656C67]">
+                  {onReorderPriority
+                    ? 'Arrastra desde los puntos para cambiar el orden.'
+                    : 'El primero pendiente aparece arriba.'}
+                </span>
+                {sheetsConfigured ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isValidGoogleSheetUrl(sheetsUrl) ? (
+                      <a
+                        href={sheetsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="modal-priority-open-sheets-link"
+                        className="min-h-[30px] inline-flex items-center gap-1 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-2.5 text-[11px] font-medium text-[#2F4A39] whitespace-nowrap"
                       >
-                        {habit.done ? (
-                          <Check className="w-3 h-3" strokeWidth={2.5} />
-                        ) : null}
-                      </span>
-                    </button>
+                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                        <span>Sheets</span>
+                      </a>
+                    ) : null}
+                    {onRefreshPriorityFromSheets ? (
+                      <button
+                        type="button"
+                        data-testid="modal-priority-refresh-sheets-btn"
+                        disabled={isRefreshingPriorityFromSheets || isSavingPriorityToSheets}
+                        onClick={onRefreshPriorityFromSheets}
+                        className="min-h-[30px] inline-flex items-center gap-1 rounded-full border border-[#E2DDD2] bg-white hover:bg-[#FAF8F4] disabled:opacity-50 px-2.5 text-[11px] font-medium text-[#4B514D] cursor-pointer whitespace-nowrap"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${isRefreshingPriorityFromSheets ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>Actualizar</span>
+                      </button>
+                    ) : null}
+                    {onSavePriorityToSheets ? (
+                      <button
+                        type="button"
+                        data-testid="modal-priority-save-sheets-btn"
+                        disabled={isRefreshingPriorityFromSheets || isSavingPriorityToSheets}
+                        onClick={onSavePriorityToSheets}
+                        className="min-h-[30px] inline-flex items-center gap-1 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] disabled:opacity-50 px-2.5 text-[11px] font-medium text-[#2F4A39] cursor-pointer whitespace-nowrap"
+                      >
+                        <CloudUpload className="w-3 h-3" aria-hidden="true" />
+                        <span>{isSavingPriorityToSheets ? 'Guardando...' : 'Respaldar'}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
 
-                    <AutoResizeHabitInput
-                      ariaLabel={`Texto del hábito fundamental ${idx + 1}`}
-                      value={habit.text}
-                      onChange={(nextValue) => onUpdatePriorityText(habit.id, nextValue)}
-                      className={`flex-1 min-w-0 bg-transparent text-sm focus:outline-none py-1 ${
-                        habit.done ? 'line-through text-[#8A8F8B]' : 'text-[#2D312E]'
+              <ul className="space-y-2" data-testid="modal-priority-list">
+                {priorityHabits.map((habit, idx) => {
+                  const isDragging = draggingId === habit.id;
+                  const isDragOver =
+                    dragOverId === habit.id && draggingId !== null && draggingId !== habit.id;
+                  return (
+                    <li
+                      key={habit.id}
+                      data-modal-priority-id={habit.id}
+                      draggable={Boolean(onReorderPriority)}
+                      onDragStart={(e) => {
+                        if (!onReorderPriority) return;
+                        setDraggingId(habit.id);
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', habit.id);
+                      }}
+                      onDragOver={(e) => {
+                        if (!onReorderPriority) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dragOverId !== habit.id) {
+                          setDragOverId(habit.id);
+                        }
+                      }}
+                      onDrop={(e) => {
+                        if (!onReorderPriority) return;
+                        e.preventDefault();
+                        const sourceId = e.dataTransfer.getData('text/plain') || draggingId;
+                        setDraggingId(null);
+                        setDragOverId(null);
+                        if (sourceId && sourceId !== habit.id) {
+                          onReorderPriority(sourceId, habit.id);
+                        }
+                      }}
+                      onDragEnd={() => {
+                        setDraggingId(null);
+                        setDragOverId(null);
+                      }}
+                      className={`flex items-center gap-1.5 rounded-2xl border px-2 py-1.5 transition-all ${
+                        isDragging ? 'opacity-45 scale-[0.99]' : ''
+                      } ${
+                        isDragOver
+                          ? 'bg-[#ECF2EE] border-[#6B8E78] ring-2 ring-[#6B8E78]/40'
+                          : 'bg-[#FAF8F4] border-[#EDE9DF]'
                       }`}
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() => onDeletePriority(habit.id)}
-                      aria-label={`Eliminar hábito "${habit.text}"`}
-                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full hover:bg-[#ECE8DF] text-[#7A7E79] cursor-pointer shrink-0"
                     >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </li>
-                ))}
+                      {onReorderPriority ? (
+                        <button
+                          type="button"
+                          data-testid={`modal-priority-handle-${habit.id}`}
+                          title="Arrastra para reordenar"
+                          aria-label={`Reordenar "${habit.text}"`}
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowUp' && idx > 0) {
+                              e.preventDefault();
+                              onReorderPriority(habit.id, priorityHabits[idx - 1].id);
+                            } else if (e.key === 'ArrowDown' && idx < priorityHabits.length - 1) {
+                              e.preventDefault();
+                              onReorderPriority(habit.id, priorityHabits[idx + 1].id);
+                            }
+                          }}
+                          onPointerDown={(e) => {
+                            if (e.pointerType === 'mouse') return;
+                            e.preventDefault();
+                            pointerDragRef.current = { draggedId: habit.id, lastOverId: null };
+                            setDraggingId(habit.id);
+                            setDragOverId(null);
+
+                            const onMove = (moveEvent: PointerEvent) => {
+                              if (!pointerDragRef.current) return;
+                              const el = document.elementFromPoint(
+                                moveEvent.clientX,
+                                moveEvent.clientY
+                              );
+                              const row = el?.closest('[data-modal-priority-id]') as HTMLElement | null;
+                              const targetId = row?.getAttribute('data-modal-priority-id') || null;
+                              if (targetId && targetId !== pointerDragRef.current.draggedId) {
+                                pointerDragRef.current.lastOverId = targetId;
+                                setDragOverId(targetId);
+                              } else {
+                                pointerDragRef.current.lastOverId = null;
+                                setDragOverId(null);
+                              }
+                            };
+
+                            const onUp = () => {
+                              const state = pointerDragRef.current;
+                              pointerDragRef.current = null;
+                              window.removeEventListener('pointermove', onMove);
+                              window.removeEventListener('pointerup', onUp);
+                              window.removeEventListener('pointercancel', onUp);
+                              setDraggingId(null);
+                              setDragOverId(null);
+                              if (state?.lastOverId && state.lastOverId !== state.draggedId) {
+                                onReorderPriority(state.draggedId, state.lastOverId);
+                              }
+                            };
+
+                            window.addEventListener('pointermove', onMove);
+                            window.addEventListener('pointerup', onUp);
+                            window.addEventListener('pointercancel', onUp);
+                          }}
+                          className="min-h-[36px] min-w-[26px] flex items-center justify-center rounded-lg text-[#A39E93] hover:text-[#587864] hover:bg-black/5 cursor-grab active:cursor-grabbing touch-none shrink-0"
+                        >
+                          <GripVertical className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        onDragStart={(e) => e.stopPropagation()}
+                        onClick={() => onTogglePriority(habit.id)}
+                        aria-pressed={habit.done}
+                        aria-label={
+                          habit.done
+                            ? `Desmarcar "${habit.text}"`
+                            : `Marcar "${habit.text}"`
+                        }
+                        className="min-h-[38px] min-w-[34px] flex items-center justify-center rounded-full cursor-pointer shrink-0"
+                      >
+                        <span
+                          className={`w-5 h-5 rounded-full border flex items-center justify-center transition-colors ${
+                            habit.done
+                              ? 'bg-[#6B8E78] border-[#6B8E78] text-white'
+                              : 'border-[#CFCAC0] bg-white'
+                          }`}
+                        >
+                          {habit.done ? (
+                            <Check className="w-3 h-3" strokeWidth={2.5} />
+                          ) : null}
+                        </span>
+                      </button>
+
+                      <div
+                        className="flex-1 min-w-0"
+                        onDragStart={(e) => e.stopPropagation()}
+                      >
+                        <AutoResizeHabitInput
+                          ariaLabel={`Texto del hábito fundamental ${idx + 1}`}
+                          value={habit.text}
+                          onChange={(nextValue) => onUpdatePriorityText(habit.id, nextValue)}
+                          className={`w-full bg-transparent text-sm focus:outline-none py-1 ${
+                            habit.done ? 'line-through text-[#8A8F8B]' : 'text-[#2D312E]'
+                          }`}
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        onDragStart={(e) => e.stopPropagation()}
+                        onClick={() => onDeletePriority(habit.id)}
+                        aria-label={`Eliminar hábito "${habit.text}"`}
+                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full hover:bg-[#ECE8DF] text-[#7A7E79] cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
 
               <form onSubmit={handleAddPriority} className="flex gap-2 pt-2">
