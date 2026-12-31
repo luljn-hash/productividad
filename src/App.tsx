@@ -6,6 +6,7 @@ import { DayClosingPanel } from './components/DayClosingPanel';
 import { DayPlanner } from './components/DayPlanner';
 import { DayReviewBar } from './components/DayReviewBar';
 import { DialogueTablePanel } from './components/DialogueTablePanel';
+import { EmergencyRegulationModal } from './components/EmergencyRegulationModal';
 import { FloatingAnchor } from './components/FloatingAnchor';
 import { HabitColumnsBoard } from './components/HabitColumnsBoard';
 import { HabitsModal } from './components/HabitsModal';
@@ -157,8 +158,11 @@ import {
 import {
   AnclaSyncSnapshot,
   SheetsSyncConfig,
+  canAutoPush,
+  checkSheetsVersion,
   createDefaultSheetsSyncConfig,
   isSheetsSyncConfigured,
+  parseShareableSyncHash,
   pullAreaTasksFromSheets,
   pullDayClosingFromSheets,
   pullSnapshotFromSheets,
@@ -168,7 +172,20 @@ import {
   saveAreaTasksToSheets,
   saveDayClosingToSheets,
   saveTipsToSheets,
+  shouldApplyRemoteSnapshot,
 } from './utils/sheetsSync';
+import {
+  REGULATION_STORAGE_KEY,
+  RegulationChecklistState,
+  addRegulationItem,
+  createDefaultRegulationState,
+  removeRegulationItem,
+  resetRegulationChecks,
+  restoreDefaultRegulationItems,
+  sanitizeRegulationState,
+  toggleRegulationItem,
+  updateRegulationItem,
+} from './utils/regulationChecklist';
 import {
   DayClosingItem,
   cloneDefaultDayClosingItems,
@@ -318,6 +335,7 @@ const STORAGE_KEYS = {
   calmSlider: 'ancla_calm_slider_v1',
   gamification: 'ancla_gamification_v1',
   growthAreas: 'ancla_growth_areas_v1',
+  regulationChecklist: REGULATION_STORAGE_KEY,
 } as const;
 
 interface PomodoroSession {
@@ -888,6 +906,16 @@ function readStoredCalmSlider(todayKey: string): CalmSliderState {
   }
 }
 
+function readStoredRegulationChecklist(): RegulationChecklistState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.regulationChecklist);
+    if (!raw) return createDefaultRegulationState();
+    return sanitizeRegulationState(JSON.parse(raw));
+  } catch {
+    return createDefaultRegulationState();
+  }
+}
+
 function readStoredGamification(todayKey: string): GamificationState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.gamification);
@@ -1082,7 +1110,12 @@ export default function App() {
     readStoredGamification(getLocalDateKey())
   );
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
+  const [emergencyModalOpen, setEmergencyModalOpen] = useState<boolean>(false);
+  const [regulationState, setRegulationState] = useState<RegulationChecklistState>(() =>
+    readStoredRegulationChecklist()
+  );
   const [isSheetsSyncing, setIsSheetsSyncing] = useState<boolean>(false);
+  const [remoteSyncBlocked, setRemoteSyncBlocked] = useState<boolean>(false);
   const isTodaySunday = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('day') === 'sunday' || params.get('mode') === 'sunday') return true;
@@ -1116,7 +1149,38 @@ export default function App() {
   const rolloverCheckedRef = useRef<boolean>(false);
   const syncInitializedRef = useRef<boolean>(false);
   const skipNextAutoPushRef = useRef<boolean>(false);
+  const skipAutoPushTimerRef = useRef<number | null>(null);
   const lastSyncErrorToastMsRef = useRef<number>(0);
+  const sheetsSyncConfigRef = useRef<SheetsSyncConfig>(sheetsSyncConfig);
+  const isPushingRef = useRef<boolean>(false);
+  const hasPendingLocalPushRef = useRef<boolean>(false);
+  const isCheckingRemoteRef = useRef<boolean>(false);
+  const remoteSyncReadyRef = useRef<boolean>(false);
+  const lastKnownFingerprintRef = useRef<string | null>(null);
+  const syncDataFingerprintRef = useRef<string>('');
+  const versionCheckUnsupportedRef = useRef<boolean>(false);
+  const lastSyncedRemoteISORef = useRef<string | null>(
+    sheetsSyncConfig.lastRemoteUpdatedAtISO
+  );
+  const lastLocalEditISORef = useRef<string | null>(
+    sheetsSyncConfig.lastLocalEditISO
+  );
+  const autoPushTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    sheetsSyncConfigRef.current = sheetsSyncConfig;
+  }, [sheetsSyncConfig]);
+
+  useEffect(() => {
+    return () => {
+      if (skipAutoPushTimerRef.current !== null) {
+        window.clearTimeout(skipAutoPushTimerRef.current);
+      }
+      if (autoPushTimerRef.current !== null) {
+        window.clearTimeout(autoPushTimerRef.current);
+      }
+    };
+  }, []);
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -1731,6 +1795,49 @@ export default function App() {
   useEffect(() => {
     try {
       window.localStorage.setItem(
+        STORAGE_KEYS.regulationChecklist,
+        JSON.stringify(regulationState)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [regulationState]);
+
+  // 1-tap iPhone / Mac setup via #ancla_sync=... URL hash (never sent to HTTP servers)
+  useEffect(() => {
+    const parsed = parseShareableSyncHash(window.location.hash);
+    if (!parsed) return;
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${window.location.search}`
+    );
+    if (autoPushTimerRef.current !== null) {
+      window.clearTimeout(autoPushTimerRef.current);
+      autoPushTimerRef.current = null;
+    }
+    remoteSyncReadyRef.current = false;
+    versionCheckUnsupportedRef.current = false;
+    hasPendingLocalPushRef.current = false;
+    lastSyncedRemoteISORef.current = null;
+    lastLocalEditISORef.current = null;
+    setRemoteSyncBlocked(false);
+    setSheetsSyncConfig((prev) => ({
+      ...prev,
+      endpointUrl: parsed.endpointUrl,
+      token: parsed.token,
+      sheetUrl: parsed.sheetUrl ?? prev.sheetUrl ?? '',
+      autoPushEnabled: true,
+      autoPullEnabled: true,
+      lastRemoteUpdatedAtISO: null,
+      lastLocalEditISO: null,
+    }));
+    showToast('Google Sheets vinculado. Revisando tu hoja primero para no sobrescribir tus datos...');
+  }, [showToast]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
         STORAGE_KEYS.dialogueTable,
         JSON.stringify(dialogueRows)
       );
@@ -2028,87 +2135,19 @@ export default function App() {
     ]
   );
 
-  // Automatic push to Google Sheets on every change (debounced). Never pulls automatically.
-  useEffect(() => {
-    if (!syncInitializedRef.current) {
-      syncInitializedRef.current = true;
-      return;
-    }
-    if (skipNextAutoPushRef.current) {
-      skipNextAutoPushRef.current = false;
-      return;
-    }
-    if (
-      !sheetsSyncConfig.autoPushEnabled ||
-      !isSheetsSyncConfigured(sheetsSyncConfig)
-    ) {
-      return;
-    }
+  syncDataFingerprintRef.current = syncDataFingerprint;
 
-    const timerId = window.setTimeout(async () => {
-      setIsSheetsSyncing(true);
-      const res = await pushSnapshotToSheets(
-        sheetsSyncConfig,
-        buildCurrentSyncSnapshot()
-      );
-      setIsSheetsSyncing(false);
-      if (res.ok) {
-        setSheetsSyncConfig((prev) => ({
-          ...prev,
-          lastPushISO: res.updatedAtISO ?? new Date().toISOString(),
-          ...(res.spreadsheetUrl ? { sheetUrl: res.spreadsheetUrl } : {}),
-        }));
-      } else {
-        const now = Date.now();
-        if (now - lastSyncErrorToastMsRef.current > 20000) {
-          lastSyncErrorToastMsRef.current = now;
-          showToast(`Google Sheets: ${res.message}`);
-        }
-      }
-    }, 1800);
-
-    return () => window.clearTimeout(timerId);
-  }, [
-    syncDataFingerprint,
-    sheetsSyncConfig.autoPushEnabled,
-    sheetsSyncConfig.endpointUrl,
-    sheetsSyncConfig.token,
-    buildCurrentSyncSnapshot,
-    showToast,
-  ]);
-
-  const handlePushToSheetsNow = useCallback(
-    async (overrideConfig?: SheetsSyncConfig) => {
-      const target = overrideConfig ?? sheetsSyncConfig;
-      setIsSheetsSyncing(true);
-      const res = await pushSnapshotToSheets(target, buildCurrentSyncSnapshot());
-      setIsSheetsSyncing(false);
-      if (res.ok) {
-        setSheetsSyncConfig((prev) => ({
-          ...prev,
-          ...target,
-          lastPushISO: res.updatedAtISO ?? new Date().toISOString(),
-          ...(res.spreadsheetUrl ? { sheetUrl: res.spreadsheetUrl } : {}),
-        }));
-      }
-      return { ok: res.ok, message: res.message };
-    },
-    [sheetsSyncConfig, buildCurrentSyncSnapshot]
-  );
-
-  const handlePullFromSheetsNow = useCallback(
-    async (overrideConfig?: SheetsSyncConfig) => {
-      const target = overrideConfig ?? sheetsSyncConfig;
-      const todayKey = getLocalDateKey();
-      setIsSheetsSyncing(true);
-      const res = await pullSnapshotFromSheets(target, todayKey);
-      setIsSheetsSyncing(false);
-      if (!res.ok || !res.snapshot) {
-        return { ok: false, message: res.message };
-      }
-
-      const snap = res.snapshot;
+  const applyRemoteSnapshot = useCallback(
+    (snap: AnclaSyncSnapshot) => {
       skipNextAutoPushRef.current = true;
+      if (skipAutoPushTimerRef.current !== null) {
+        window.clearTimeout(skipAutoPushTimerRef.current);
+      }
+      // Fallback clear in case the pulled snapshot is identical and fingerprint doesn't re-run
+      skipAutoPushTimerRef.current = window.setTimeout(() => {
+        skipNextAutoPushRef.current = false;
+        skipAutoPushTimerRef.current = null;
+      }, 500);
       setTheme(snap.theme);
       setRecipientEmail(snap.recipientEmail);
       setPomodoroMinutes(snap.pomodoroMinutes);
@@ -2148,16 +2187,362 @@ export default function App() {
       if (snap.growthAreas) {
         setGrowthAreas(snap.growthAreas);
       }
+    },
+    []
+  );
+
+  const scheduleAutoPush = useCallback(
+    (delayMs: number) => {
+      if (autoPushTimerRef.current !== null) {
+        window.clearTimeout(autoPushTimerRef.current);
+      }
+      autoPushTimerRef.current = window.setTimeout(async () => {
+        autoPushTimerRef.current = null;
+        const cfg = sheetsSyncConfigRef.current;
+        if (!cfg.autoPushEnabled || !isSheetsSyncConfigured(cfg)) {
+          hasPendingLocalPushRef.current = false;
+          return;
+        }
+        // Pull-first lock: never auto-push while remote check is running or hasn't succeeded yet
+        if (isCheckingRemoteRef.current) {
+          scheduleAutoPush(1000);
+          return;
+        }
+        if (
+          !canAutoPush({
+            isConfigured: isSheetsSyncConfigured(cfg),
+            autoPushEnabled: cfg.autoPushEnabled,
+            autoPullEnabled: cfg.autoPullEnabled,
+            remoteSyncReady: remoteSyncReadyRef.current,
+            isCheckingRemote: isCheckingRemoteRef.current,
+            hasRealLocalEdit: hasPendingLocalPushRef.current,
+          })
+        ) {
+          return;
+        }
+        const editISO = lastLocalEditISORef.current ?? new Date().toISOString();
+        const snapshot = { ...buildCurrentSyncSnapshot(), updatedAtISO: editISO };
+        isPushingRef.current = true;
+        setIsSheetsSyncing(true);
+        const res = await pushSnapshotToSheets(cfg, snapshot);
+        isPushingRef.current = false;
+        setIsSheetsSyncing(false);
+        if (res.ok) {
+          const confirmedISO = res.updatedAtISO ?? editISO;
+          // Only clear pending flag if user didn't make a newer edit while pushing
+          if (lastLocalEditISORef.current === editISO) {
+            hasPendingLocalPushRef.current = false;
+          }
+          lastSyncedRemoteISORef.current = confirmedISO;
+          setSheetsSyncConfig((prev) => ({
+            ...prev,
+            lastPushISO: confirmedISO,
+            lastRemoteUpdatedAtISO: confirmedISO,
+            lastLocalEditISO: lastLocalEditISORef.current ?? confirmedISO,
+            ...(res.spreadsheetUrl ? { sheetUrl: res.spreadsheetUrl } : {}),
+          }));
+        } else {
+          const now = Date.now();
+          if (now - lastSyncErrorToastMsRef.current > 20000) {
+            lastSyncErrorToastMsRef.current = now;
+            showToast(`Google Sheets: ${res.message}`);
+          }
+        }
+      }, delayMs);
+    },
+    [buildCurrentSyncSnapshot, showToast]
+  );
+
+  // Automatic push to Google Sheets ONLY on genuine local data edits (never on credential changes).
+  useEffect(() => {
+    if (!syncInitializedRef.current) {
+      syncInitializedRef.current = true;
+      lastKnownFingerprintRef.current = syncDataFingerprint;
+      return;
+    }
+    if (syncDataFingerprint === lastKnownFingerprintRef.current) {
+      return;
+    }
+    lastKnownFingerprintRef.current = syncDataFingerprint;
+
+    if (skipNextAutoPushRef.current) {
+      skipNextAutoPushRef.current = false;
+      if (skipAutoPushTimerRef.current !== null) {
+        window.clearTimeout(skipAutoPushTimerRef.current);
+        skipAutoPushTimerRef.current = null;
+      }
+      return;
+    }
+    const cfg = sheetsSyncConfigRef.current;
+    if (!cfg.autoPushEnabled || !isSheetsSyncConfigured(cfg)) {
+      return;
+    }
+    // Pull-first guard: before this device has verified the remote sheet at least once,
+    // never mark local state as pending push (otherwise fresh devices overwrite the cloud).
+    if (
+      cfg.autoPullEnabled &&
+      !remoteSyncReadyRef.current &&
+      lastSyncedRemoteISORef.current === null
+    ) {
+      return;
+    }
+
+    lastLocalEditISORef.current = new Date().toISOString();
+    hasPendingLocalPushRef.current = true;
+    scheduleAutoPush(1500);
+  }, [syncDataFingerprint, scheduleAutoPush]);
+
+  const checkAndPullIfNewer = useCallback(
+    async (options?: { showToastOnUpdate?: boolean; showToastOnError?: boolean }) => {
+      const cfg = sheetsSyncConfigRef.current;
+      if (!cfg.autoPullEnabled || !isSheetsSyncConfigured(cfg)) return;
+      if (isCheckingRemoteRef.current || isPushingRef.current) return;
+
+      const isFirstDeviceSync = lastSyncedRemoteISORef.current === null;
+      if (hasPendingLocalPushRef.current && !isFirstDeviceSync) {
+        return;
+      }
+
+      isCheckingRemoteRef.current = true;
+      if (isFirstDeviceSync) {
+        setIsSheetsSyncing(true);
+      }
+      try {
+        let shouldFetchFull = true;
+        let remoteVersionISO: string | null = null;
+
+        if (!versionCheckUnsupportedRef.current) {
+          const ver = await checkSheetsVersion(cfg);
+          if (ver.unsupported) {
+            versionCheckUnsupportedRef.current = true;
+          } else if (ver.ok) {
+            if (ver.spreadsheetUrl && ver.spreadsheetUrl !== cfg.sheetUrl) {
+              setSheetsSyncConfig((prev) => ({
+                ...prev,
+                sheetUrl: ver.spreadsheetUrl,
+              }));
+            }
+            if (ver.empty) {
+              // Sheet is genuinely blank: safe to unlock auto-push for future edits
+              remoteSyncReadyRef.current = true;
+              setRemoteSyncBlocked(false);
+              return;
+            }
+            remoteVersionISO = ver.updatedAtISO ?? null;
+            shouldFetchFull = shouldApplyRemoteSnapshot({
+              remoteUpdatedAtISO: remoteVersionISO,
+              lastSyncedRemoteISO: lastSyncedRemoteISORef.current,
+              lastLocalEditISO: lastLocalEditISORef.current,
+              hasPendingLocalPush: isFirstDeviceSync ? false : hasPendingLocalPushRef.current,
+              isPushing: isPushingRef.current,
+              isFirstDeviceSync,
+            });
+          } else {
+            // Network/CORS/server error: keep auto-push locked so we never wipe the cloud
+            if (!remoteSyncReadyRef.current) {
+              setRemoteSyncBlocked(true);
+            }
+            if (options?.showToastOnError || isFirstDeviceSync) {
+              const now = Date.now();
+              if (now - lastSyncErrorToastMsRef.current > 20000) {
+                lastSyncErrorToastMsRef.current = now;
+                showToast(
+                  'No se pudo revisar Google Sheets. Tus cambios locales no sobrescribirán la hoja hasta conectar.'
+                );
+              }
+            }
+            return;
+          }
+        }
+
+        if (!shouldFetchFull) {
+          remoteSyncReadyRef.current = true;
+          setRemoteSyncBlocked(false);
+          return;
+        }
+
+        const todayKey = getLocalDateKey();
+        const res = await pullSnapshotFromSheets(cfg, todayKey);
+        if (!res.ok) {
+          if (res.empty) {
+            // Confirmed genuinely empty sheet on legacy script
+            remoteSyncReadyRef.current = true;
+            setRemoteSyncBlocked(false);
+            return;
+          }
+          if (!remoteSyncReadyRef.current) {
+            setRemoteSyncBlocked(true);
+          }
+          if (options?.showToastOnError || isFirstDeviceSync) {
+            const now = Date.now();
+            if (now - lastSyncErrorToastMsRef.current > 20000) {
+              lastSyncErrorToastMsRef.current = now;
+              showToast(
+                'No se pudo revisar Google Sheets. Tus cambios locales no sobrescribirán la hoja hasta conectar.'
+              );
+            }
+          }
+          return;
+        }
+        if (!res.snapshot) {
+          return;
+        }
+
+        const resolvedRemoteISO =
+          res.updatedAtISO ?? res.snapshot.updatedAtISO ?? remoteVersionISO;
+        if (
+          !shouldApplyRemoteSnapshot({
+            remoteUpdatedAtISO: resolvedRemoteISO,
+            lastSyncedRemoteISO: lastSyncedRemoteISORef.current,
+            lastLocalEditISO: lastLocalEditISORef.current,
+            hasPendingLocalPush: isFirstDeviceSync ? false : hasPendingLocalPushRef.current,
+            isPushing: isPushingRef.current,
+            isFirstDeviceSync,
+          })
+        ) {
+          remoteSyncReadyRef.current = true;
+          setRemoteSyncBlocked(false);
+          return;
+        }
+
+        hasPendingLocalPushRef.current = false;
+        if (isFirstDeviceSync) {
+          lastLocalEditISORef.current = null;
+        }
+        applyRemoteSnapshot(res.snapshot);
+        lastSyncedRemoteISORef.current = resolvedRemoteISO;
+        remoteSyncReadyRef.current = true;
+        setRemoteSyncBlocked(false);
+        setSheetsSyncConfig((prev) => ({
+          ...prev,
+          lastPullISO: new Date().toISOString(),
+          lastRemoteUpdatedAtISO: resolvedRemoteISO,
+          ...(isFirstDeviceSync ? { lastLocalEditISO: null } : {}),
+          ...(res.spreadsheetUrl ? { sheetUrl: res.spreadsheetUrl } : {}),
+        }));
+        if (options?.showToastOnUpdate) {
+          showToast('Actualizado desde Google Sheets.');
+        }
+      } finally {
+        isCheckingRemoteRef.current = false;
+        if (isFirstDeviceSync) {
+          setIsSheetsSyncing(false);
+        }
+      }
+    },
+    [applyRemoteSnapshot, showToast]
+  );
+
+  // Near real-time auto-pull: on open, on tab focus/visibility return, and every 12s while visible.
+  useEffect(() => {
+    if (
+      !sheetsSyncConfig.autoPullEnabled ||
+      !isSheetsSyncConfigured(sheetsSyncConfig)
+    ) {
+      setRemoteSyncBlocked(false);
+      return;
+    }
+
+    // Immediate pull-first check on open / after connecting a device
+    void checkAndPullIfNewer({ showToastOnUpdate: true, showToastOnError: true });
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void checkAndPullIfNewer({ showToastOnUpdate: true });
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void checkAndPullIfNewer({ showToastOnUpdate: false });
+      }
+    }, 12000);
+
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+    };
+  }, [
+    sheetsSyncConfig.autoPullEnabled,
+    sheetsSyncConfig.endpointUrl,
+    sheetsSyncConfig.token,
+    checkAndPullIfNewer,
+  ]);
+
+  const handlePushToSheetsNow = useCallback(
+    async (overrideConfig?: SheetsSyncConfig) => {
+      const target = overrideConfig ?? sheetsSyncConfig;
+      const pushISO = new Date().toISOString();
+      lastLocalEditISORef.current = pushISO;
+      isPushingRef.current = true;
+      setIsSheetsSyncing(true);
+      const res = await pushSnapshotToSheets(target, {
+        ...buildCurrentSyncSnapshot(),
+        updatedAtISO: pushISO,
+      });
+      isPushingRef.current = false;
+      setIsSheetsSyncing(false);
+      if (res.ok) {
+        const confirmedISO = res.updatedAtISO ?? pushISO;
+        hasPendingLocalPushRef.current = false;
+        lastSyncedRemoteISORef.current = confirmedISO;
+        remoteSyncReadyRef.current = true;
+        setRemoteSyncBlocked(false);
+        setSheetsSyncConfig((prev) => ({
+          ...prev,
+          ...target,
+          lastPushISO: confirmedISO,
+          lastRemoteUpdatedAtISO: confirmedISO,
+          lastLocalEditISO: confirmedISO,
+          ...(res.spreadsheetUrl ? { sheetUrl: res.spreadsheetUrl } : {}),
+        }));
+      }
+      return { ok: res.ok, message: res.message };
+    },
+    [sheetsSyncConfig, buildCurrentSyncSnapshot]
+  );
+
+  const handlePullFromSheetsNow = useCallback(
+    async (overrideConfig?: SheetsSyncConfig) => {
+      const target = overrideConfig ?? sheetsSyncConfig;
+      const todayKey = getLocalDateKey();
+      setIsSheetsSyncing(true);
+      const res = await pullSnapshotFromSheets(target, todayKey);
+      setIsSheetsSyncing(false);
+      if (!res.ok) {
+        if (res.empty) {
+          remoteSyncReadyRef.current = true;
+          setRemoteSyncBlocked(false);
+        }
+        return { ok: false, message: res.message };
+      }
+      if (!res.snapshot) {
+        return { ok: false, message: res.message };
+      }
+
+      const resolvedISO = res.updatedAtISO ?? res.snapshot.updatedAtISO;
+      hasPendingLocalPushRef.current = false;
+      lastSyncedRemoteISORef.current = resolvedISO;
+      lastLocalEditISORef.current = null;
+      remoteSyncReadyRef.current = true;
+      setRemoteSyncBlocked(false);
+      applyRemoteSnapshot(res.snapshot);
       setSheetsSyncConfig((prev) => ({
         ...prev,
         ...target,
         lastPullISO: new Date().toISOString(),
+        lastRemoteUpdatedAtISO: resolvedISO,
+        lastLocalEditISO: null,
         ...(res.spreadsheetUrl ? { sheetUrl: res.spreadsheetUrl } : {}),
       }));
       showToast('Datos cargados desde Google Sheets.');
       return { ok: true, message: 'Datos cargados desde Google Sheets.' };
     },
-    [sheetsSyncConfig, showToast]
+    [sheetsSyncConfig, applyRemoteSnapshot, showToast]
   );
 
   const handleRefreshTipsFromSheets = useCallback(async () => {
@@ -2928,6 +3313,7 @@ export default function App() {
         }
         onOpenSettings={() => setSettingsModalOpen(true)}
         onExportFullSheet={handleExportFullSheet}
+        onOpenEmergency={() => setEmergencyModalOpen(true)}
         sheetUrl={sheetsSyncConfig.sheetUrl}
       />
 
@@ -3041,7 +3427,10 @@ export default function App() {
         />
 
         {/* Clean segmented toggle: single scrollable row on mobile, wrapped on desktop */}
-        <div className="mb-3.5 sm:mb-4 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 overflow-x-auto no-scrollbar">
+        <div
+          id="main-view-anchor"
+          className="scroll-mt-3 mb-3.5 sm:mb-4 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 overflow-x-auto no-scrollbar"
+        >
           <div
             className="inline-flex flex-nowrap sm:flex-wrap items-center gap-1 p-1 rounded-full sm:rounded-3xl md:rounded-full bg-[#ECE8DF] border border-[#E2DDD2]"
             role="tablist"
@@ -4400,16 +4789,85 @@ export default function App() {
         isOpen={settingsModalOpen}
         config={sheetsSyncConfig}
         isSyncing={isSheetsSyncing}
+        remoteSyncBlocked={remoteSyncBlocked}
         onClose={() => setSettingsModalOpen(false)}
-        onSaveConfig={(patch) =>
-          setSheetsSyncConfig((prev) => ({ ...prev, ...patch }))
-        }
+        onSaveConfig={(patch) => {
+          const prev = sheetsSyncConfigRef.current;
+          const nextUrl =
+            typeof patch.endpointUrl === 'string'
+              ? patch.endpointUrl
+              : prev.endpointUrl;
+          const nextToken =
+            typeof patch.token === 'string' ? patch.token : prev.token;
+          const credentialsChanged =
+            nextUrl !== prev.endpointUrl || nextToken !== prev.token;
+          if (credentialsChanged) {
+            if (autoPushTimerRef.current !== null) {
+              window.clearTimeout(autoPushTimerRef.current);
+              autoPushTimerRef.current = null;
+            }
+            remoteSyncReadyRef.current = false;
+            hasPendingLocalPushRef.current = false;
+            lastSyncedRemoteISORef.current = null;
+            lastLocalEditISORef.current = null;
+            versionCheckUnsupportedRef.current = false;
+            setRemoteSyncBlocked(false);
+            lastKnownFingerprintRef.current = syncDataFingerprintRef.current;
+          }
+          setSheetsSyncConfig((current) => ({
+            ...current,
+            ...patch,
+            ...(credentialsChanged
+              ? { lastRemoteUpdatedAtISO: null, lastLocalEditISO: null }
+              : {}),
+          }));
+        }}
         onDisconnect={() => {
+          if (autoPushTimerRef.current !== null) {
+            window.clearTimeout(autoPushTimerRef.current);
+            autoPushTimerRef.current = null;
+          }
+          hasPendingLocalPushRef.current = false;
+          lastSyncedRemoteISORef.current = null;
+          lastLocalEditISORef.current = null;
+          versionCheckUnsupportedRef.current = false;
+          remoteSyncReadyRef.current = false;
+          setRemoteSyncBlocked(false);
           setSheetsSyncConfig(createDefaultSheetsSyncConfig());
         }}
         onPushNow={handlePushToSheetsNow}
         onPullNow={handlePullFromSheetsNow}
+        onRetryRemoteCheck={() => {
+          void checkAndPullIfNewer({
+            showToastOnUpdate: true,
+            showToastOnError: true,
+          });
+        }}
         onExportFullSheet={handleExportFullSheet}
+      />
+
+      <EmergencyRegulationModal
+        isOpen={emergencyModalOpen}
+        state={regulationState}
+        onClose={() => setEmergencyModalOpen(false)}
+        onToggleItem={(id) =>
+          setRegulationState((prev) => toggleRegulationItem(prev, id))
+        }
+        onAddItem={(text) =>
+          setRegulationState((prev) => addRegulationItem(prev, text))
+        }
+        onUpdateItem={(id, text) =>
+          setRegulationState((prev) => updateRegulationItem(prev, id, text))
+        }
+        onRemoveItem={(id) =>
+          setRegulationState((prev) => removeRegulationItem(prev, id))
+        }
+        onResetChecks={() =>
+          setRegulationState((prev) => resetRegulationChecks(prev))
+        }
+        onRestoreDefaults={() =>
+          setRegulationState(restoreDefaultRegulationItems())
+        }
       />
 
       <ToastBanner
@@ -4420,12 +4878,24 @@ export default function App() {
         activeView={viewMode}
         pomodoroRunning={pomodoroRunning}
         onSelectView={(nextView) => {
+          const alreadyOnSame = viewMode === nextView;
           if (nextView === 'pomodoro') {
             handleSelectPomodoroTab();
           } else {
             setViewMode(nextView);
           }
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          window.requestAnimationFrame(() => {
+            if (nextView === 'routine' && alreadyOnSame) {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              return;
+            }
+            const anchor = document.getElementById('main-view-anchor');
+            if (anchor) {
+              anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } else {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+          });
         }}
       />
       <OfflineIndicator />

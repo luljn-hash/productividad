@@ -41,7 +41,7 @@ export function MobileBottomNav({
               data-testid={`mobile-nav-${id}`}
               aria-current={isActive ? 'page' : undefined}
               onClick={() => onSelectView(id)}
-              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-2xl px-1 transition-colors cursor-pointer ${
+              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-2xl px-1 transition-all active:scale-[0.96] cursor-pointer touch-manipulation select-none ${
                 isActive
                   ? 'text-[#2F4A39]'
                   : 'text-[#656C67] hover:text-[#2D312E]'

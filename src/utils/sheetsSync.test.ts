@@ -8,15 +8,19 @@ import {
   AnclaSyncSnapshot,
   SHEETS_TOKEN_PLACEHOLDER,
   buildAppsScriptCode,
+  buildShareableSyncLink,
   buildSheetsSyncPayload,
+  canAutoPush,
   chunkJsonString,
   generateSecureToken,
   isSheetsSyncConfigured,
   isValidAppsScriptUrl,
   isValidGoogleSheetUrl,
+  parseShareableSyncHash,
   sanitizeImportedSyncState,
   sanitizeSheetAreaTaskRows,
   sanitizeSheetsSyncConfig,
+  shouldApplyRemoteSnapshot,
   unchunkJsonString,
 } from './sheetsSync';
 
@@ -74,8 +78,11 @@ test('isSheetsSyncConfigured rejects empty, short, or placeholder tokens', () =>
       endpointUrl: url,
       token: 'short',
       autoPushEnabled: true,
+      autoPullEnabled: true,
       lastPushISO: null,
       lastPullISO: null,
+      lastRemoteUpdatedAtISO: null,
+      lastLocalEditISO: null,
     }),
     false
   );
@@ -84,8 +91,11 @@ test('isSheetsSyncConfigured rejects empty, short, or placeholder tokens', () =>
       endpointUrl: url,
       token: SHEETS_TOKEN_PLACEHOLDER,
       autoPushEnabled: true,
+      autoPullEnabled: true,
       lastPushISO: null,
       lastPullISO: null,
+      lastRemoteUpdatedAtISO: null,
+      lastLocalEditISO: null,
     }),
     false
   );
@@ -94,8 +104,11 @@ test('isSheetsSyncConfigured rejects empty, short, or placeholder tokens', () =>
       endpointUrl: url,
       token: 'ancla_validtoken123456',
       autoPushEnabled: true,
+      autoPullEnabled: true,
       lastPushISO: null,
       lastPullISO: null,
+      lastRemoteUpdatedAtISO: null,
+      lastLocalEditISO: null,
     }),
     true
   );
@@ -324,3 +337,205 @@ test('sanitizeSheetsSyncConfig and sanitizeImportedSyncState clean invalid entri
   assert.equal(withAreas?.growthAreas?.[0].status, 'expandiendo');
   assert.deepEqual(withAreas?.growthAreas?.[0].linkedHabitIds, ['ph-f5']);
 });
+
+test('near real-time sync helpers: defaults, version action, conflict checks, and shareable link', () => {
+  const defaulted = sanitizeSheetsSyncConfig({
+    endpointUrl: 'https://script.google.com/macros/s/test/exec',
+    token: 'ancla_1234567890',
+  });
+  assert.equal(defaulted.autoPullEnabled, true);
+  assert.equal(defaulted.lastRemoteUpdatedAtISO, null);
+  assert.equal(defaulted.lastLocalEditISO, null);
+
+  const explicit = sanitizeSheetsSyncConfig({
+    autoPullEnabled: false,
+    lastRemoteUpdatedAtISO: '2026-12-31T10:00:00.000Z',
+    lastLocalEditISO: '2026-12-31T10:05:00.000Z',
+  });
+  assert.equal(explicit.autoPullEnabled, false);
+  assert.equal(explicit.lastRemoteUpdatedAtISO, '2026-12-31T10:00:00.000Z');
+  assert.equal(explicit.lastLocalEditISO, '2026-12-31T10:05:00.000Z');
+
+  assert.equal(
+    shouldApplyRemoteSnapshot({
+      remoteUpdatedAtISO: '2026-12-31T10:10:00.000Z',
+      lastSyncedRemoteISO: '2026-12-31T10:05:00.000Z',
+      lastLocalEditISO: '2026-12-31T10:00:00.000Z',
+      hasPendingLocalPush: false,
+      isPushing: false,
+    }),
+    true
+  );
+  assert.equal(
+    shouldApplyRemoteSnapshot({
+      remoteUpdatedAtISO: '2026-12-31T10:05:00.000Z',
+      lastSyncedRemoteISO: '2026-12-31T10:05:00.000Z',
+      lastLocalEditISO: null,
+      hasPendingLocalPush: false,
+      isPushing: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldApplyRemoteSnapshot({
+      remoteUpdatedAtISO: '2026-12-31T10:10:00.000Z',
+      lastSyncedRemoteISO: null,
+      lastLocalEditISO: '2026-12-31T10:12:00.000Z',
+      hasPendingLocalPush: false,
+      isPushing: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldApplyRemoteSnapshot({
+      remoteUpdatedAtISO: '2026-12-31T10:20:00.000Z',
+      lastSyncedRemoteISO: null,
+      lastLocalEditISO: null,
+      hasPendingLocalPush: true,
+      isPushing: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldApplyRemoteSnapshot({
+      remoteUpdatedAtISO: '2026-12-31T10:20:00.000Z',
+      lastSyncedRemoteISO: null,
+      lastLocalEditISO: null,
+      hasPendingLocalPush: false,
+      isPushing: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldApplyRemoteSnapshot({
+      remoteUpdatedAtISO: 'not-a-date',
+      lastSyncedRemoteISO: null,
+      lastLocalEditISO: null,
+      hasPendingLocalPush: false,
+      isPushing: false,
+    }),
+    false
+  );
+
+  const code = buildAppsScriptCode('ancla_version_token_1234');
+  assert.ok(code.includes("action === 'version'"));
+  assert.ok(code.includes('loadRawUpdatedAt_'));
+
+  const link = buildShareableSyncLink('https://luljn-hash.github.io/ligaancla/', {
+    endpointUrl: 'https://script.google.com/macros/s/AKfycb123/exec',
+    token: 'ancla_valid_token_987654',
+    sheetUrl: 'https://docs.google.com/spreadsheets/d/abc123/edit',
+  });
+  assert.ok(link);
+  assert.ok(link.startsWith('https://luljn-hash.github.io/ligaancla/#ancla_sync='));
+  const parsed = parseShareableSyncHash(new URL(link).hash);
+  assert.deepEqual(parsed, {
+    endpointUrl: 'https://script.google.com/macros/s/AKfycb123/exec',
+    token: 'ancla_valid_token_987654',
+    sheetUrl: 'https://docs.google.com/spreadsheets/d/abc123/edit',
+  });
+
+  assert.equal(
+    buildShareableSyncLink('https://luljn-hash.github.io/ligaancla/', {
+      endpointUrl: 'https://evil.example/exec',
+      token: 'ancla_valid_token_987654',
+    }),
+    null
+  );
+  assert.equal(parseShareableSyncHash('#ancla_sync=not-valid-base64!!!'), null);
+  assert.equal(parseShareableSyncHash('#other=123'), null);
+});
+
+test('pull-first protection: first device sync always pulls remote and canAutoPush blocks until verified', () => {
+  // Even if the fresh device has a newer local clock timestamp, first sync must pull remote
+  assert.equal(
+    shouldApplyRemoteSnapshot({
+      remoteUpdatedAtISO: '2026-12-31T08:00:00.000Z',
+      lastSyncedRemoteISO: null,
+      lastLocalEditISO: '2026-12-31T12:00:00.000Z',
+      hasPendingLocalPush: false,
+      isPushing: false,
+      isFirstDeviceSync: true,
+    }),
+    true
+  );
+
+  // Legacy snapshots without an ISO timestamp still pull on first sync
+  assert.equal(
+    shouldApplyRemoteSnapshot({
+      remoteUpdatedAtISO: null,
+      lastSyncedRemoteISO: null,
+      lastLocalEditISO: null,
+      hasPendingLocalPush: false,
+      isPushing: false,
+      isFirstDeviceSync: true,
+    }),
+    true
+  );
+
+  // Must NEVER auto-push when auto-pull is enabled and remote has not been verified yet
+  assert.equal(
+    canAutoPush({
+      isConfigured: true,
+      autoPushEnabled: true,
+      autoPullEnabled: true,
+      remoteSyncReady: false,
+      isCheckingRemote: false,
+      hasRealLocalEdit: true,
+    }),
+    false
+  );
+
+  // Must NEVER auto-push while checking remote
+  assert.equal(
+    canAutoPush({
+      isConfigured: true,
+      autoPushEnabled: true,
+      autoPullEnabled: true,
+      remoteSyncReady: true,
+      isCheckingRemote: true,
+      hasRealLocalEdit: true,
+    }),
+    false
+  );
+
+  // Must NEVER auto-push when there was no real local edit (e.g., saving URL/token)
+  assert.equal(
+    canAutoPush({
+      isConfigured: true,
+      autoPushEnabled: true,
+      autoPullEnabled: true,
+      remoteSyncReady: true,
+      isCheckingRemote: false,
+      hasRealLocalEdit: false,
+    }),
+    false
+  );
+
+  // Allowed once configured, verified, idle, and user made a real edit
+  assert.equal(
+    canAutoPush({
+      isConfigured: true,
+      autoPushEnabled: true,
+      autoPullEnabled: true,
+      remoteSyncReady: true,
+      isCheckingRemote: false,
+      hasRealLocalEdit: true,
+    }),
+    true
+  );
+
+  // Allowed when user explicitly disabled auto-pull
+  assert.equal(
+    canAutoPush({
+      isConfigured: true,
+      autoPushEnabled: true,
+      autoPullEnabled: false,
+      remoteSyncReady: false,
+      isCheckingRemote: false,
+      hasRealLocalEdit: true,
+    }),
+    true
+  );
+});
+

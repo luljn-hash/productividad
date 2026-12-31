@@ -12,6 +12,7 @@ import {
   FileSpreadsheet,
   KeyRound,
   RefreshCw,
+  Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import {
   SHEETS_TOKEN_PLACEHOLDER,
   SheetsSyncConfig,
   buildAppsScriptCode,
+  buildShareableSyncLink,
   generateSecureToken,
   isSheetsSyncConfigured,
   isValidAppsScriptUrl,
@@ -30,6 +32,7 @@ interface SettingsModalProps {
   isOpen: boolean;
   config: SheetsSyncConfig;
   isSyncing: boolean;
+  remoteSyncBlocked?: boolean;
   onClose: () => void;
   onSaveConfig: (next: Partial<SheetsSyncConfig>) => void;
   onDisconnect: () => void;
@@ -41,6 +44,7 @@ interface SettingsModalProps {
     ok: boolean;
     message: string;
   }>;
+  onRetryRemoteCheck?: () => void;
   onExportFullSheet: () => { ok: boolean; message: string };
 }
 
@@ -60,20 +64,24 @@ export function SettingsModal({
   isOpen,
   config,
   isSyncing,
+  remoteSyncBlocked = false,
   onClose,
   onSaveConfig,
   onDisconnect,
   onPushNow,
   onPullNow,
+  onRetryRemoteCheck,
   onExportFullSheet,
 }: SettingsModalProps) {
   const [endpointUrl, setEndpointUrl] = useState(config.endpointUrl);
   const [token, setToken] = useState(config.token);
   const [sheetUrl, setSheetUrl] = useState(config.sheetUrl ?? '');
   const [autoPushEnabled, setAutoPushEnabled] = useState(config.autoPushEnabled);
+  const [autoPullEnabled, setAutoPullEnabled] = useState(config.autoPullEnabled);
   const [showToken, setShowToken] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedShareLink, setCopiedShareLink] = useState(false);
   const [confirmPullOpen, setConfirmPullOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<'ping' | 'push' | 'pull' | null>(null);
   const [feedback, setFeedback] = useState<{
@@ -87,9 +95,17 @@ export function SettingsModal({
     setToken(config.token);
     setSheetUrl(config.sheetUrl ?? '');
     setAutoPushEnabled(config.autoPushEnabled);
+    setAutoPullEnabled(config.autoPullEnabled);
     setConfirmPullOpen(false);
     setFeedback(null);
-  }, [isOpen, config.endpointUrl, config.token, config.sheetUrl, config.autoPushEnabled]);
+  }, [
+    isOpen,
+    config.endpointUrl,
+    config.token,
+    config.sheetUrl,
+    config.autoPushEnabled,
+    config.autoPullEnabled,
+  ]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -123,8 +139,11 @@ export function SettingsModal({
     token: trimmedToken,
     sheetUrl: isValidGoogleSheetUrl(trimmedSheetUrl) ? trimmedSheetUrl : '',
     autoPushEnabled,
+    autoPullEnabled,
     lastPushISO: config.lastPushISO,
     lastPullISO: config.lastPullISO,
+    lastRemoteUpdatedAtISO: config.lastRemoteUpdatedAtISO,
+    lastLocalEditISO: config.lastLocalEditISO,
   };
   const draftReady = isSheetsSyncConfigured(draftConfig);
   const savedReady = isSheetsSyncConfigured(config);
@@ -162,18 +181,23 @@ export function SettingsModal({
       });
       return;
     }
+    const credentialsChanged =
+      trimmedUrl !== config.endpointUrl || trimmedToken !== config.token;
     onSaveConfig({
       endpointUrl: trimmedUrl,
       token: trimmedToken,
       sheetUrl: trimmedSheetUrl,
       autoPushEnabled,
+      autoPullEnabled,
     });
     setFeedback({
       tone: 'ok',
       text: trimmedUrl
-        ? autoPushEnabled
-          ? 'Conexión guardada. Cada cambio se enviará automáticamente a tu hoja.'
-          : 'Conexión guardada. El envío automático está en pausa.'
+        ? credentialsChanged && autoPullEnabled
+          ? 'Conexión guardada. Primero revisaremos tu hoja en Google Sheets para cargar tus datos sin sobrescribir nada.'
+          : autoPushEnabled || autoPullEnabled
+            ? 'Conexión guardada. Tu iPhone y Mac se mantendrán sincronizados con tu documento de Google.'
+            : 'Conexión guardada. La sincronización automática está en pausa.'
         : 'Preferencias guardadas.',
     });
   };
@@ -215,6 +239,7 @@ export function SettingsModal({
       token: trimmedToken,
       sheetUrl: draftConfig.sheetUrl,
       autoPushEnabled,
+      autoPullEnabled,
     });
     const res = await onPushNow(draftConfig);
     setBusyAction(null);
@@ -230,10 +255,37 @@ export function SettingsModal({
       token: trimmedToken,
       sheetUrl: draftConfig.sheetUrl,
       autoPushEnabled,
+      autoPullEnabled,
     });
     const res = await onPullNow(draftConfig);
     setBusyAction(null);
     setFeedback({ tone: res.ok ? 'ok' : 'error', text: res.message });
+  };
+
+  const handleCopyShareLink = async () => {
+    const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    const link = buildShareableSyncLink(baseUrl, draftConfig);
+    if (!link) {
+      setFeedback({
+        tone: 'error',
+        text: 'Primero completa un enlace /exec válido y un token de al menos 8 caracteres.',
+      });
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiedShareLink(true);
+      setFeedback({
+        tone: 'ok',
+        text: 'Enlace copiado. Envíalo por AirDrop, Mensajes o Notas a tu iPhone/Mac y ábrelo una vez para vincular al instante.',
+      });
+      window.setTimeout(() => setCopiedShareLink(false), 2600);
+    } catch {
+      setFeedback({
+        tone: 'error',
+        text: 'No se pudo copiar el enlace automáticamente.',
+      });
+    }
   };
 
   const handleCopyCode = async () => {
@@ -274,7 +326,7 @@ export function SettingsModal({
               Configuración · Google Sheets
             </h2>
             <p className="text-xs text-[#656C67] mt-0.5 leading-relaxed">
-              Envía cada cambio automáticamente a tu hoja. Traer datos desde la hoja solo ocurre si pulsas el botón.
+              Sincroniza tus cambios entre iPhone y Mac en casi tiempo real usando tu documento de Google Sheets (Apps Script), sin inicio de sesión.
             </p>
           </div>
           <button
@@ -464,10 +516,52 @@ export function SettingsModal({
                   Enviar cada cambio en automático hacia Google Sheets
                 </span>
                 <span className="block text-[11px] text-[#656C67]">
-                  Espera un momento tras cada edición para agrupar cambios. Leer desde la hoja nunca ocurre en automático.
+                  Espera un momento tras cada edición para agrupar cambios.
                 </span>
               </span>
             </label>
+
+            <label className="flex items-start gap-2.5 rounded-2xl bg-[#ECF2EE] border border-[#C9D9CE] px-3.5 py-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="sheets-autopull-toggle"
+                checked={autoPullEnabled}
+                onChange={(e) => setAutoPullEnabled(e.target.checked)}
+                className="mt-0.5 w-4 h-4 accent-[#6B8E78] cursor-pointer shrink-0"
+              />
+              <span className="space-y-0.5 text-xs leading-snug">
+                <span className="block font-medium text-[#2F4A39]">
+                  Cargar cambios en casi tiempo real (iPhone / Mac)
+                </span>
+                <span className="block text-[11px] text-[#466351]">
+                  Revisa tu hoja al abrir la app, al volver a la pestaña y cada 12 segundos mientras esté visible. Nunca sobrescribe cambios locales pendientes.
+                </span>
+              </span>
+            </label>
+
+            {savedReady && remoteSyncBlocked ? (
+              <div
+                role="status"
+                data-testid="sheets-pull-first-blocked"
+                className="rounded-2xl bg-[#FAF0EC] border border-[#E4C2B7] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#7A3220]"
+              >
+                <span className="leading-snug flex-1 min-w-0">
+                  No se pudo revisar tu hoja todavía. La subida automática está en pausa para no sobrescribir tus datos en la nube.
+                </span>
+                {onRetryRemoteCheck ? (
+                  <button
+                    type="button"
+                    data-testid="sheets-retry-check-btn"
+                    onClick={onRetryRemoteCheck}
+                    disabled={busy}
+                    className="min-h-[34px] inline-flex items-center gap-1 rounded-full bg-white border border-[#E4C2B7] hover:bg-[#FAF8F4] disabled:opacity-50 px-3 text-[11px] font-semibold text-[#9A422B] cursor-pointer shrink-0 whitespace-nowrap"
+                  >
+                    <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                    <span>Reintentar</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
 
             {feedback ? (
               <div
@@ -531,6 +625,37 @@ export function SettingsModal({
                 <span>{busyAction === 'pull' ? 'Cargando...' : 'Traer desde Sheets'}</span>
               </button>
             </div>
+
+            {draftReady ? (
+              <div className="rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-[#2D312E]">
+                    Vincular otro dispositivo en 1 toque
+                  </p>
+                  <p className="text-[11px] text-[#656C67] leading-snug">
+                    Copia un enlace privado para enviarlo por AirDrop, Mensajes o Notas a tu iPhone o Mac. Al abrirlo se configura solo y borra el token de la barra de direcciones.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="sheets-copy-share-link-btn"
+                  onClick={handleCopyShareLink}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full border border-[#C9D9CE] bg-white hover:bg-[#ECF2EE] text-[#2F4A39] text-xs font-medium px-3.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {copiedShareLink ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[#587864]" aria-hidden="true" />
+                      <span>Enlace copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Smartphone className="w-3.5 h-3.5 text-[#587864]" aria-hidden="true" />
+                      <span>Copiar enlace iPhone / Mac</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : null}
           </form>
 
           {/* Explicit confirmation before replacing local data from Google Sheets */}
@@ -624,6 +749,7 @@ export function SettingsModal({
                   <li>Borra el código de ejemplo, pega el código de abajo, confirma que <strong>SECRET_TOKEN</strong> tenga tu token (no <code>PON_TU_TOKEN_AQUI</code>) y guarda.</li>
                   <li>Pulsa <strong>Implementar → Nueva implementación</strong> (o <strong>Administrar implementaciones → lápiz → Nueva versión</strong> si ya existía), elige <strong>Aplicación web</strong>, <strong>Ejecutar como: Yo</strong> y <strong>Quién tiene acceso: Cualquier persona</strong>.</li>
                   <li>Copia el enlace que termina en <strong>/exec</strong> y pégalo arriba con el mismo token.</li>
+                  <li><strong>Opcional (más rápido):</strong> si ya tenías el script, vuelve a pegarlo y guarda una <strong>Nueva versión</strong> para activar el chequeo ligero de cambios cada 12 s.</li>
                 </ol>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">

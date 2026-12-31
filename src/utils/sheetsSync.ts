@@ -89,8 +89,11 @@ export interface SheetsSyncConfig {
   token: string;
   sheetUrl?: string;
   autoPushEnabled: boolean;
+  autoPullEnabled: boolean;
   lastPushISO: string | null;
   lastPullISO: string | null;
+  lastRemoteUpdatedAtISO: string | null;
+  lastLocalEditISO: string | null;
 }
 
 export interface AnclaSyncSnapshot {
@@ -135,8 +138,11 @@ export function createDefaultSheetsSyncConfig(): SheetsSyncConfig {
     token: '',
     sheetUrl: '',
     autoPushEnabled: true,
+    autoPullEnabled: true,
     lastPushISO: null,
     lastPullISO: null,
+    lastRemoteUpdatedAtISO: null,
+    lastLocalEditISO: null,
   };
 }
 
@@ -211,6 +217,10 @@ export function sanitizeSheetsSyncConfig(raw: unknown): SheetsSyncConfig {
       typeof obj.autoPushEnabled === 'boolean'
         ? obj.autoPushEnabled
         : defaults.autoPushEnabled,
+    autoPullEnabled:
+      typeof obj.autoPullEnabled === 'boolean'
+        ? obj.autoPullEnabled
+        : defaults.autoPullEnabled,
     lastPushISO:
       typeof obj.lastPushISO === 'string' && obj.lastPushISO.trim()
         ? obj.lastPushISO
@@ -219,7 +229,150 @@ export function sanitizeSheetsSyncConfig(raw: unknown): SheetsSyncConfig {
       typeof obj.lastPullISO === 'string' && obj.lastPullISO.trim()
         ? obj.lastPullISO
         : null,
+    lastRemoteUpdatedAtISO:
+      typeof obj.lastRemoteUpdatedAtISO === 'string' &&
+      obj.lastRemoteUpdatedAtISO.trim()
+        ? obj.lastRemoteUpdatedAtISO
+        : null,
+    lastLocalEditISO:
+      typeof obj.lastLocalEditISO === 'string' && obj.lastLocalEditISO.trim()
+        ? obj.lastLocalEditISO
+        : null,
   };
+}
+
+function parseIsoMs(iso: string | null | undefined): number | null {
+  if (!iso || typeof iso !== 'string') return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+export function shouldApplyRemoteSnapshot(args: {
+  remoteUpdatedAtISO: string | null;
+  lastSyncedRemoteISO: string | null;
+  lastLocalEditISO: string | null;
+  hasPendingLocalPush: boolean;
+  isPushing: boolean;
+  isFirstDeviceSync?: boolean;
+}): boolean {
+  if (args.isPushing || args.hasPendingLocalPush) return false;
+  if (args.isFirstDeviceSync) return true;
+  const remoteMs = parseIsoMs(args.remoteUpdatedAtISO);
+  if (remoteMs === null) return false;
+
+  const syncedMs = parseIsoMs(args.lastSyncedRemoteISO);
+  if (syncedMs !== null && remoteMs <= syncedMs) {
+    return false;
+  }
+
+  const localEditMs = parseIsoMs(args.lastLocalEditISO);
+  if (localEditMs !== null && remoteMs <= localEditMs) {
+    return false;
+  }
+
+  return true;
+}
+
+export function canAutoPush(args: {
+  isConfigured: boolean;
+  autoPushEnabled: boolean;
+  autoPullEnabled: boolean;
+  remoteSyncReady: boolean;
+  isCheckingRemote: boolean;
+  hasRealLocalEdit: boolean;
+}): boolean {
+  if (!args.isConfigured || !args.autoPushEnabled) return false;
+  if (!args.hasRealLocalEdit) return false;
+  if (args.isCheckingRemote) return false;
+  if (args.autoPullEnabled && !args.remoteSyncReady) return false;
+  return true;
+}
+
+export const SYNC_HASH_PREFIX = 'ancla_sync=';
+
+function utf8ToBase64Url(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToUtf8(input: string): string {
+  const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+export function buildShareableSyncLink(
+  baseUrl: string,
+  config: Pick<SheetsSyncConfig, 'endpointUrl' | 'token' | 'sheetUrl'>
+): string | null {
+  const trimmedEndpoint = config.endpointUrl.trim();
+  const trimmedToken = config.token.trim();
+  if (
+    !isValidAppsScriptUrl(trimmedEndpoint) ||
+    trimmedToken.length < 8 ||
+    trimmedToken === SHEETS_TOKEN_PLACEHOLDER
+  ) {
+    return null;
+  }
+  try {
+    const url = new URL(baseUrl);
+    const payload: { e: string; t: string; s?: string } = {
+      e: trimmedEndpoint,
+      t: trimmedToken,
+    };
+    const trimmedSheet = typeof config.sheetUrl === 'string' ? config.sheetUrl.trim() : '';
+    if (trimmedSheet && isValidGoogleSheetUrl(trimmedSheet)) {
+      payload.s = trimmedSheet;
+    }
+    url.hash = `${SYNC_HASH_PREFIX}${utf8ToBase64Url(JSON.stringify(payload))}`;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function parseShareableSyncHash(
+  hash: string
+): { endpointUrl: string; token: string; sheetUrl?: string } | null {
+  const cleanHash = hash.startsWith('#') ? hash.slice(1) : hash;
+  if (!cleanHash.startsWith(SYNC_HASH_PREFIX)) return null;
+  const encoded = cleanHash.slice(SYNC_HASH_PREFIX.length).trim();
+  if (!encoded) return null;
+  try {
+    const parsed = JSON.parse(base64UrlToUtf8(encoded)) as {
+      e?: unknown;
+      t?: unknown;
+      s?: unknown;
+    };
+    const endpointUrl = typeof parsed.e === 'string' ? parsed.e.trim() : '';
+    const token = typeof parsed.t === 'string' ? parsed.t.trim() : '';
+    if (
+      !isValidAppsScriptUrl(endpointUrl) ||
+      token.length < 8 ||
+      token === SHEETS_TOKEN_PLACEHOLDER
+    ) {
+      return null;
+    }
+    const rawSheet = typeof parsed.s === 'string' ? parsed.s.trim() : '';
+    const sheetUrl =
+      rawSheet && isValidGoogleSheetUrl(rawSheet) ? rawSheet : undefined;
+    return {
+      endpointUrl,
+      token,
+      ...(sheetUrl ? { sheetUrl } : {}),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function chunkJsonString(
@@ -240,11 +393,11 @@ export function unchunkJsonString(chunks: ReadonlyArray<string>): string {
 }
 
 export function buildSheetsSyncPayload(
-  action: 'ping' | 'push' | 'pull',
+  action: 'ping' | 'version' | 'push' | 'pull',
   token: string,
   snapshot?: AnclaSyncSnapshot
 ): {
-  action: 'ping' | 'push' | 'pull';
+  action: 'ping' | 'version' | 'push' | 'pull';
   app: 'ANCLA';
   token: string;
   updatedAtISO: string;
@@ -252,7 +405,7 @@ export function buildSheetsSyncPayload(
 } {
   const cleanToken = token.trim();
   const payload: {
-    action: 'ping' | 'push' | 'pull';
+    action: 'ping' | 'version' | 'push' | 'pull';
     app: 'ANCLA';
     token: string;
     updatedAtISO: string;
@@ -622,6 +775,17 @@ function doPost(e) {
       return jsonResponse_({ ok: true, translation: String(translation || '').trim() });
     }
 
+    if (action === 'version') {
+      const ssFast = SpreadsheetApp.getActiveSpreadsheet();
+      const updatedAt = loadRawUpdatedAt_(ssFast);
+      return jsonResponse_({
+        ok: true,
+        empty: updatedAt === null,
+        updatedAtISO: updatedAt || '',
+        spreadsheetUrl: ssFast.getUrl(),
+      });
+    }
+
     const lock = LockService.getScriptLock();
     if (!lock.tryLock(10000)) {
       return jsonResponse_({ ok: false, error: 'Hoja ocupada, intenta de nuevo.' });
@@ -778,6 +942,13 @@ function saveRawState_(ss, state, updatedAtISO) {
   }
   sheet.clearContents();
   sheet.getRange(1, 1, rows.length, 3).setValues(rows);
+}
+
+function loadRawUpdatedAt_(ss) {
+  const sheet = ss.getSheetByName(STATE_SHEET);
+  if (!sheet || sheet.getLastRow() < 2) return null;
+  const val = sheet.getRange(2, 3).getValue();
+  return val ? String(val) : '';
 }
 
 function loadRawState_(ss) {
@@ -1464,6 +1635,54 @@ export async function pingSheetsEndpoint(config: SheetsSyncConfig): Promise<{
   }
 }
 
+export async function checkSheetsVersion(config: SheetsSyncConfig): Promise<{
+  ok: boolean;
+  empty?: boolean;
+  updatedAtISO?: string;
+  unsupported?: boolean;
+  spreadsheetUrl?: string;
+  message?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return { ok: false, message: 'Configura enlace y token antes de sincronizar.' };
+  }
+  try {
+    const payload = buildSheetsSyncPayload('version', config.token);
+    const data = await postToAppsScript(config.endpointUrl, payload);
+    if (!data.ok) {
+      const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
+      if (/no reconocida|no soportada/i.test(serverErr)) {
+        return { ok: false, unsupported: true, message: serverErr };
+      }
+      return {
+        ok: false,
+        message: serverErr || 'No se pudo comprobar la versión remota.',
+      };
+    }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
+    return {
+      ok: true,
+      empty: Boolean(data.empty),
+      updatedAtISO:
+        typeof data.updatedAtISO === 'string' && data.updatedAtISO.trim()
+          ? data.updatedAtISO.trim()
+          : undefined,
+      spreadsheetUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo comprobar la versión en Google Sheets.',
+    };
+  }
+}
+
 export async function pushSnapshotToSheets(
   config: SheetsSyncConfig,
   snapshot: AnclaSyncSnapshot
@@ -1518,6 +1737,7 @@ export async function pullSnapshotFromSheets(
   todayKey: string
 ): Promise<{
   ok: boolean;
+  empty?: boolean;
   message: string;
   snapshot?: AnclaSyncSnapshot;
   updatedAtISO?: string;
@@ -1546,6 +1766,7 @@ export async function pullSnapshotFromSheets(
     if (data.empty || !data.state) {
       return {
         ok: false,
+        empty: true,
         message: 'La hoja aún no tiene datos guardados de ANCLA.',
         spreadsheetUrl,
       };

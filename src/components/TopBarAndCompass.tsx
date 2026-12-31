@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   FileSpreadsheet,
+  LifeBuoy,
   Moon,
   PictureInPicture2,
   Settings,
@@ -62,6 +63,7 @@ interface TopBarAndCompassProps {
   onToggleTheme: () => void;
   onOpenSettings: () => void;
   onExportFullSheet: () => void;
+  onOpenEmergency: () => void;
   sheetUrl?: string;
 }
 
@@ -92,6 +94,7 @@ export function TopBarAndCompass({
   onToggleTheme,
   onOpenSettings,
   onExportFullSheet,
+  onOpenEmergency,
   sheetUrl,
 }: TopBarAndCompassProps) {
   const showProgressDots = currentStep >= 1 && currentStep <= 5;
@@ -137,17 +140,17 @@ export function TopBarAndCompass({
 
   return (
     <header className="w-full max-w-6xl mx-auto px-3.5 sm:px-6 pt-3 pb-2 sm:pt-5 sm:pb-3 space-y-2.5 sm:space-y-4">
-      <div className="flex items-center justify-between gap-2 sm:gap-3">
-        <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
+      <div className="flex items-center justify-between gap-1.5 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-4 min-w-0">
           <span
-            className="font-display text-lg sm:text-2xl font-medium tracking-tight text-[#2D312E] whitespace-nowrap"
+            className="font-display text-base sm:text-2xl font-medium tracking-tight text-[#2D312E] whitespace-nowrap"
             style={{ fontFamily: 'var(--font-display)' }}
           >
             ANCLA
           </span>
           {showProgressDots ? (
             <div
-              className="flex items-center gap-1.5 sm:gap-2"
+              className="flex items-center gap-1 sm:gap-2"
               role="progressbar"
               aria-valuemin={1}
               aria-valuemax={5}
@@ -163,7 +166,7 @@ export function TopBarAndCompass({
                     key={dotStep}
                     className={`block rounded-full transition-all duration-300 ${
                       isActive
-                        ? 'w-4 sm:w-5 h-1.5 sm:h-2 bg-[#6B8E78]'
+                        ? 'w-3.5 sm:w-5 h-1.5 sm:h-2 bg-[#6B8E78]'
                         : isDone
                           ? 'w-1.5 sm:w-2 h-1.5 sm:h-2 bg-[#6B8E78]/60'
                           : 'w-1.5 sm:w-2 h-1.5 sm:h-2 bg-[#DDD8CE]'
@@ -175,8 +178,20 @@ export function TopBarAndCompass({
           ) : null}
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           <div className="hidden md:block">{fastingPill}</div>
+
+          <button
+            type="button"
+            onClick={onOpenEmergency}
+            data-testid="emergency-regulation-btn"
+            aria-label="Checklist de emergencia para regularme"
+            title="Pausa de emergencia: checklist para regularme"
+            className="min-h-[34px] min-w-[34px] sm:min-h-[38px] sm:min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#E4C2B7] bg-[#FAF0EC] hover:bg-[#F3E2DB] px-0 sm:px-3 py-1.5 text-xs font-semibold text-[#9A422B] transition-colors cursor-pointer whitespace-nowrap shrink-0 touch-manipulation"
+          >
+            <LifeBuoy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">Regularme</span>
+          </button>
 
           <PWAInstallButton />
 
@@ -188,7 +203,7 @@ export function TopBarAndCompass({
               data-testid="open-sheets-topbar-link"
               aria-label="Abrir tu hoja de Google Sheets"
               title="Abrir tu hoja de Google Sheets"
-              className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-0 sm:px-3 py-1.5 text-xs font-medium text-[#2F4A39] transition-colors whitespace-nowrap shrink-0"
+              className="min-h-[34px] min-w-[34px] sm:min-h-[38px] sm:min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-0 sm:px-3 py-1.5 text-xs font-medium text-[#2F4A39] transition-colors whitespace-nowrap shrink-0"
             >
               <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline">Sheets</span>
@@ -201,7 +216,7 @@ export function TopBarAndCompass({
             data-testid="export-full-sheet-topbar-btn"
             aria-label="Exportar todo el Sheet (.xls)"
             title="Exportar todo el Sheet con todas las pestañas (.xls)"
-            className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-0 sm:px-3 py-1.5 text-xs font-medium text-[#2F4A39] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[34px] min-w-[34px] sm:min-h-[38px] sm:min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#C9D9CE] bg-[#ECF2EE] hover:bg-[#DFEBE3] px-0 sm:px-3 py-1.5 text-xs font-medium text-[#2F4A39] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">Exportar Sheet</span>
@@ -213,7 +228,7 @@ export function TopBarAndCompass({
             data-testid="open-settings-btn"
             aria-label="Configuración y Google Sheets"
             title="Configuración y Google Sheets"
-            className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-[38px] inline-flex items-center justify-center rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] text-[#4B514D] transition-colors cursor-pointer shrink-0"
+            className="min-h-[34px] min-w-[34px] sm:min-h-[38px] sm:min-w-[38px] inline-flex items-center justify-center rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] text-[#4B514D] transition-colors cursor-pointer shrink-0"
           >
             <Settings className="w-4 h-4 text-[#587864]" aria-hidden="true" />
           </button>
@@ -226,7 +241,7 @@ export function TopBarAndCompass({
               theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'
             }
             title={theme === 'dark' ? 'Modo claro' : 'Modo oscuro'}
-            className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-[38px] inline-flex items-center justify-center rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] text-[#4B514D] transition-colors cursor-pointer shrink-0"
+            className="min-h-[34px] min-w-[34px] sm:min-h-[38px] sm:min-w-[38px] inline-flex items-center justify-center rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] text-[#4B514D] transition-colors cursor-pointer shrink-0"
           >
             {theme === 'dark' ? (
               <Sun className="w-4 h-4 text-[#9AC0A8]" aria-hidden="true" />
@@ -254,7 +269,7 @@ export function TopBarAndCompass({
             onClick={onFinishDayAndExport}
             aria-label="Cerrar día y descargar resumen"
             title="Cerrar día y descargar resumen"
-            className="min-h-[36px] min-w-[36px] sm:min-h-[38px] sm:min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] px-0 sm:px-3 py-1.5 text-xs font-medium text-[#4B514D] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[34px] min-w-[34px] sm:min-h-[38px] sm:min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#E5E1D8] bg-white hover:bg-[#FAF8F4] px-0 sm:px-3 py-1.5 text-xs font-medium text-[#4B514D] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5 text-[#587864] shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">Cerrar día</span>
