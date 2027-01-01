@@ -8,6 +8,26 @@ export const DEFAULT_PRESENCE_CHECKLIST_TEXTS: string[] = [
   'Volver al punto cada vez que aparece un pensamiento',
 ];
 
+export type PresenceType = 'mini_renovacion' | 'practica';
+
+export const DEFAULT_PRESENCE_TYPE: PresenceType = 'mini_renovacion';
+
+export const PRESENCE_TYPE_META: Record<
+  PresenceType,
+  { label: string; shortLabel: string; hint: string }
+> = {
+  mini_renovacion: {
+    label: 'Mini renovación',
+    shortLabel: 'Mini ren.',
+    hint: 'Pausa breve para reiniciar la mente y volver al presente.',
+  },
+  practica: {
+    label: 'Práctica',
+    shortLabel: 'Práctica',
+    hint: 'Sesión dedicada de presencia mirando la pared.',
+  },
+};
+
 export interface PresenceChecklistItem {
   id: string;
   text: string;
@@ -19,12 +39,14 @@ export interface PresenceSession {
   createdAtISO: string;
   dateKey: string;
   durationSeconds: number;
+  type: PresenceType;
   note: string;
   checkedCount: number;
   checklistTotal: number;
 }
 
 export interface PresenceState {
+  selectedType: PresenceType;
   sessions: PresenceSession[];
   checklist: PresenceChecklistItem[];
 }
@@ -43,6 +65,10 @@ const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_SESSIONS = 500;
 const MAX_SESSION_SECONDS = 12 * 60 * 60; // 12h safety cap
 
+export function sanitizePresenceType(raw: unknown): PresenceType {
+  return raw === 'practica' ? 'practica' : DEFAULT_PRESENCE_TYPE;
+}
+
 export function createDefaultPresenceChecklist(): PresenceChecklistItem[] {
   return DEFAULT_PRESENCE_CHECKLIST_TEXTS.map((text, idx) => ({
     id: `prs-${idx + 1}`,
@@ -53,8 +79,19 @@ export function createDefaultPresenceChecklist(): PresenceChecklistItem[] {
 
 export function createDefaultPresenceState(): PresenceState {
   return {
+    selectedType: DEFAULT_PRESENCE_TYPE,
     sessions: [],
     checklist: createDefaultPresenceChecklist(),
+  };
+}
+
+export function setPresenceSelectedType(
+  state: PresenceState,
+  type: PresenceType
+): PresenceState {
+  return {
+    ...state,
+    selectedType: sanitizePresenceType(type),
   };
 }
 
@@ -84,9 +121,14 @@ export function getLocalDateKeyFromMs(ms: number): string {
 
 export function computePresenceStats(
   sessions: ReadonlyArray<PresenceSession>,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  filterType?: PresenceType
 ): PresenceStats {
-  if (sessions.length === 0) {
+  const scoped = filterType
+    ? sessions.filter((s) => sanitizePresenceType(s.type) === filterType)
+    : sessions;
+
+  if (scoped.length === 0) {
     return {
       count: 0,
       recordSeconds: 0,
@@ -108,7 +150,7 @@ export function computePresenceStats(
   let todayCount = 0;
   let todayTotalSeconds = 0;
 
-  for (const s of sessions) {
+  for (const s of scoped) {
     const dur = clampPresenceSeconds(s.durationSeconds);
     totalAll += dur;
     if (dur > recordSeconds) recordSeconds = dur;
@@ -126,9 +168,9 @@ export function computePresenceStats(
   }
 
   return {
-    count: sessions.length,
+    count: scoped.length,
     recordSeconds,
-    averageAllSeconds: Math.round(totalAll / sessions.length),
+    averageAllSeconds: Math.round(totalAll / scoped.length),
     averageLast30DaysSeconds:
       last30DaysCount > 0 ? Math.round(totalLast30 / last30DaysCount) : 0,
     last30DaysCount,
@@ -141,6 +183,7 @@ export function addPresenceSession(
   state: PresenceState,
   input: {
     durationSeconds: number;
+    type?: PresenceType;
     note?: string;
     nowMs?: number;
   }
@@ -154,6 +197,7 @@ export function addPresenceSession(
     createdAtISO: new Date(nowMs).toISOString(),
     dateKey: getLocalDateKeyFromMs(nowMs),
     durationSeconds,
+    type: sanitizePresenceType(input.type ?? state.selectedType),
     note: (input.note ?? '').trim().slice(0, 220),
     checkedCount,
     checklistTotal: state.checklist.length,
@@ -254,7 +298,11 @@ export function sanitizePresenceState(raw: unknown): PresenceState {
   if (!raw || typeof raw !== 'object') {
     return createDefaultPresenceState();
   }
-  const obj = raw as { sessions?: unknown; checklist?: unknown };
+  const obj = raw as {
+    selectedType?: unknown;
+    sessions?: unknown;
+    checklist?: unknown;
+  };
 
   const checklist: PresenceChecklistItem[] = [];
   if (Array.isArray(obj.checklist)) {
@@ -299,6 +347,7 @@ export function sanitizePresenceState(raw: unknown): PresenceState {
         createdAtISO,
         dateKey,
         durationSeconds,
+        type: sanitizePresenceType(s.type),
         note: typeof s.note === 'string' ? s.note.trim().slice(0, 220) : '',
         checkedCount: Number.isFinite(Number(s.checkedCount))
           ? Math.max(0, Math.round(Number(s.checkedCount)))
@@ -311,6 +360,7 @@ export function sanitizePresenceState(raw: unknown): PresenceState {
   }
 
   return {
+    selectedType: sanitizePresenceType(obj.selectedType),
     sessions,
     checklist: checklist.length > 0 ? checklist : createDefaultPresenceChecklist(),
   };

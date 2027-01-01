@@ -14,7 +14,6 @@ import {
   Settings,
   Sun,
   Sunset,
-  X,
 } from 'lucide-react';
 import {
   DailyCompass,
@@ -56,9 +55,6 @@ interface TopBarAndCompassProps {
   onToggleHourlyHabit: (id: string) => void;
   onOpenHabitsModal: (tab: HabitListTab) => void;
   onFinishDayAndExport: () => void;
-  pendingExportDateKey: string | null;
-  onDownloadPendingExport: () => void;
-  onDismissPendingExport: () => void;
   isPipOpen: boolean;
   onToggleFloating: () => void;
   showEveningReminder: boolean;
@@ -72,6 +68,7 @@ interface TopBarAndCompassProps {
   presenceElapsedSeconds?: number;
   sheetUrl?: string;
   desktopNav?: ReactNode;
+  section?: 'all' | 'bar' | 'compass';
 }
 
 export function TopBarAndCompass({
@@ -91,9 +88,6 @@ export function TopBarAndCompass({
   onToggleHourlyHabit,
   onOpenHabitsModal,
   onFinishDayAndExport,
-  pendingExportDateKey,
-  onDownloadPendingExport,
-  onDismissPendingExport,
   isPipOpen,
   onToggleFloating,
   showEveningReminder,
@@ -107,7 +101,10 @@ export function TopBarAndCompass({
   presenceElapsedSeconds = 0,
   sheetUrl,
   desktopNav,
+  section = 'all',
 }: TopBarAndCompassProps) {
+  const showBar = section === 'all' || section === 'bar';
+  const showCompass = section === 'all' || section === 'compass';
   const showProgressDots = currentStep >= 1 && currentStep <= 5;
   const [secondaryOpenMobile, setSecondaryOpenMobile] = useState(false);
   const secondaryDoneCount = compass.secondaryGoals.filter((g) => g.done).length;
@@ -150,7 +147,16 @@ export function TopBarAndCompass({
   ) : null;
 
   return (
-    <header className="w-full max-w-6xl mx-auto px-3.5 sm:px-6 pt-3 pb-2 sm:pt-5 sm:pb-3 space-y-2.5 sm:space-y-4">
+    <header
+      className={`w-full max-w-6xl mx-auto px-3.5 sm:px-6 space-y-2.5 sm:space-y-4 ${
+        section === 'bar'
+          ? 'pt-3 pb-1 sm:pt-4 sm:pb-1.5'
+          : section === 'compass'
+            ? 'pt-1 pb-2 sm:pt-2 sm:pb-3'
+            : 'pt-3 pb-2 sm:pt-5 sm:pb-3'
+      }`}
+    >
+      {showBar ? (
       <div className="flex items-center justify-between gap-1.5 sm:gap-3">
         <div className="flex items-center gap-2 sm:gap-4 min-w-0">
           <span
@@ -317,41 +323,14 @@ export function TopBarAndCompass({
           </button>
         </div>
       </div>
-
-      {fastingPill ? <div className="md:hidden">{fastingPill}</div> : null}
-
-      {desktopNav}
-
-      {pendingExportDateKey ? (
-        <div
-          role="status"
-          data-testid="pending-export-banner"
-          className="rounded-xl bg-[#ECF2EE]/80 border border-[#C9D9CE] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[#2D312E]"
-        >
-          <span className="text-[#4B514D]">
-            Resumen anterior guardado ({pendingExportDateKey})
-          </span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onDownloadPendingExport}
-              className="min-h-[28px] inline-flex items-center gap-1 rounded-full bg-[#6B8E78] hover:bg-[#587864] text-white font-medium px-2.5 py-0.5 text-[11px] cursor-pointer whitespace-nowrap"
-            >
-              <Download className="w-3 h-3" aria-hidden="true" />
-              <span>Descargar</span>
-            </button>
-            <button
-              type="button"
-              onClick={onDismissPendingExport}
-              aria-label="Ocultar aviso de resumen anterior"
-              title="Ocultar"
-              className="min-h-[28px] min-w-[28px] inline-flex items-center justify-center rounded-full text-[#656C67] hover:text-[#2D312E] hover:bg-black/5 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
       ) : null}
+
+      {showBar && fastingPill ? <div className="md:hidden">{fastingPill}</div> : null}
+
+      {section === 'all' ? desktopNav : null}
+
+      {showCompass ? (
+        <>
 
       {showEveningReminder ? (
         <div
@@ -484,6 +463,8 @@ export function TopBarAndCompass({
         onToggleHourlyHabit={onToggleHourlyHabit}
         onOpenModal={onOpenHabitsModal}
       />
+        </>
+      ) : null}
     </header>
   );
 }

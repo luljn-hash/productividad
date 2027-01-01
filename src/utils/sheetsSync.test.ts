@@ -343,7 +343,7 @@ test('near real-time sync helpers: defaults, version action, conflict checks, an
     endpointUrl: 'https://script.google.com/macros/s/test/exec',
     token: 'ancla_1234567890',
   });
-  assert.equal(defaulted.autoPullEnabled, true);
+  assert.equal(defaulted.autoPullEnabled, false);
   assert.equal(defaulted.lastRemoteUpdatedAtISO, null);
   assert.equal(defaulted.lastLocalEditISO, null);
 
@@ -563,15 +563,19 @@ test('pull-first protection: first device sync always pulls remote and canAutoPu
   assert.ok(code.includes('priorityHabits: priorityHabits'));
 
   assert.ok(code.includes("writeTable_(ss, 'Presencia', presRows)"));
+  assert.ok(code.includes("writeTable_(ss, 'Amistades', frRows)"));
+  assert.ok(code.includes("writeTable_(ss, 'Peladitas', pelRows)"));
   const withPresence = sanitizeImportedSyncState(
     {
       presenceState: {
+        selectedType: 'practica',
         sessions: [
           {
             id: 'ps-1',
             createdAtISO: '2026-12-30T10:00:00.000Z',
             dateKey: '2026-12-30',
             durationSeconds: 125,
+            type: 'practica',
             note: 'Pared blanca',
             checkedCount: 3,
             checklistTotal: 5,
@@ -579,12 +583,46 @@ test('pull-first protection: first device sync always pulls remote and canAutoPu
         ],
         checklist: [{ id: 'prs-1', text: 'Mirada suave', checked: true }],
       },
+      friendshipsState: {
+        people: [
+          {
+            id: 'fr-1',
+            name: 'Sofía Pérez',
+            circle: 'cercano',
+            important: true,
+            contact: '@sofia',
+            pendingMessage: 'Felicitar por cumpleaños',
+            reminderDate: '2027-01-05',
+            reminderNote: 'Enviar audio',
+            notes: 'Amiga de la uni',
+            lastContactDate: '2026-12-20',
+            updatedAtISO: '2026-12-30T10:00:00.000Z',
+          },
+        ],
+      },
+      peladitasState: {
+        items: [
+          {
+            id: 'pel-1',
+            text: 'Chai frío en la tarde',
+            category: 'antojo',
+            favorite: true,
+            done: false,
+            createdAtISO: '2026-12-30T10:00:00.000Z',
+            dateKey: '2026-12-30',
+          },
+        ],
+      },
     },
     '2026-12-31'
   );
+  assert.equal(withPresence?.presenceState?.selectedType, 'practica');
   assert.equal(withPresence?.presenceState?.sessions.length, 1);
+  assert.equal(withPresence?.presenceState?.sessions[0].type, 'practica');
   assert.equal(withPresence?.presenceState?.sessions[0].durationSeconds, 125);
   assert.equal(withPresence?.presenceState?.checklist[0].text, 'Mirada suave');
   assert.equal(withPresence?.presenceState?.checklist[0].checked, true);
+  assert.equal(withPresence?.friendshipsState?.people[0].name, 'Sofía Pérez');
+  assert.equal(withPresence?.peladitasState?.items[0].text, 'Chai frío en la tarde');
 });
 

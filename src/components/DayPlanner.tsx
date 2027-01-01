@@ -901,68 +901,12 @@ export function DayPlanner({
           </div>
         ) : null}
 
-        {/* Row action bar: Lista de enfoque, Metas, Pomodoro & Duplicar ↓ */}
+        {/* Row action bar: Metas, Pomodoro, Duplicar ↓ arriba & Lista para considerar abajo */}
         {isRowMenuVisible ? (
           <div
             data-slot-menu={rowKey}
             className="mt-1.5 ml-2 sm:ml-[42px] mr-1 space-y-1.5 pt-1.5 border-t border-black/5"
           >
-            {/* Quick picker from Focus Task List on every row menu */}
-            {openRowMenuKey === rowKey ? (
-              <div
-                data-testid={`slot-focus-picker-${rowKey}`}
-                className="flex flex-wrap items-center gap-1"
-              >
-                <span className="text-[9.5px] font-medium text-[#656C67] mr-0.5 shrink-0">
-                  Considerar:
-                </span>
-                {focusTasks.length > 0 ? (
-                  sortFocusTasksForSlot(focusTasks, entry.mode).map((task) => {
-                    const tMeta = PLANNER_MODE_META[task.mode];
-                    return (
-                      <button
-                        key={task.id}
-                        type="button"
-                        data-testid={`slot-pick-focus-${rowKey}-${task.id}`}
-                        onClick={() => {
-                          onChangeText(rowKey, task.text);
-                          onChangeMode(rowKey, task.mode);
-                          setOpenRowMenuKey(null);
-                        }}
-                        title={`Usar "${task.text}" (${tMeta.label})`}
-                        className="min-h-[24px] max-w-[200px] inline-flex items-center gap-1 rounded-full border border-[#DFD8C8] bg-white hover:bg-[#ECF2EE] hover:border-[#C9D9CE] px-2 text-[10px] font-medium text-[#2D312E] transition-colors cursor-pointer"
-                      >
-                        <span
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: tMeta.dotColor }}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate">{task.text}</span>
-                      </button>
-                    );
-                  })
-                ) : onAddFocusTask ? (
-                  <button
-                    type="button"
-                    data-testid={`slot-open-focus-setup-${rowKey}`}
-                    onClick={() => {
-                      const targetMode = entry.mode ?? 'focus';
-                      setOpenRowMenuKey(null);
-                      setActiveFocusDrawerMode(targetMode);
-                      setFocusDrawerShowAll(false);
-                      window.requestAnimationFrame(() =>
-                        focusTaskInputRef.current?.focus()
-                      );
-                    }}
-                    className="min-h-[24px] inline-flex items-center gap-1 rounded-full border border-dashed border-[#C9D9CE] bg-[#FAF8F4] hover:bg-[#ECF2EE] px-2 text-[10px] font-medium text-[#466351] cursor-pointer"
-                  >
-                    <Plus className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
-                    <span>Programar lista en botones de arriba</span>
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-
             <div className="flex flex-wrap items-center justify-end gap-1.5">
             {hasText && onSetAsMainGoal ? (
               <button
@@ -1112,6 +1056,62 @@ export function DayPlanner({
               </button>
             ) : null}
             </div>
+
+            {/* Quick picker from Focus Task List below row actions */}
+            {openRowMenuKey === rowKey ? (
+              <div
+                data-testid={`slot-focus-picker-${rowKey}`}
+                className="flex flex-wrap items-center gap-1 pt-1.5 border-t border-black/5"
+              >
+                <span className="text-[9.5px] font-medium text-[#656C67] mr-0.5 shrink-0">
+                  Considerar:
+                </span>
+                {focusTasks.length > 0 ? (
+                  sortFocusTasksForSlot(focusTasks, entry.mode).map((task) => {
+                    const tMeta = PLANNER_MODE_META[task.mode];
+                    return (
+                      <button
+                        key={task.id}
+                        type="button"
+                        data-testid={`slot-pick-focus-${rowKey}-${task.id}`}
+                        onClick={() => {
+                          onChangeText(rowKey, task.text);
+                          onChangeMode(rowKey, task.mode);
+                          setOpenRowMenuKey(null);
+                        }}
+                        title={`Usar "${task.text}" (${tMeta.label})`}
+                        className="min-h-[24px] max-w-[200px] inline-flex items-center gap-1 rounded-full border border-[#DFD8C8] bg-white hover:bg-[#ECF2EE] hover:border-[#C9D9CE] px-2 text-[10px] font-medium text-[#2D312E] transition-colors cursor-pointer"
+                      >
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: tMeta.dotColor }}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{task.text}</span>
+                      </button>
+                    );
+                  })
+                ) : onAddFocusTask ? (
+                  <button
+                    type="button"
+                    data-testid={`slot-open-focus-setup-${rowKey}`}
+                    onClick={() => {
+                      const targetMode = entry.mode ?? 'focus';
+                      setOpenRowMenuKey(null);
+                      setActiveFocusDrawerMode(targetMode);
+                      setFocusDrawerShowAll(false);
+                      window.requestAnimationFrame(() =>
+                        focusTaskInputRef.current?.focus()
+                      );
+                    }}
+                    className="min-h-[24px] inline-flex items-center gap-1 rounded-full border border-dashed border-[#C9D9CE] bg-[#FAF8F4] hover:bg-[#ECF2EE] px-2 text-[10px] font-medium text-[#466351] cursor-pointer"
+                  >
+                    <Plus className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                    <span>Programar lista en botones de arriba</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>

@@ -14,10 +14,13 @@ import {
   X,
 } from 'lucide-react';
 import {
+  PRESENCE_TYPE_META,
   PresenceState,
+  PresenceType,
   clampPresenceSeconds,
   computePresenceStats,
   formatPresenceDuration,
+  sanitizePresenceType,
 } from '../utils/presenceTracker';
 
 interface PresenceCounterModalProps {
@@ -26,10 +29,11 @@ interface PresenceCounterModalProps {
   isRunning: boolean;
   elapsedSeconds: number;
   onClose: () => void;
+  onChangeType: (type: PresenceType) => void;
   onStart: () => void;
   onStop: () => number;
   onResetTimer: () => void;
-  onSaveSession: (durationSeconds: number, note: string) => void;
+  onSaveSession: (durationSeconds: number, note: string, type: PresenceType) => void;
   onDeleteSession: (sessionId: string) => void;
   onToggleChecklistItem: (id: string) => void;
   onAddChecklistItem: (text: string) => void;
@@ -45,6 +49,7 @@ export function PresenceCounterModal({
   isRunning,
   elapsedSeconds,
   onClose,
+  onChangeType,
   onStart,
   onStop,
   onResetTimer,
@@ -78,7 +83,11 @@ export function PresenceCounterModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
-  const stats = useMemo(() => computePresenceStats(state.sessions), [state.sessions]);
+  const activeType: PresenceType = sanitizePresenceType(state.selectedType);
+  const stats = useMemo(
+    () => computePresenceStats(state.sessions, Date.now(), activeType),
+    [state.sessions, activeType]
+  );
 
   if (!isOpen) return null;
 
@@ -110,7 +119,7 @@ export function PresenceCounterModal({
     e.preventDefault();
     const cleanSeconds = clampPresenceSeconds(draftSeconds);
     if (cleanSeconds <= 0) return;
-    onSaveSession(cleanSeconds, draftNote);
+    onSaveSession(cleanSeconds, draftNote, activeType);
     onResetTimer();
     setDraftOpen(false);
     setDraftSeconds(0);
@@ -177,6 +186,40 @@ export function PresenceCounterModal({
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
           {/* Stopwatch card */}
           <div className="rounded-2xl bg-[#FAF8F4] border border-[#E5E1D8] px-4 py-5 text-center space-y-3.5">
+            {/* Mode switch: Mini renovación (default) vs Práctica */}
+            <div className="flex flex-col items-center gap-1.5">
+              <div
+                role="radiogroup"
+                aria-label="Tipo de presencia"
+                data-testid="presence-type-switch"
+                className="inline-flex items-center rounded-full border border-[#DFD8C8] bg-white p-1 gap-0.5"
+              >
+                {(['mini_renovacion', 'practica'] as const).map((mode) => {
+                  const active = activeType === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      data-testid={`presence-type-${mode}`}
+                      onClick={() => onChangeType(mode)}
+                      className={`min-h-[34px] rounded-full px-3.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[#6B8E78] text-white shadow-xs'
+                          : 'text-[#656C67] hover:text-[#2D312E] hover:bg-[#F5F2EB]'
+                      }`}
+                    >
+                      {PRESENCE_TYPE_META[mode].label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-[#656C67]">
+                {PRESENCE_TYPE_META[activeType].hint}
+              </p>
+            </div>
+
             <div className="space-y-1">
               <div
                 data-testid="presence-timer-display"
@@ -267,7 +310,7 @@ export function PresenceCounterModal({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[#2F4A39]">
-                  Revisar registro antes de guardar
+                  Revisar {PRESENCE_TYPE_META[activeType].label.toLowerCase()} antes de guardar
                 </span>
                 {isNewRecordDraft ? (
                   <span
@@ -365,8 +408,14 @@ export function PresenceCounterModal({
             </form>
           ) : null}
 
-          {/* Stats row: Record, Historical avg, Last 30 days avg */}
-          <div className="grid grid-cols-3 gap-2" data-testid="presence-stats-grid">
+          {/* Stats row: Record, Historical avg, Last 30 days avg for active mode */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-0.5">
+              <span className="text-[11px] font-medium text-[#656C67]">
+                Métricas · {PRESENCE_TYPE_META[activeType].label}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2" data-testid="presence-stats-grid">
             <div className="rounded-2xl border border-[#EDE9DF] bg-[#FAF8F4] px-2.5 py-2.5 text-center">
               <p className="text-[10.5px] font-medium text-[#656C67]">Récord</p>
               <p
@@ -400,6 +449,7 @@ export function PresenceCounterModal({
               <p className="text-[10px] text-[#757C77]">
                 {stats.last30DaysCount} en 30 d
               </p>
+            </div>
             </div>
           </div>
 
@@ -539,9 +589,12 @@ export function PresenceCounterModal({
                     className="flex items-start justify-between gap-2 rounded-xl border border-[#EDE9DF] bg-[#FAF8F4] px-3 py-2 text-xs"
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-mono tabular-nums font-semibold text-[#2F4A39]">
                           {formatPresenceDuration(s.durationSeconds)}
+                        </span>
+                        <span className="inline-flex items-center rounded-full border border-[#C9D9CE] bg-[#ECF2EE] px-2 py-0.5 text-[10px] font-medium text-[#2F4A39]">
+                          {PRESENCE_TYPE_META[sanitizePresenceType(s.type)].shortLabel}
                         </span>
                         <span className="text-[11px] text-[#757C77]">{s.dateKey}</span>
                         {s.checklistTotal > 0 ? (

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_PRESENCE_CHECKLIST_TEXTS,
+  DEFAULT_PRESENCE_TYPE,
   addPresenceChecklistItem,
   addPresenceSession,
   computePresenceStats,
@@ -13,6 +14,7 @@ import {
   resetPresenceChecklistChecks,
   restoreDefaultPresenceChecklist,
   sanitizePresenceState,
+  setPresenceSelectedType,
   togglePresenceChecklistItem,
   updatePresenceChecklistItem,
 } from './presenceTracker';
@@ -30,9 +32,9 @@ test('computePresenceStats calculates record, historical average, and trailing 3
 
   const stats = computePresenceStats(
     [
-      { id: '1', createdAtISO: daysAgo(1), dateKey: '2026-12-30', durationSeconds: 120, note: '', checkedCount: 2, checklistTotal: 5 },
-      { id: '2', createdAtISO: daysAgo(5), dateKey: '2026-12-26', durationSeconds: 240, note: '', checkedCount: 3, checklistTotal: 5 },
-      { id: '3', createdAtISO: daysAgo(45), dateKey: '2026-11-16', durationSeconds: 600, note: '', checkedCount: 5, checklistTotal: 5 },
+      { id: '1', createdAtISO: daysAgo(1), dateKey: '2026-12-30', durationSeconds: 120, type: 'mini_renovacion', note: '', checkedCount: 2, checklistTotal: 5 },
+      { id: '2', createdAtISO: daysAgo(5), dateKey: '2026-12-26', durationSeconds: 240, type: 'mini_renovacion', note: '', checkedCount: 3, checklistTotal: 5 },
+      { id: '3', createdAtISO: daysAgo(45), dateKey: '2026-11-16', durationSeconds: 600, type: 'practica', note: '', checkedCount: 5, checklistTotal: 5 },
     ],
     now
   );
@@ -42,6 +44,28 @@ test('computePresenceStats calculates record, historical average, and trailing 3
   assert.equal(stats.averageAllSeconds, 320); // (120 + 240 + 600) / 3
   assert.equal(stats.last30DaysCount, 2);
   assert.equal(stats.averageLast30DaysSeconds, 180); // (120 + 240) / 2
+
+  const miniStats = computePresenceStats(
+    [
+      { id: '1', createdAtISO: daysAgo(1), dateKey: '2026-12-30', durationSeconds: 120, type: 'mini_renovacion', note: '', checkedCount: 2, checklistTotal: 5 },
+      { id: '3', createdAtISO: daysAgo(2), dateKey: '2026-12-29', durationSeconds: 600, type: 'practica', note: '', checkedCount: 5, checklistTotal: 5 },
+    ],
+    now,
+    'mini_renovacion'
+  );
+  assert.equal(miniStats.count, 1);
+  assert.equal(miniStats.recordSeconds, 120);
+
+  const practiceStats = computePresenceStats(
+    [
+      { id: '1', createdAtISO: daysAgo(1), dateKey: '2026-12-30', durationSeconds: 120, type: 'mini_renovacion', note: '', checkedCount: 2, checklistTotal: 5 },
+      { id: '3', createdAtISO: daysAgo(2), dateKey: '2026-12-29', durationSeconds: 600, type: 'practica', note: '', checkedCount: 5, checklistTotal: 5 },
+    ],
+    now,
+    'practica'
+  );
+  assert.equal(practiceStats.count, 1);
+  assert.equal(practiceStats.recordSeconds, 600);
 });
 
 test('presence checklist editing preserves spaces while typing and finalizes cleanly', () => {
@@ -84,19 +108,29 @@ test('addPresenceSession, removePresenceSession, and sanitizePresenceState valid
   state = addPresenceSession(state, { durationSeconds: 185, note: '  Pausa tranquila  ', nowMs: now });
   assert.equal(state.sessions.length, 1);
   assert.equal(state.sessions[0].durationSeconds, 185);
+  assert.equal(state.sessions[0].type, DEFAULT_PRESENCE_TYPE);
   assert.equal(state.sessions[0].note, 'Pausa tranquila');
   assert.equal(state.sessions[0].checkedCount, 1);
 
+  state = setPresenceSelectedType(state, 'practica');
+  assert.equal(state.selectedType, 'practica');
+  state = addPresenceSession(state, { durationSeconds: 420, note: 'Pared', nowMs: now });
+  assert.equal(state.sessions[0].type, 'practica');
+
   const sanitized = sanitizePresenceState({
+    selectedType: 'invalid',
     sessions: [
       ...state.sessions,
+      { id: 'legacy', durationSeconds: 90, createdAtISO: new Date(now).toISOString() },
       { id: 'bad', durationSeconds: -5, createdAtISO: 'not-a-date' },
     ],
     checklist: [{ id: 'c1', text: '   ', checked: false }],
   });
-  assert.equal(sanitized.sessions.length, 1);
+  assert.equal(sanitized.selectedType, 'mini_renovacion');
+  assert.equal(sanitized.sessions.length, 3);
+  assert.equal(sanitized.sessions[2].type, 'mini_renovacion');
   assert.equal(sanitized.checklist.length, DEFAULT_PRESENCE_CHECKLIST_TEXTS.length);
 
   state = removePresenceSession(state, state.sessions[0].id);
-  assert.equal(state.sessions.length, 0);
+  assert.equal(state.sessions.length, 1);
 });

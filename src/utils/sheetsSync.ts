@@ -94,6 +94,14 @@ import {
   PresenceState,
   sanitizePresenceState,
 } from './presenceTracker';
+import {
+  FriendshipsState,
+  sanitizeFriendshipsState,
+} from './friendships';
+import {
+  PeladitasState,
+  sanitizePeladitasState,
+} from './peladitas';
 import { SundayChecklistItem } from './sundayChecklist';
 
 export interface SheetsSyncConfig {
@@ -141,6 +149,8 @@ export interface AnclaSyncSnapshot {
   growthAreas?: GrowthAreaColumn[];
   regulationChecklist?: RegulationChecklistState;
   presenceState?: PresenceState;
+  friendshipsState?: FriendshipsState;
+  peladitasState?: PeladitasState;
 }
 
 export const SHEETS_TOKEN_PLACEHOLDER = 'PON_TU_TOKEN_AQUI';
@@ -152,7 +162,7 @@ export function createDefaultSheetsSyncConfig(): SheetsSyncConfig {
     token: '',
     sheetUrl: '',
     autoPushEnabled: true,
-    autoPullEnabled: true,
+    autoPullEnabled: false,
     lastPushISO: null,
     lastPullISO: null,
     lastRemoteUpdatedAtISO: null,
@@ -550,6 +560,8 @@ export function sanitizeImportedSyncState(
     'dayClosingChecks' in obj ||
     'regulationChecklist' in obj ||
     'presenceState' in obj ||
+    'friendshipsState' in obj ||
+    'peladitasState' in obj ||
     'gamification' in obj ||
     'growthAreas' in obj;
   if (!hasKnownShape) return null;
@@ -752,6 +764,12 @@ export function sanitizeImportedSyncState(
       : undefined,
     presenceState: obj.presenceState
       ? sanitizePresenceState(obj.presenceState)
+      : undefined,
+    friendshipsState: obj.friendshipsState
+      ? sanitizeFriendshipsState(obj.friendshipsState)
+      : undefined,
+    peladitasState: obj.peladitasState
+      ? sanitizePeladitasState(obj.peladitasState)
       : undefined,
   };
 }
@@ -1358,14 +1376,16 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
   // 16. Presencia (sesiones del contador de presencia)
   const pres = state.presenceState || {};
   const presSessions = Array.isArray(pres.sessions) ? pres.sessions : [];
-  const presRows = [['Fecha', 'Segundos', 'Duración', 'Checklist', 'Nota']];
+  const presRows = [['Fecha', 'Tipo', 'Segundos', 'Duración', 'Checklist', 'Nota']];
   presSessions.forEach(function(s) {
     const secs = Math.max(0, Math.round(Number(s.durationSeconds) || 0));
     const mm = Math.floor(secs / 60);
     const ssRem = secs % 60;
     const formatted = (mm < 10 ? '0' : '') + mm + ':' + (ssRem < 10 ? '0' : '') + ssRem;
+    const tipoLabel = s.type === 'practica' ? 'Práctica' : 'Mini renovación';
     presRows.push([
       safeCell_(s.dateKey || ''),
+      safeCell_(tipoLabel),
       secs,
       formatted,
       safeCell_((s.checkedCount || 0) + '/' + (s.checklistTotal || 0)),
@@ -1373,6 +1393,40 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
     ]);
   });
   writeTable_(ss, 'Presencia', presRows);
+
+  // 17. Amistades (administrador de personas, mensajes pendientes y recordatorios)
+  const fr = state.friendshipsState || {};
+  const frPeople = Array.isArray(fr.people) ? fr.people : [];
+  const frRows = [['Nombre', 'Círculo', 'Importante', 'Contacto', 'Mensaje pendiente', 'Recordatorio', 'Nota recordatorio', 'Último contacto', 'Notas']];
+  frPeople.forEach(function(p) {
+    frRows.push([
+      safeCell_(p.name || ''),
+      safeCell_(p.circle || 'amigo'),
+      p.important ? 'Sí' : 'No',
+      safeCell_(p.contact || ''),
+      safeCell_(p.pendingMessage || ''),
+      safeCell_(p.reminderDate || ''),
+      safeCell_(p.reminderNote || ''),
+      safeCell_(p.lastContactDate || ''),
+      safeCell_(p.notes || ''),
+    ]);
+  });
+  writeTable_(ss, 'Amistades', frRows);
+
+  // 18. Peladitas
+  const pel = state.peladitasState || {};
+  const pelItems = Array.isArray(pel.items) ? pel.items : [];
+  const pelRows = [['Fecha', 'Categoría', 'Favorita', 'Hecha', 'Texto']];
+  pelItems.forEach(function(it) {
+    pelRows.push([
+      safeCell_(it.dateKey || ''),
+      safeCell_(it.category || 'momento'),
+      it.favorite ? 'Sí' : 'No',
+      it.done ? 'Sí' : 'No',
+      safeCell_(it.text || ''),
+    ]);
+  });
+  writeTable_(ss, 'Peladitas', pelRows);
 }
 
 function ensureTipsSheetSeeded_(ss) {

@@ -7,6 +7,8 @@ import { DayPlanner } from './components/DayPlanner';
 import { DayReviewBar } from './components/DayReviewBar';
 import { DialogueTablePanel } from './components/DialogueTablePanel';
 import { EmergencyRegulationModal } from './components/EmergencyRegulationModal';
+import { FriendshipsPanel } from './components/FriendshipsPanel';
+import { PeladitasPanel } from './components/PeladitasPanel';
 import { PresenceCounterModal } from './components/PresenceCounterModal';
 import { FloatingAnchor } from './components/FloatingAnchor';
 import { HabitColumnsBoard } from './components/HabitColumnsBoard';
@@ -206,9 +208,36 @@ import {
   resetPresenceChecklistChecks,
   restoreDefaultPresenceChecklist,
   sanitizePresenceState,
+  setPresenceSelectedType,
   togglePresenceChecklistItem,
   updatePresenceChecklistItem,
 } from './utils/presenceTracker';
+import {
+  FRIENDSHIPS_STORAGE_KEY,
+  FriendshipsState,
+  addFriendshipPerson,
+  clearFriendshipPendingMessage,
+  computeFriendshipStats,
+  createDefaultFriendshipsState,
+  finalizeFriendshipsState,
+  markFriendshipContactedToday,
+  removeFriendshipPerson,
+  sanitizeFriendshipsState,
+  toggleFriendshipImportant,
+  updateFriendshipPerson,
+} from './utils/friendships';
+import {
+  PELADITAS_STORAGE_KEY,
+  PeladitasState,
+  addPeladitaItem,
+  createDefaultPeladitasState,
+  finalizePeladitasState,
+  removePeladitaItem,
+  sanitizePeladitasState,
+  togglePeladitaDone,
+  togglePeladitaFavorite,
+  updatePeladitaItem,
+} from './utils/peladitas';
 import {
   DayClosingItem,
   cloneDefaultDayClosingItems,
@@ -360,6 +389,8 @@ const STORAGE_KEYS = {
   growthAreas: 'ancla_growth_areas_v1',
   regulationChecklist: REGULATION_STORAGE_KEY,
   presence: PRESENCE_STORAGE_KEY,
+  friendships: FRIENDSHIPS_STORAGE_KEY,
+  peladitas: PELADITAS_STORAGE_KEY,
 } as const;
 
 interface PomodoroSession {
@@ -394,13 +425,9 @@ type MainViewMode =
   | 'closing'
   | 'sunday'
   | 'dialogue'
-  | 'script';
-
-interface PendingExport {
-  dateKey: string;
-  filename: string;
-  content: string;
-}
+  | 'script'
+  | 'friendships'
+  | 'peladitas';
 
 function readStoredCompass(): DailyCompass {
   try {
@@ -624,24 +651,6 @@ function readStoredPomodoroMinutes(): number {
   return 25;
 }
 
-function readStoredPendingExport(): PendingExport | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEYS.pendingExport);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PendingExport>;
-    if (
-      typeof parsed.dateKey === 'string' &&
-      typeof parsed.filename === 'string' &&
-      typeof parsed.content === 'string'
-    ) {
-      return parsed as PendingExport;
-    }
-  } catch {
-    // Ignore invalid storage
-  }
-  return null;
-}
-
 function readStoredPlannerEntries(): PlannerEntries {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.dayPlanner);
@@ -804,7 +813,20 @@ function readStoredSheetsSyncConfig(): SheetsSyncConfig {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.sheetsSync);
     if (!raw) return createDefaultSheetsSyncConfig();
-    return sanitizeSheetsSyncConfig(JSON.parse(raw));
+    const parsed = sanitizeSheetsSyncConfig(JSON.parse(raw));
+    const migrationKey = 'ancla_sheets_autopull_off_v1';
+    if (!window.localStorage.getItem(migrationKey)) {
+      window.localStorage.setItem(migrationKey, '1');
+      if (parsed.autoPullEnabled) {
+        const migrated = { ...parsed, autoPullEnabled: false };
+        window.localStorage.setItem(
+          STORAGE_KEYS.sheetsSync,
+          JSON.stringify(migrated)
+        );
+        return migrated;
+      }
+    }
+    return parsed;
   } catch {
     return createDefaultSheetsSyncConfig();
   }
@@ -950,6 +972,26 @@ function readStoredPresenceState(): PresenceState {
   }
 }
 
+function readStoredFriendshipsState(): FriendshipsState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.friendships);
+    if (!raw) return createDefaultFriendshipsState();
+    return sanitizeFriendshipsState(JSON.parse(raw));
+  } catch {
+    return createDefaultFriendshipsState();
+  }
+}
+
+function readStoredPeladitasState(): PeladitasState {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.peladitas);
+    if (!raw) return createDefaultPeladitasState();
+    return sanitizePeladitasState(JSON.parse(raw));
+  } catch {
+    return createDefaultPeladitasState();
+  }
+}
+
 function readStoredGamification(todayKey: string): GamificationState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEYS.gamification);
@@ -991,6 +1033,8 @@ function getInitialViewMode(): MainViewMode {
   if (mode === 'closing') return 'closing';
   if (mode === 'dialogue') return 'dialogue';
   if (mode === 'script') return 'script';
+  if (mode === 'friendships') return 'friendships';
+  if (mode === 'peladitas') return 'peladitas';
   if (mode === 'routine') return 'routine';
   if (shouldAutoOpenSundayTab(window.location.search)) return 'sunday';
   return 'routine';
@@ -1071,9 +1115,6 @@ export default function App() {
     getCurrentMinutesOfDay()
   );
 
-  const [pendingExport, setPendingExport] = useState<PendingExport | null>(() =>
-    readStoredPendingExport()
-  );
   const [plannerEntries, setPlannerEntries] = useState<PlannerEntries>(() =>
     readStoredPlannerEntries()
   );
@@ -1153,6 +1194,12 @@ export default function App() {
   const [presenceModalOpen, setPresenceModalOpen] = useState<boolean>(false);
   const [presenceState, setPresenceState] = useState<PresenceState>(() =>
     readStoredPresenceState()
+  );
+  const [friendshipsState, setFriendshipsState] = useState<FriendshipsState>(() =>
+    readStoredFriendshipsState()
+  );
+  const [peladitasState, setPeladitasState] = useState<PeladitasState>(() =>
+    readStoredPeladitasState()
   );
   const [presenceRunning, setPresenceRunning] = useState<boolean>(false);
   const [presenceElapsedSeconds, setPresenceElapsedSeconds] = useState<number>(0);
@@ -1282,22 +1329,11 @@ export default function App() {
         plannerEntries,
       };
       if (hasAnyDayActivity(snapshot)) {
-        const content = buildDailySummaryText(snapshot);
-        const filename = `ancla-resumen-${storedDate}.txt`;
-        const pending: PendingExport = { dateKey: storedDate!, filename, content };
-        triggerTextFileDownload(filename, content);
-        setPendingExport(pending);
         try {
-          window.localStorage.setItem(
-            STORAGE_KEYS.pendingExport,
-            JSON.stringify(pending)
-          );
+          window.localStorage.removeItem(STORAGE_KEYS.pendingExport);
         } catch {
           // Ignore quota error
         }
-        showToast(
-          `Nuevo día detectado: preparamos la descarga de tu resumen del ${storedDate}.`
-        );
       }
 
       // Archive the day's summary into Dashboard history before resetting daily checkboxes
@@ -1864,6 +1900,28 @@ export default function App() {
   }, [presenceState]);
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.friendships,
+        JSON.stringify(friendshipsState)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [friendshipsState]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.peladitas,
+        JSON.stringify(peladitasState)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [peladitasState]);
+
+  useEffect(() => {
     if (!presenceRunning) return;
     const tick = () => {
       const start = presenceStartMsRef.current;
@@ -1927,11 +1985,11 @@ export default function App() {
       token: parsed.token,
       sheetUrl: parsed.sheetUrl ?? prev.sheetUrl ?? '',
       autoPushEnabled: true,
-      autoPullEnabled: true,
+      autoPullEnabled: false,
       lastRemoteUpdatedAtISO: null,
       lastLocalEditISO: null,
     }));
-    showToast('Google Sheets vinculado. Revisando tu hoja primero para no sobrescribir tus datos...');
+    showToast('Google Sheets vinculado. Usa «Traer desde Sheets» si quieres traer datos de otro dispositivo.');
   }, [showToast]);
 
   useEffect(() => {
@@ -2143,6 +2201,8 @@ export default function App() {
       growthAreas,
       regulationChecklist: finalizeRegulationState(regulationState),
       presenceState: finalizePresenceChecklist(presenceState),
+      friendshipsState: finalizeFriendshipsState(friendshipsState),
+      peladitasState: finalizePeladitasState(peladitasState),
     };
   }, [
     theme,
@@ -2174,6 +2234,8 @@ export default function App() {
     growthAreas,
     regulationState,
     presenceState,
+    friendshipsState,
+    peladitasState,
   ]);
 
   const syncDataFingerprint = useMemo(
@@ -2207,6 +2269,8 @@ export default function App() {
         gamification,
         growthAreas,
         presenceState: finalizePresenceChecklist(presenceState),
+        friendshipsState: finalizeFriendshipsState(friendshipsState),
+        peladitasState: finalizePeladitasState(peladitasState),
       }),
     [
       theme,
@@ -2237,6 +2301,8 @@ export default function App() {
       gamification,
       growthAreas,
       presenceState,
+      friendshipsState,
+      peladitasState,
     ]
   );
 
@@ -2297,6 +2363,12 @@ export default function App() {
       }
       if (snap.presenceState) {
         setPresenceState(snap.presenceState);
+      }
+      if (snap.friendshipsState) {
+        setFriendshipsState(snap.friendshipsState);
+      }
+      if (snap.peladitasState) {
+        setPeladitasState(snap.peladitasState);
       }
     },
     []
@@ -3034,7 +3106,6 @@ export default function App() {
     } catch {
       // Ignore storage error
     }
-    setPendingExport(null);
 
     // Record today's snapshot in Dashboard history before resetting daily checkmarks
     setMetrics((prev) => ({
@@ -3089,27 +3160,6 @@ export default function App() {
         ? 'Resumen exportado y guardado en tu Dashboard. Nuevo día listo.'
         : 'Nuevo día iniciado. Tu historial, textos y objetivos se conservaron.'
     );
-  };
-
-  const handleDownloadPendingExport = () => {
-    if (!pendingExport) return;
-    triggerTextFileDownload(pendingExport.filename, pendingExport.content);
-    setPendingExport(null);
-    try {
-      window.localStorage.removeItem(STORAGE_KEYS.pendingExport);
-    } catch {
-      // Ignore error
-    }
-    showToast(`Resumen del ${pendingExport.dateKey} descargado.`);
-  };
-
-  const handleDismissPendingExport = () => {
-    setPendingExport(null);
-    try {
-      window.localStorage.removeItem(STORAGE_KEYS.pendingExport);
-    } catch {
-      // Ignore error
-    }
   };
 
   const handleChangePomodoroMinutes = (minutes: number) => {
@@ -3443,6 +3493,96 @@ export default function App() {
     });
   }, []);
 
+  const friendshipsBadgeCount = useMemo(() => {
+    const s = computeFriendshipStats(friendshipsState, getLocalDateKey());
+    return s.pendingMessagesCount + s.dueRemindersCount;
+  }, [friendshipsState]);
+
+  const sharedTopBarProps = {
+    currentStep: step,
+    fastingActive: fasting.active,
+    fastingTargetTimeHHMM: fasting.targetTimeHHMM,
+    fastingRemainingSeconds,
+    onStopFasting: () =>
+      setFasting((prev) => ({ ...prev, active: false, targetTimestampMs: null })),
+    compass,
+    onChangeObjective: (value: string) => {
+      setCompass((prev) => ({ ...prev, objective: value }));
+      const todayKey = getLocalDateKey();
+      setPeriodPlanner((prev) =>
+        setDailyObjective(prev, todayKey, value, { syncToTasks: false })
+      );
+    },
+    onToggleObjectiveDone: () =>
+      setCompass((prev) => ({ ...prev, objectiveDone: !prev.objectiveDone })),
+    onChangeSecondaryGoal: (id: string, value: string) =>
+      setCompass((prev) => ({
+        ...prev,
+        secondaryGoals: prev.secondaryGoals.map((g) =>
+          g.id === id ? { ...g, text: value } : g
+        ) as DailyCompass['secondaryGoals'],
+      })),
+    onToggleSecondaryDone: (id: string) =>
+      setCompass((prev) => ({
+        ...prev,
+        secondaryGoals: prev.secondaryGoals.map((g) =>
+          g.id === id ? { ...g, done: !g.done } : g
+        ) as DailyCompass['secondaryGoals'],
+      })),
+    priorityActive,
+    hourlyActive,
+    onTogglePriorityHabit: (id: string) =>
+      setPriorityHabits((prev) =>
+        prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
+      ),
+    onToggleHourlyHabit: (id: string) =>
+      setHourlyHabits((prev) =>
+        prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
+      ),
+    onOpenHabitsModal: (tab: HabitListTab) => {
+      setHabitsModalTab(tab);
+      setHabitsModalOpen(true);
+    },
+    onFinishDayAndExport: handleFinishDayAndExport,
+    isPipOpen: Boolean(pipWindow),
+    onToggleFloating: handleTogglePipWindow,
+    showEveningReminder: shouldShowEveningReminder(
+      getTimeOverrideMinutesFromSearch(window.location.search) ??
+        currentMinutesOfDay
+    ),
+    theme,
+    onToggleTheme: () =>
+      setTheme((prev) => (prev === 'dark' ? 'light' : 'dark')),
+    onOpenSettings: () => setSettingsModalOpen(true),
+    onExportFullSheet: handleExportFullSheet,
+    onOpenEmergency: () => setEmergencyModalOpen(true),
+    onOpenPresence: () => setPresenceModalOpen(true),
+    presenceRunning,
+    presenceElapsedSeconds,
+    sheetUrl: sheetsSyncConfig.sheetUrl,
+  };
+
+  const handleSelectDesktopView = (nextView: DesktopNavViewMode) => {
+    const alreadyOnSame = viewMode === nextView;
+    if (nextView === 'pomodoro') {
+      handleSelectPomodoroTab();
+    } else {
+      setViewMode(nextView);
+    }
+    window.requestAnimationFrame(() => {
+      if (nextView === 'routine' && alreadyOnSame) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      const anchor = document.getElementById('main-view-anchor');
+      if (anchor) {
+        anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    });
+  };
+
   return (
     <div
       className="min-h-screen bg-[#F7F5F0] text-[#2D312E] flex flex-col"
@@ -3450,106 +3590,37 @@ export default function App() {
       data-energy={energy}
       data-mode={viewMode}
     >
-      <TopBarAndCompass
-        currentStep={step}
-        fastingActive={fasting.active}
-        fastingTargetTimeHHMM={fasting.targetTimeHHMM}
-        fastingRemainingSeconds={fastingRemainingSeconds}
-        onStopFasting={() =>
-          setFasting((prev) => ({ ...prev, active: false, targetTimestampMs: null }))
-        }
-        compass={compass}
-        onChangeObjective={(value) => {
-          setCompass((prev) => ({ ...prev, objective: value }));
-          const todayKey = getLocalDateKey();
-          setPeriodPlanner((prev) =>
-            setDailyObjective(prev, todayKey, value, { syncToTasks: false })
-          );
-        }}
-        onToggleObjectiveDone={() =>
-          setCompass((prev) => ({ ...prev, objectiveDone: !prev.objectiveDone }))
-        }
-        onChangeSecondaryGoal={(id, value) =>
-          setCompass((prev) => ({
-            ...prev,
-            secondaryGoals: prev.secondaryGoals.map((g) =>
-              g.id === id ? { ...g, text: value } : g
-            ) as DailyCompass['secondaryGoals'],
-          }))
-        }
-        onToggleSecondaryDone={(id) =>
-          setCompass((prev) => ({
-            ...prev,
-            secondaryGoals: prev.secondaryGoals.map((g) =>
-              g.id === id ? { ...g, done: !g.done } : g
-            ) as DailyCompass['secondaryGoals'],
-          }))
-        }
-        priorityActive={priorityActive}
-        hourlyActive={hourlyActive}
-        onTogglePriorityHabit={(id) =>
-          setPriorityHabits((prev) =>
-            prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
-          )
-        }
-        onToggleHourlyHabit={(id) =>
-          setHourlyHabits((prev) =>
-            prev.map((h) => (h.id === id ? { ...h, done: !h.done } : h))
-          )
-        }
-        onOpenHabitsModal={(tab) => {
-          setHabitsModalTab(tab);
-          setHabitsModalOpen(true);
-        }}
-        onFinishDayAndExport={handleFinishDayAndExport}
-        pendingExportDateKey={pendingExport?.dateKey ?? null}
-        onDownloadPendingExport={handleDownloadPendingExport}
-        onDismissPendingExport={handleDismissPendingExport}
-        isPipOpen={Boolean(pipWindow)}
-        onToggleFloating={handleTogglePipWindow}
-        showEveningReminder={shouldShowEveningReminder(
-          getTimeOverrideMinutesFromSearch(window.location.search) ??
-            currentMinutesOfDay
-        )}
-        theme={theme}
-        onToggleTheme={() =>
-          setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
-        }
-        onOpenSettings={() => setSettingsModalOpen(true)}
-        onExportFullSheet={handleExportFullSheet}
-        onOpenEmergency={() => setEmergencyModalOpen(true)}
-        onOpenPresence={() => setPresenceModalOpen(true)}
-        presenceRunning={presenceRunning}
-        presenceElapsedSeconds={presenceElapsedSeconds}
-        sheetUrl={sheetsSyncConfig.sheetUrl}
-        desktopNav={
+      <TopBarAndCompass {...sharedTopBarProps} section="bar" />
+
+      <div
+        className="sticky top-0 z-30 w-full px-3.5 sm:px-6 pt-1 pb-1.5 bg-[#F7F5F0]/95 backdrop-blur-xl"
+        data-testid="desktop-nav-sticky-wrapper"
+      >
+        <div className="max-w-6xl mx-auto space-y-1.5">
           <DesktopNavBar
             activeView={viewMode}
             pomodoroRunning={pomodoroRunning}
             isTodaySunday={isTodaySunday}
-            onSelectView={(nextView: DesktopNavViewMode) => {
-              const alreadyOnSame = viewMode === nextView;
-              if (nextView === 'pomodoro') {
-                handleSelectPomodoroTab();
-              } else {
-                setViewMode(nextView);
-              }
-              window.requestAnimationFrame(() => {
-                if (nextView === 'routine' && alreadyOnSame) {
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                  return;
-                }
-                const anchor = document.getElementById('main-view-anchor');
-                if (anchor) {
-                  anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                } else {
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }
-              });
-            }}
+            friendshipsBadgeCount={friendshipsBadgeCount}
+            onSelectView={handleSelectDesktopView}
           />
-        }
-      />
+          <PomodoroTopStrip
+            compact
+            durationMinutes={pomodoroMinutes}
+            secondsLeft={pomodoroSecondsLeft}
+            totalSeconds={pomodoroTotalSeconds}
+            isRunning={pomodoroRunning}
+            objective={pomodoroSession.objective}
+            isPomodoroTabActive={viewMode === 'pomodoro'}
+            onToggleRun={() => setPomodoroRunning((prev) => !prev)}
+            onReset={handleResetPomodoro}
+            onChangeDurationMinutes={handleChangePomodoroMinutes}
+            onOpenPomodoroTab={() => handleSelectDesktopView('pomodoro')}
+          />
+        </div>
+      </div>
+
+      <TopBarAndCompass {...sharedTopBarProps} section="compass" />
 
       <main className="flex-1 w-full max-w-6xl mx-auto px-3.5 sm:px-6 py-3 sm:py-6 pb-24 md:pb-28 space-y-2.5 sm:space-y-3">
         <DailyPlannerWindowStrip
@@ -3576,19 +3647,6 @@ export default function App() {
             );
           }}
           onOpenFullPlanner={handleOpenFullPlanner}
-        />
-
-        <PomodoroTopStrip
-          durationMinutes={pomodoroMinutes}
-          secondsLeft={pomodoroSecondsLeft}
-          totalSeconds={pomodoroTotalSeconds}
-          isRunning={pomodoroRunning}
-          objective={pomodoroSession.objective}
-          isPomodoroTabActive={viewMode === 'pomodoro'}
-          onToggleRun={() => setPomodoroRunning((prev) => !prev)}
-          onReset={handleResetPomodoro}
-          onChangeDurationMinutes={handleChangePomodoroMinutes}
-          onOpenPomodoroTab={() => setViewMode('pomodoro')}
         />
 
         <PointsBar
@@ -3661,7 +3719,7 @@ export default function App() {
         />
 
         {/* Anchor used by both DesktopNavBar and MobileBottomNav smooth scrolling */}
-        <div id="main-view-anchor" className="scroll-mt-4" />
+        <div id="main-view-anchor" className="scroll-mt-20 md:scroll-mt-36" />
 
         {/* Clean segmented toggle: single scrollable row on mobile (desktop uses DesktopNavBar above) */}
         <div className="md:hidden mb-3.5 sm:mb-4 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 overflow-x-auto no-scrollbar">
@@ -3805,6 +3863,32 @@ export default function App() {
               }`}
             >
               Guion
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'friendships'}
+              onClick={() => setViewMode('friendships')}
+              className={`shrink-0 min-h-[36px] sm:min-h-[38px] rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'friendships'
+                  ? 'bg-white text-[#2D312E] shadow-xs'
+                  : 'text-[#656C67] hover:text-[#2D312E]'
+              }`}
+            >
+              Amistades
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'peladitas'}
+              onClick={() => setViewMode('peladitas')}
+              className={`shrink-0 min-h-[36px] sm:min-h-[38px] rounded-full px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'peladitas'
+                  ? 'bg-white text-[#2D312E] shadow-xs'
+                  : 'text-[#656C67] hover:text-[#2D312E]'
+              }`}
+            >
+              Peladitas
             </button>
           </div>
         </div>
@@ -4080,6 +4164,65 @@ export default function App() {
               setScriptRows((prev) => clearDialogueRowsText(prev))
             }
             onShowToast={showToast}
+          />
+        ) : viewMode === 'friendships' ? (
+          <FriendshipsPanel
+            state={friendshipsState}
+            todayKey={getLocalDateKey()}
+            onAddPerson={(input) => {
+              setFriendshipsState((prev) => addFriendshipPerson(prev, input));
+              showToast('Persona guardada en Amistades.');
+            }}
+            onUpdatePerson={(id, patch) =>
+              setFriendshipsState((prev) =>
+                updateFriendshipPerson(prev, id, patch)
+              )
+            }
+            onFinalizeEdits={() =>
+              setFriendshipsState((prev) => finalizeFriendshipsState(prev))
+            }
+            onToggleImportant={(id) =>
+              setFriendshipsState((prev) => toggleFriendshipImportant(prev, id))
+            }
+            onMarkContactedToday={(id) => {
+              setFriendshipsState((prev) =>
+                markFriendshipContactedToday(prev, id, getLocalDateKey())
+              );
+              showToast('Contacto registrado para hoy.');
+            }}
+            onClearPendingMessage={(id) => {
+              setFriendshipsState((prev) =>
+                clearFriendshipPendingMessage(prev, id, getLocalDateKey())
+              );
+              showToast('Mensaje pendiente marcado como enviado.');
+            }}
+            onRemovePerson={(id) =>
+              setFriendshipsState((prev) => removeFriendshipPerson(prev, id))
+            }
+          />
+        ) : viewMode === 'peladitas' ? (
+          <PeladitasPanel
+            state={peladitasState}
+            todayKey={getLocalDateKey()}
+            onAddItem={(input) => {
+              setPeladitasState((prev) => addPeladitaItem(prev, input));
+              showToast('Peladita guardada.');
+            }}
+            onUpdateItem={(id, patch) =>
+              setPeladitasState((prev) => updatePeladitaItem(prev, id, patch))
+            }
+            onFinalizeEdits={() =>
+              setPeladitasState((prev) => finalizePeladitasState(prev))
+            }
+            onToggleDone={(id) =>
+              setPeladitasState((prev) => togglePeladitaDone(prev, id))
+            }
+            onToggleFavorite={(id) =>
+              setPeladitasState((prev) => togglePeladitaFavorite(prev, id))
+            }
+            onRemoveItem={(id) =>
+              setPeladitasState((prev) => removePeladitaItem(prev, id))
+            }
           />
         ) : viewMode === 'habits' ? (
           <HabitColumnsBoard
@@ -5150,12 +5293,15 @@ export default function App() {
           setPresenceState((prev) => finalizePresenceChecklist(prev));
           setPresenceModalOpen(false);
         }}
+        onChangeType={(type) =>
+          setPresenceState((prev) => setPresenceSelectedType(prev, type))
+        }
         onStart={handleStartPresence}
         onStop={handleStopPresence}
         onResetTimer={handleResetPresenceTimer}
-        onSaveSession={(durationSeconds, note) => {
+        onSaveSession={(durationSeconds, note, type) => {
           setPresenceState((prev) =>
-            addPresenceSession(prev, { durationSeconds, note })
+            addPresenceSession(prev, { durationSeconds, note, type })
           );
           showToast('Sesión de presencia guardada.');
         }}

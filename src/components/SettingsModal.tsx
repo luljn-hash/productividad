@@ -197,9 +197,11 @@ export function SettingsModal({
       text: trimmedUrl
         ? credentialsChanged && autoPullEnabled
           ? 'Conexión guardada. Primero revisaremos tu hoja en Google Sheets para cargar tus datos sin sobrescribir nada.'
-          : autoPushEnabled || autoPullEnabled
-            ? 'Conexión guardada. Tu iPhone y Mac se mantendrán sincronizados con tu documento de Google.'
-            : 'Conexión guardada. La sincronización automática está en pausa.'
+          : autoPushEnabled
+            ? 'Conexión guardada. Tus cambios se respaldarán hacia Google Sheets y puedes cargar manualmente cuando quieras.'
+            : autoPullEnabled
+              ? 'Conexión guardada. Se revisará tu hoja automáticamente.'
+              : 'Conexión guardada. La sincronización automática está en pausa.'
         : 'Preferencias guardadas.',
     });
   };
@@ -523,7 +525,7 @@ export function SettingsModal({
               </span>
             </label>
 
-            <label className="flex items-start gap-2.5 rounded-2xl bg-[#ECF2EE] border border-[#C9D9CE] px-3.5 py-2.5 cursor-pointer">
+            <label className="flex items-start gap-2.5 rounded-2xl bg-[#FAF8F4] border border-[#EDE9DF] px-3.5 py-2.5 cursor-pointer">
               <input
                 type="checkbox"
                 data-testid="sheets-autopull-toggle"
@@ -532,11 +534,11 @@ export function SettingsModal({
                 className="mt-0.5 w-4 h-4 accent-[#6B8E78] cursor-pointer shrink-0"
               />
               <span className="space-y-0.5 text-xs leading-snug">
-                <span className="block font-medium text-[#2F4A39]">
-                  Cargar cambios en casi tiempo real (iPhone / Mac)
+                <span className="block font-medium text-[#2D312E]">
+                  Descargar cambios automáticamente (opcional)
                 </span>
-                <span className="block text-[11px] text-[#466351]">
-                  Revisa tu hoja al abrir la app, al volver a la pestaña y cada 12 segundos mientras esté visible. Nunca sobrescribe cambios locales pendientes.
+                <span className="block text-[11px] text-[#656C67]">
+                  Desactivado por defecto. Usa «Traer desde Sheets» cuando quieras traer cambios de otro dispositivo.
                 </span>
               </span>
             </label>
