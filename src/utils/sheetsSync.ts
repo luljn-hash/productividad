@@ -103,6 +103,25 @@ import {
   sanitizePeladitasState,
 } from './peladitas';
 import { SundayChecklistItem } from './sundayChecklist';
+import type { ProgramMeta, ProjectData } from '../exhibition/types';
+import { createEmptyProject } from '../exhibition/template';
+import {
+  HABIT_HEADERS,
+  PROGRAM_HEADERS,
+  READING_HEADERS,
+  SHEET_TABS,
+  TASK_HEADERS,
+  parseHabitsFromRows,
+  parseProgramMetaFromRows,
+  parseReadingsFromRows,
+  parseTasksFromRows,
+  sanitizeExhibitionNodePositions,
+  sanitizeExhibitionProject,
+  serializeHabitsToRows,
+  serializeProgramMetaToRows,
+  serializeReadingsToRows,
+  serializeTasksToRows,
+} from '../exhibition/sheetsCodec';
 
 export interface SheetsSyncConfig {
   endpointUrl: string;
@@ -151,6 +170,8 @@ export interface AnclaSyncSnapshot {
   presenceState?: PresenceState;
   friendshipsState?: FriendshipsState;
   peladitasState?: PeladitasState;
+  exhibitionNotebook?: ProjectData;
+  exhibitionNodePositions?: Record<string, { x: number; y: number }>;
 }
 
 export const SHEETS_TOKEN_PLACEHOLDER = 'PON_TU_TOKEN_AQUI';
@@ -562,6 +583,8 @@ export function sanitizeImportedSyncState(
     'presenceState' in obj ||
     'friendshipsState' in obj ||
     'peladitasState' in obj ||
+    'exhibitionNotebook' in obj ||
+    'exhibitionNodePositions' in obj ||
     'gamification' in obj ||
     'growthAreas' in obj;
   if (!hasKnownShape) return null;
@@ -771,6 +794,12 @@ export function sanitizeImportedSyncState(
     peladitasState: obj.peladitasState
       ? sanitizePeladitasState(obj.peladitasState)
       : undefined,
+    exhibitionNotebook: obj.exhibitionNotebook
+      ? sanitizeExhibitionProject(obj.exhibitionNotebook, createEmptyProject())
+      : undefined,
+    exhibitionNodePositions: obj.exhibitionNodePositions
+      ? sanitizeExhibitionNodePositions(obj.exhibitionNodePositions)
+      : undefined,
   };
 }
 
@@ -975,6 +1004,22 @@ function doPost(e) {
         return jsonResponse_({
           ok: true,
           rows: savedAreaRows,
+          spreadsheetUrl: spreadsheetUrl,
+        });
+      }
+
+      if (action === 'pullExhibition') {
+        return jsonResponse_({
+          ok: true,
+          tabs: readExhibitionSheets_(ss),
+          spreadsheetUrl: spreadsheetUrl,
+        });
+      }
+
+      if (action === 'saveExhibition') {
+        writeExhibitionSheets_(ss, body.tabs || null);
+        return jsonResponse_({
+          ok: true,
           spreadsheetUrl: spreadsheetUrl,
         });
       }
@@ -1427,6 +1472,11 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
     ]);
   });
   writeTable_(ss, 'Peladitas', pelRows);
+
+  // 19. Cuaderno de Exposición (4 pestañas dedicadas Expo_*)
+  if (state.exhibitionNotebook && typeof state.exhibitionNotebook === 'object') {
+    writeExhibitionProject_(ss, state.exhibitionNotebook);
+  }
 }
 
 function ensureTipsSheetSeeded_(ss) {
@@ -1819,6 +1869,110 @@ function writeAreaTasksSheet_(ss, rawRows) {
   sheet.clearContents();
   sheet.getRange(1, 1, rows.length, 7).setValues(rows);
   return saved;
+}
+
+function readExhibitionSheets_(ss) {
+  function readTab_(name) {
+    const sh = ss.getSheetByName(name);
+    if (!sh) return [];
+    const lastRow = sh.getLastRow();
+    const lastCol = sh.getLastColumn();
+    if (lastRow < 1 || lastCol < 1) return [];
+    return sh.getRange(1, 1, lastRow, lastCol).getValues();
+  }
+  return {
+    tasks: readTab_(${JSON.stringify(SHEET_TABS.TASKS)}),
+    habits: readTab_(${JSON.stringify(SHEET_TABS.HABITS)}),
+    readings: readTab_(${JSON.stringify(SHEET_TABS.READINGS)}),
+    program: readTab_(${JSON.stringify(SHEET_TABS.PROGRAM)}),
+  };
+}
+
+function writeExhibitionTable_(ss, name, rows) {
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) sheet = ss.insertSheet(name);
+  sheet.clearContents();
+  if (!Array.isArray(rows) || rows.length === 0) return;
+  const maxCols = rows.reduce(function(acc, r) {
+    return Math.max(acc, Array.isArray(r) ? r.length : 0);
+  }, 1);
+  const normalized = rows.map(function(r) {
+    const arr = Array.isArray(r) ? r.slice() : [];
+    const out = [];
+    for (let i = 0; i < maxCols; i++) {
+      out.push(safeCell_(i < arr.length && arr[i] !== null && arr[i] !== undefined ? String(arr[i]) : ''));
+    }
+    return out;
+  });
+  sheet.getRange(1, 1, normalized.length, maxCols).setValues(normalized);
+}
+
+function writeExhibitionSheets_(ss, tabs) {
+  if (!tabs || typeof tabs !== 'object') return;
+  if (Array.isArray(tabs.tasks)) writeExhibitionTable_(ss, ${JSON.stringify(SHEET_TABS.TASKS)}, tabs.tasks);
+  if (Array.isArray(tabs.habits)) writeExhibitionTable_(ss, ${JSON.stringify(SHEET_TABS.HABITS)}, tabs.habits);
+  if (Array.isArray(tabs.readings)) writeExhibitionTable_(ss, ${JSON.stringify(SHEET_TABS.READINGS)}, tabs.readings);
+  if (Array.isArray(tabs.program)) writeExhibitionTable_(ss, ${JSON.stringify(SHEET_TABS.PROGRAM)}, tabs.program);
+}
+
+function writeExhibitionProject_(ss, project) {
+  if (!project || typeof project !== 'object') return;
+  const meta = project.meta || {};
+  const tasks = Array.isArray(project.tasks) ? project.tasks : [];
+  const habits = Array.isArray(project.habits) ? project.habits : [];
+  const readings = Array.isArray(project.readings) ? project.readings : [];
+
+  const taskRows = [${JSON.stringify(TASK_HEADERS)}];
+  tasks.forEach(function(t) {
+    if (!t || !t.title) return;
+    taskRows.push([
+      t.id || '', t.title || '', t.description || '', t.track || '', t.level || 'tarea',
+      t.parentId || '', t.startDate || '', t.endDate || '', String(t.effortHours || 0),
+      String(t.simplicity || 2), t.status || 'pendiente',
+      Array.isArray(t.dependsOn) ? t.dependsOn.join(',') : '',
+      t.educationalLink || '', t.locationOrVenue || '', t.notes || '', t.updatedAt || '',
+    ]);
+  });
+
+  const habitRows = [${JSON.stringify(HABIT_HEADERS)}];
+  habits.forEach(function(h) {
+    if (!h || !h.title) return;
+    habitRows.push([
+      h.id || '', h.title || '', h.area || 'Estudio', h.frequency || 'diario',
+      String(h.targetPerWeek || 5),
+      Array.isArray(h.completedDates) ? h.completedDates.join(',') : '',
+      h.notes || '', h.updatedAt || '',
+    ]);
+  });
+
+  const readingRows = [${JSON.stringify(READING_HEADERS)}];
+  readings.forEach(function(r) {
+    if (!r || !r.title) return;
+    readingRows.push([
+      r.id || '', r.title || '', r.author || '', r.category || 'Teoría del arte',
+      r.status || 'por_leer', String(r.pagesTotal || 0), String(r.pagesRead || 0),
+      r.linkedTaskId || '', r.keyQuote || '', r.quickNote || '', r.url || '', r.updatedAt || '',
+    ]);
+  });
+
+  const programRows = [
+    ${JSON.stringify(PROGRAM_HEADERS)},
+    ['title', String(meta.title || '')],
+    ['subtitle', String(meta.subtitle || '')],
+    ['educationalInstitution', String(meta.educationalInstitution || '')],
+    ['curatorOrTutor', String(meta.curatorOrTutor || '')],
+    ['academicCycleStart', String(meta.academicCycleStart || '')],
+    ['academicCycleEnd', String(meta.academicCycleEnd || '')],
+    ['exhibitionDate', String(meta.exhibitionDate || '')],
+    ['studentSyndromeActive', String(Boolean(meta.studentSyndromeActive))],
+    ['studentSyndromeFactor', String(meta.studentSyndromeFactor || 0.5)],
+    ['studentSyndromeAnchorDate', String(meta.studentSyndromeAnchorDate || '')],
+  ];
+
+  writeExhibitionTable_(ss, ${JSON.stringify(SHEET_TABS.TASKS)}, taskRows);
+  writeExhibitionTable_(ss, ${JSON.stringify(SHEET_TABS.HABITS)}, habitRows);
+  writeExhibitionTable_(ss, ${JSON.stringify(SHEET_TABS.READINGS)}, readingRows);
+  writeExhibitionTable_(ss, ${JSON.stringify(SHEET_TABS.PROGRAM)}, programRows);
 }
 `;
 }
@@ -2763,6 +2917,148 @@ export async function saveAreaTasksToSheets(
   }
 }
 
+export async function pullExhibitionFromSheets(
+  config: SheetsSyncConfig,
+  fallbackMeta: ProgramMeta
+): Promise<{
+  ok: boolean;
+  message: string;
+  project?: ProjectData;
+  hasAnyRows?: boolean;
+  spreadsheetUrl?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return {
+      ok: false,
+      message: 'Configura Google Sheets en ANCLA primero para sincronizar el cuaderno.',
+    };
+  }
+  try {
+    const data = await postToAppsScript(config.endpointUrl, {
+      action: 'pullExhibition',
+      app: 'ANCLA',
+      token: config.token.trim(),
+    });
+    if (!data.ok) {
+      const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
+      if (/no reconocida|no soportada|desconocida|unknown action/i.test(serverErr)) {
+        return {
+          ok: false,
+          message:
+            'Actualiza tu Google Apps Script a una nueva versión desde Configuración → Google Sheets en ANCLA para habilitar las pestañas Expo_*.',
+        };
+      }
+      return {
+        ok: false,
+        message: serverErr || 'No se pudo leer el Cuaderno de Exposición desde Google Sheets.',
+      };
+    }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
+    const rawTabs = (data.tabs && typeof data.tabs === 'object'
+      ? (data.tabs as Record<string, unknown>)
+      : {}) as Record<string, unknown>;
+    const taskRows = Array.isArray(rawTabs.tasks) ? (rawTabs.tasks as unknown[][]) : [];
+    const habitRows = Array.isArray(rawTabs.habits) ? (rawTabs.habits as unknown[][]) : [];
+    const readingRows = Array.isArray(rawTabs.readings) ? (rawTabs.readings as unknown[][]) : [];
+    const programRows = Array.isArray(rawTabs.program) ? (rawTabs.program as unknown[][]) : [];
+
+    const hasAnyRows =
+      taskRows.length > 1 ||
+      habitRows.length > 1 ||
+      readingRows.length > 1 ||
+      programRows.length > 1;
+
+    const project: ProjectData = {
+      meta: parseProgramMetaFromRows(programRows, fallbackMeta),
+      tasks: parseTasksFromRows(taskRows),
+      habits: parseHabitsFromRows(habitRows),
+      readings: parseReadingsFromRows(readingRows),
+    };
+
+    return {
+      ok: true,
+      message: hasAnyRows
+        ? `Leído desde tu hoja (${project.tasks.length} tareas, ${project.habits.length} hábitos, ${project.readings.length} lecturas).`
+        : 'Las pestañas Expo_* todavía están vacías en tu hoja.',
+      project,
+      hasAnyRows,
+      spreadsheetUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo conectar con Google Sheets para leer el cuaderno.',
+    };
+  }
+}
+
+export async function saveExhibitionToSheets(
+  config: SheetsSyncConfig,
+  project: ProjectData
+): Promise<{
+  ok: boolean;
+  message: string;
+  spreadsheetUrl?: string;
+}> {
+  if (!isSheetsSyncConfigured(config)) {
+    return {
+      ok: false,
+      message: 'Guardado solo localmente (Google Sheets no está configurado en ANCLA).',
+    };
+  }
+  try {
+    const data = await postToAppsScript(config.endpointUrl, {
+      action: 'saveExhibition',
+      app: 'ANCLA',
+      token: config.token.trim(),
+      tabs: {
+        tasks: serializeTasksToRows(project.tasks),
+        habits: serializeHabitsToRows(project.habits),
+        readings: serializeReadingsToRows(project.readings),
+        program: serializeProgramMetaToRows(project.meta),
+      },
+    });
+    if (!data.ok) {
+      const serverErr = typeof data.error === 'string' ? data.error.trim() : '';
+      if (/no reconocida|no soportada|desconocida|unknown action/i.test(serverErr)) {
+        return {
+          ok: false,
+          message:
+            'Guardado localmente. Actualiza tu Apps Script a una nueva versión desde Configuración → Google Sheets en ANCLA para sincronizar las pestañas Expo_*.',
+        };
+      }
+      return {
+        ok: false,
+        message: serverErr || 'No se pudo guardar el cuaderno en Google Sheets.',
+      };
+    }
+    const spreadsheetUrl =
+      typeof data.spreadsheetUrl === 'string' && isValidGoogleSheetUrl(data.spreadsheetUrl)
+        ? data.spreadsheetUrl.trim()
+        : undefined;
+    return {
+      ok: true,
+      message: `Cuaderno guardado en Expo_Tareas, Expo_Habitos, Expo_Lecturas y Expo_Programa.`,
+      spreadsheetUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'No se pudo guardar el cuaderno en Google Sheets.',
+    };
+  }
+}
+
 // Re-export helpers used by callers formatting exports
 export { getLearningDimensionLabel, formatRecurringDaysLabel };
+
 

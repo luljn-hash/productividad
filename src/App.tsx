@@ -89,6 +89,37 @@ import {
   shouldAutoRolloverDay,
   triggerTextFileDownload,
 } from './utils/habitsAndExport';
+import { ExhibitionNotebookApp } from './exhibition/ExhibitionNotebookApp';
+import { createEmptyProject } from './exhibition/template';
+import {
+  sanitizeExhibitionNodePositions,
+  sanitizeExhibitionProject,
+} from './exhibition/sheetsCodec';
+import type { ProjectData as ExhibitionProjectData } from './exhibition/types';
+
+const EXHIBITION_PROJECT_STORAGE_KEY = 'cuaderno_exposicion_project_v1';
+const EXHIBITION_NODES_STORAGE_KEY = 'cuaderno_exposicion_node_pos_v1';
+
+function readStoredExhibitionProject(): ExhibitionProjectData {
+  const fallback = createEmptyProject();
+  try {
+    const raw = window.localStorage.getItem(EXHIBITION_PROJECT_STORAGE_KEY);
+    if (!raw) return fallback;
+    return sanitizeExhibitionProject(JSON.parse(raw), fallback);
+  } catch {
+    return fallback;
+  }
+}
+
+function readStoredExhibitionNodePositions(): Record<string, { x: number; y: number }> {
+  try {
+    const raw = window.localStorage.getItem(EXHIBITION_NODES_STORAGE_KEY);
+    if (!raw) return {};
+    return sanitizeExhibitionNodePositions(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
 import {
   PLANNER_MODE_META,
   PlannerEntries,
@@ -1201,6 +1232,13 @@ export default function App() {
   const [peladitasState, setPeladitasState] = useState<PeladitasState>(() =>
     readStoredPeladitasState()
   );
+  const [exhibitionOpen, setExhibitionOpen] = useState<boolean>(false);
+  const [exhibitionProject, setExhibitionProject] = useState<ExhibitionProjectData>(() =>
+    readStoredExhibitionProject()
+  );
+  const [exhibitionNodePositions, setExhibitionNodePositions] = useState<
+    Record<string, { x: number; y: number }>
+  >(() => readStoredExhibitionNodePositions());
   const [presenceRunning, setPresenceRunning] = useState<boolean>(false);
   const [presenceElapsedSeconds, setPresenceElapsedSeconds] = useState<number>(0);
   const presenceStartMsRef = useRef<number | null>(null);
@@ -1922,6 +1960,28 @@ export default function App() {
   }, [peladitasState]);
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        EXHIBITION_PROJECT_STORAGE_KEY,
+        JSON.stringify(exhibitionProject)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [exhibitionProject]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        EXHIBITION_NODES_STORAGE_KEY,
+        JSON.stringify(exhibitionNodePositions)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [exhibitionNodePositions]);
+
+  useEffect(() => {
     if (!presenceRunning) return;
     const tick = () => {
       const start = presenceStartMsRef.current;
@@ -2203,6 +2263,8 @@ export default function App() {
       presenceState: finalizePresenceChecklist(presenceState),
       friendshipsState: finalizeFriendshipsState(friendshipsState),
       peladitasState: finalizePeladitasState(peladitasState),
+      exhibitionNotebook: exhibitionProject,
+      exhibitionNodePositions,
     };
   }, [
     theme,
@@ -2236,6 +2298,8 @@ export default function App() {
     presenceState,
     friendshipsState,
     peladitasState,
+    exhibitionProject,
+    exhibitionNodePositions,
   ]);
 
   const syncDataFingerprint = useMemo(
@@ -2271,6 +2335,8 @@ export default function App() {
         presenceState: finalizePresenceChecklist(presenceState),
         friendshipsState: finalizeFriendshipsState(friendshipsState),
         peladitasState: finalizePeladitasState(peladitasState),
+        exhibitionNotebook: exhibitionProject,
+        exhibitionNodePositions,
       }),
     [
       theme,
@@ -2303,6 +2369,8 @@ export default function App() {
       presenceState,
       friendshipsState,
       peladitasState,
+      exhibitionProject,
+      exhibitionNodePositions,
     ]
   );
 
@@ -2369,6 +2437,12 @@ export default function App() {
       }
       if (snap.peladitasState) {
         setPeladitasState(snap.peladitasState);
+      }
+      if (snap.exhibitionNotebook) {
+        setExhibitionProject(snap.exhibitionNotebook);
+      }
+      if (snap.exhibitionNodePositions) {
+        setExhibitionNodePositions(snap.exhibitionNodePositions);
       }
     },
     []
@@ -3556,6 +3630,7 @@ export default function App() {
     onOpenSettings: () => setSettingsModalOpen(true),
     onExportFullSheet: handleExportFullSheet,
     onOpenEmergency: () => setEmergencyModalOpen(true),
+    onOpenExhibition: () => setExhibitionOpen(true),
     onOpenPresence: () => setPresenceModalOpen(true),
     presenceRunning,
     presenceElapsedSeconds,
@@ -3584,8 +3659,31 @@ export default function App() {
   };
 
   return (
+    <>
+    {exhibitionOpen ? (
+      <ExhibitionNotebookApp
+        project={exhibitionProject}
+        nodePositions={exhibitionNodePositions}
+        darkMode={theme === 'dark'}
+        sheetsSyncConfig={sheetsSyncConfig}
+        onChangeProject={setExhibitionProject}
+        onChangeNodePositions={setExhibitionNodePositions}
+        onToggleDarkMode={() =>
+          setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
+        }
+        onOpenSheetsSettings={() => setSettingsModalOpen(true)}
+        onUpdateSheetsUrl={(sheetUrl) =>
+          setSheetsSyncConfig((current) => ({ ...current, sheetUrl }))
+        }
+        onClose={() => setExhibitionOpen(false)}
+      />
+    ) : null}
     <div
-      className="min-h-screen bg-[#F7F5F0] text-[#2D312E] flex flex-col"
+      className={
+        exhibitionOpen
+          ? 'hidden'
+          : 'min-h-screen bg-[#F7F5F0] text-[#2D312E] flex flex-col'
+      }
       data-step={step}
       data-energy={energy}
       data-mode={viewMode}
@@ -5184,71 +5282,6 @@ export default function App() {
         onTogglePipWindow={handleTogglePipWindow}
       />
 
-      <SettingsModal
-        isOpen={settingsModalOpen}
-        config={sheetsSyncConfig}
-        isSyncing={isSheetsSyncing}
-        remoteSyncBlocked={remoteSyncBlocked}
-        remoteSyncError={remoteSyncError}
-        onClose={() => setSettingsModalOpen(false)}
-        onSaveConfig={(patch) => {
-          const prev = sheetsSyncConfigRef.current;
-          const nextUrl =
-            typeof patch.endpointUrl === 'string'
-              ? patch.endpointUrl
-              : prev.endpointUrl;
-          const nextToken =
-            typeof patch.token === 'string' ? patch.token : prev.token;
-          const credentialsChanged =
-            nextUrl !== prev.endpointUrl || nextToken !== prev.token;
-          if (credentialsChanged) {
-            if (autoPushTimerRef.current !== null) {
-              window.clearTimeout(autoPushTimerRef.current);
-              autoPushTimerRef.current = null;
-            }
-            remoteSyncReadyRef.current = false;
-            hasPendingLocalPushRef.current = false;
-            lastSyncedRemoteISORef.current = null;
-            lastLocalEditISORef.current = null;
-            versionCheckUnsupportedRef.current = false;
-            setRemoteSyncBlocked(false);
-            setRemoteSyncError(null);
-            lastKnownFingerprintRef.current = syncDataFingerprintRef.current;
-          }
-          setSheetsSyncConfig((current) => ({
-            ...current,
-            ...patch,
-            ...(credentialsChanged
-              ? { lastRemoteUpdatedAtISO: null, lastLocalEditISO: null }
-              : {}),
-          }));
-        }}
-        onDisconnect={() => {
-          if (autoPushTimerRef.current !== null) {
-            window.clearTimeout(autoPushTimerRef.current);
-            autoPushTimerRef.current = null;
-          }
-          hasPendingLocalPushRef.current = false;
-          lastSyncedRemoteISORef.current = null;
-          lastLocalEditISORef.current = null;
-          versionCheckUnsupportedRef.current = false;
-          remoteSyncReadyRef.current = false;
-          setRemoteSyncBlocked(false);
-          setRemoteSyncError(null);
-          setSheetsSyncConfig(createDefaultSheetsSyncConfig());
-        }}
-        onPushNow={handlePushToSheetsNow}
-        onPullNow={handlePullFromSheetsNow}
-        onRetryRemoteCheck={() => {
-          lastSyncErrorToastMsRef.current = 0;
-          void checkAndPullIfNewer({
-            showToastOnUpdate: true,
-            showToastOnError: true,
-          });
-        }}
-        onExportFullSheet={handleExportFullSheet}
-      />
-
       <EmergencyRegulationModal
         isOpen={emergencyModalOpen}
         state={regulationState}
@@ -5328,11 +5361,6 @@ export default function App() {
         }
       />
 
-      <ToastBanner
-        message={toastMessage}
-        position={emergencyModalOpen || presenceModalOpen ? 'top' : 'bottom'}
-        onDismiss={() => setToastMessage(null)}
-      />
       <MobileBottomNav
         activeView={viewMode}
         pomodoroRunning={pomodoroRunning}
@@ -5359,5 +5387,77 @@ export default function App() {
       />
       <OfflineIndicator />
     </div>
+
+    <SettingsModal
+      isOpen={settingsModalOpen}
+      config={sheetsSyncConfig}
+      isSyncing={isSheetsSyncing}
+      remoteSyncBlocked={remoteSyncBlocked}
+      remoteSyncError={remoteSyncError}
+      onClose={() => setSettingsModalOpen(false)}
+      onSaveConfig={(patch) => {
+        const prev = sheetsSyncConfigRef.current;
+        const nextUrl =
+          typeof patch.endpointUrl === 'string'
+            ? patch.endpointUrl
+            : prev.endpointUrl;
+        const nextToken =
+          typeof patch.token === 'string' ? patch.token : prev.token;
+        const credentialsChanged =
+          nextUrl !== prev.endpointUrl || nextToken !== prev.token;
+        if (credentialsChanged) {
+          if (autoPushTimerRef.current !== null) {
+            window.clearTimeout(autoPushTimerRef.current);
+            autoPushTimerRef.current = null;
+          }
+          remoteSyncReadyRef.current = false;
+          hasPendingLocalPushRef.current = false;
+          lastSyncedRemoteISORef.current = null;
+          lastLocalEditISORef.current = null;
+          versionCheckUnsupportedRef.current = false;
+          setRemoteSyncBlocked(false);
+          setRemoteSyncError(null);
+          lastKnownFingerprintRef.current = syncDataFingerprintRef.current;
+        }
+        setSheetsSyncConfig((current) => ({
+          ...current,
+          ...patch,
+          ...(credentialsChanged
+            ? { lastRemoteUpdatedAtISO: null, lastLocalEditISO: null }
+            : {}),
+        }));
+      }}
+      onDisconnect={() => {
+        if (autoPushTimerRef.current !== null) {
+          window.clearTimeout(autoPushTimerRef.current);
+          autoPushTimerRef.current = null;
+        }
+        hasPendingLocalPushRef.current = false;
+        lastSyncedRemoteISORef.current = null;
+        lastLocalEditISORef.current = null;
+        versionCheckUnsupportedRef.current = false;
+        remoteSyncReadyRef.current = false;
+        setRemoteSyncBlocked(false);
+        setRemoteSyncError(null);
+        setSheetsSyncConfig(createDefaultSheetsSyncConfig());
+      }}
+      onPushNow={handlePushToSheetsNow}
+      onPullNow={handlePullFromSheetsNow}
+      onRetryRemoteCheck={() => {
+        lastSyncErrorToastMsRef.current = 0;
+        void checkAndPullIfNewer({
+          showToastOnUpdate: true,
+          showToastOnError: true,
+        });
+      }}
+      onExportFullSheet={handleExportFullSheet}
+    />
+
+    <ToastBanner
+      message={toastMessage}
+      position={emergencyModalOpen || presenceModalOpen ? 'top' : 'bottom'}
+      onDismiss={() => setToastMessage(null)}
+    />
+    </>
   );
 }

@@ -1,5 +1,6 @@
 import { ReactNode, useState } from 'react';
 import {
+  CalendarRange,
   Check,
   ChevronDown,
   ChevronUp,
@@ -63,6 +64,7 @@ interface TopBarAndCompassProps {
   onOpenSettings: () => void;
   onExportFullSheet: () => void;
   onOpenEmergency: () => void;
+  onOpenExhibition: () => void;
   onOpenPresence: () => void;
   presenceRunning?: boolean;
   presenceElapsedSeconds?: number;
@@ -96,6 +98,7 @@ export function TopBarAndCompass({
   onOpenSettings,
   onExportFullSheet,
   onOpenEmergency,
+  onOpenExhibition,
   onOpenPresence,
   presenceRunning = false,
   presenceElapsedSeconds = 0,
@@ -208,6 +211,18 @@ export function TopBarAndCompass({
           >
             <LifeBuoy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">Regularme</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenExhibition}
+            data-testid="open-exhibition-btn"
+            aria-label="Abrir Cuaderno de Exposición"
+            title="Cuaderno de Exposición (sincronizado al mismo Google Sheet)"
+            className="min-h-[34px] min-w-[34px] sm:min-h-[38px] sm:min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#C4D1E6] bg-[#EEF2F8] hover:bg-[#E2E9F4] px-0 sm:px-3 py-1.5 text-xs font-semibold text-[#1D3E78] transition-colors cursor-pointer whitespace-nowrap shrink-0 touch-manipulation"
+          >
+            <CalendarRange className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">Exposición</span>
           </button>
 
           <button

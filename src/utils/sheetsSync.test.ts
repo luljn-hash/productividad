@@ -624,5 +624,61 @@ test('pull-first protection: first device sync always pulls remote and canAutoPu
   assert.equal(withPresence?.presenceState?.checklist[0].checked, true);
   assert.equal(withPresence?.friendshipsState?.people[0].name, 'Sofía Pérez');
   assert.equal(withPresence?.peladitasState?.items[0].text, 'Chai frío en la tarde');
+
+  assert.ok(code.includes("action === 'pullExhibition'"));
+  assert.ok(code.includes("action === 'saveExhibition'"));
+  assert.ok(code.includes('Expo_Tareas'));
+  assert.ok(code.includes('Expo_Habitos'));
+  assert.ok(code.includes('Expo_Lecturas'));
+  assert.ok(code.includes('Expo_Programa'));
+  assert.ok(code.includes('writeExhibitionProject_'));
+
+  const withExpo = sanitizeImportedSyncState(
+    {
+      exhibitionNotebook: {
+        meta: {
+          title: 'Expo Archivo Vivo',
+          subtitle: 'Programa anual',
+          educationalInstitution: 'Museo Taller',
+          curatorOrTutor: 'Luis',
+          academicCycleStart: '2027-01-01',
+          academicCycleEnd: '2027-12-31',
+          exhibitionDate: '2027-10-15',
+          studentSyndromeActive: false,
+          studentSyndromeFactor: 0.5,
+          studentSyndromeAnchorDate: '2027-01-01',
+        },
+        tasks: [
+          {
+            id: 't-expo-1',
+            title: 'Definir curaduría',
+            description: 'Selección de obra',
+            track: 'Curaduría y espacio',
+            level: 'fase',
+            parentId: null,
+            startDate: '2027-02-01',
+            endDate: '2027-02-20',
+            effortHours: 8,
+            simplicity: 2,
+            status: 'en_curso',
+            dependsOn: [],
+            educationalLink: '',
+            locationOrVenue: 'Sala A',
+            notes: '',
+            updatedAt: '2027-01-01T10:00:00.000Z',
+          },
+        ],
+        habits: [],
+        readings: [],
+      },
+      exhibitionNodePositions: { 't-expo-1': { x: 120, y: 240 } },
+    },
+    '2027-01-01'
+  );
+  assert.equal(withExpo?.exhibitionNotebook?.meta.title, 'Expo Archivo Vivo');
+  assert.equal(withExpo?.exhibitionNotebook?.tasks.length, 1);
+  assert.equal(withExpo?.exhibitionNotebook?.tasks[0].title, 'Definir curaduría');
+  assert.deepEqual(withExpo?.exhibitionNodePositions, { 't-expo-1': { x: 120, y: 240 } });
 });
+
 
