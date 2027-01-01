@@ -103,6 +103,10 @@ import {
   sanitizePeladitasState,
 } from './peladitas';
 import { SundayChecklistItem } from './sundayChecklist';
+import {
+  PlannerBacklogItem,
+  sanitizePlannerBacklog,
+} from './plannerBacklog';
 import type { ProgramMeta, ProjectData } from '../exhibition/types';
 import { createEmptyProject } from '../exhibition/template';
 import {
@@ -170,6 +174,7 @@ export interface AnclaSyncSnapshot {
   presenceState?: PresenceState;
   friendshipsState?: FriendshipsState;
   peladitasState?: PeladitasState;
+  plannerBacklog?: PlannerBacklogItem[];
   exhibitionNotebook?: ProjectData;
   exhibitionNodePositions?: Record<string, { x: number; y: number }>;
 }
@@ -583,6 +588,7 @@ export function sanitizeImportedSyncState(
     'presenceState' in obj ||
     'friendshipsState' in obj ||
     'peladitasState' in obj ||
+    'plannerBacklog' in obj ||
     'exhibitionNotebook' in obj ||
     'exhibitionNodePositions' in obj ||
     'gamification' in obj ||
@@ -793,6 +799,9 @@ export function sanitizeImportedSyncState(
       : undefined,
     peladitasState: obj.peladitasState
       ? sanitizePeladitasState(obj.peladitasState)
+      : undefined,
+    plannerBacklog: obj.plannerBacklog
+      ? sanitizePlannerBacklog(obj.plannerBacklog)
       : undefined,
     exhibitionNotebook: obj.exhibitionNotebook
       ? sanitizeExhibitionProject(obj.exhibitionNotebook, createEmptyProject())
@@ -1477,6 +1486,21 @@ function writeReadableSheets_(ss, state, updatedAtISO) {
   if (state.exhibitionNotebook && typeof state.exhibitionNotebook === 'object') {
     writeExhibitionProject_(ss, state.exhibitionNotebook);
   }
+
+  // 20. Backlog_Planeador (Mi lista lateral con títulos y colores)
+  const pbItems = Array.isArray(state.plannerBacklog) ? state.plannerBacklog : [];
+  const pbRows = [['Tipo', 'Color', 'Hecho', 'Modo', 'Texto']];
+  pbItems.forEach(function(it) {
+    if (!it || typeof it !== 'object') return;
+    pbRows.push([
+      it.kind === 'heading' ? 'Título' : 'Tarea',
+      safeCell_(it.color || 'sage'),
+      it.kind === 'task' ? (it.done ? 'Sí' : 'No') : '',
+      safeCell_(it.mode || ''),
+      safeCell_(it.text || ''),
+    ]);
+  });
+  writeTable_(ss, 'Backlog_Planeador', pbRows);
 }
 
 function ensureTipsSheetSeeded_(ss) {

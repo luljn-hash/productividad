@@ -17,6 +17,7 @@ import { LearningObjectivesPanel } from './components/LearningObjectivesPanel';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { DesktopNavBar, DesktopNavViewMode } from './components/DesktopNavBar';
 import { PeriodPlannerPanel } from './components/PeriodPlannerPanel';
+import { PlannerBacklogSidebar } from './components/PlannerBacklogSidebar';
 import {
   PomodoroCard,
   PomodoroClosingChecklist,
@@ -97,8 +98,31 @@ import {
 } from './exhibition/sheetsCodec';
 import type { ProjectData as ExhibitionProjectData } from './exhibition/types';
 
+import {
+  PLANNER_BACKLOG_STORAGE_KEY,
+  PlannerBacklogItem,
+  ExternalPlannerDragPayload,
+  addPlannerBacklogItem,
+  finalizePlannerBacklog,
+  placeExternalTaskInPlannerSlot,
+  removePlannerBacklogItem,
+  reorderPlannerBacklogItems,
+  sanitizePlannerBacklog,
+  updatePlannerBacklogItem,
+} from './utils/plannerBacklog';
+
 const EXHIBITION_PROJECT_STORAGE_KEY = 'cuaderno_exposicion_project_v1';
 const EXHIBITION_NODES_STORAGE_KEY = 'cuaderno_exposicion_node_pos_v1';
+
+function readStoredPlannerBacklog(): PlannerBacklogItem[] {
+  try {
+    const raw = window.localStorage.getItem(PLANNER_BACKLOG_STORAGE_KEY);
+    if (!raw) return [];
+    return sanitizePlannerBacklog(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
 
 function readStoredExhibitionProject(): ExhibitionProjectData {
   const fallback = createEmptyProject();
@@ -122,6 +146,8 @@ function readStoredExhibitionNodePositions(): Record<string, { x: number; y: num
 }
 import {
   PLANNER_MODE_META,
+  PLANNER_TODAY_KEY,
+  PLANNER_TOMORROW_KEY,
   PlannerEntries,
   clearPlannerSlotAfterReschedule,
   computePlannerEnergySummary,
@@ -131,6 +157,8 @@ import {
   generateHalfHourSlots,
   getActivePlannerBlock,
   getTimeOverrideMinutesFromSearch,
+  getTodayPlannerKeys,
+  getYesterdayPlannerKeys,
   isSpecialPlannerKey,
   movePlannerSlotToTomorrow,
   parsePlannerEnergyMode,
@@ -1232,6 +1260,9 @@ export default function App() {
   const [peladitasState, setPeladitasState] = useState<PeladitasState>(() =>
     readStoredPeladitasState()
   );
+  const [plannerBacklog, setPlannerBacklog] = useState<PlannerBacklogItem[]>(() =>
+    readStoredPlannerBacklog()
+  );
   const [exhibitionOpen, setExhibitionOpen] = useState<boolean>(false);
   const [exhibitionProject, setExhibitionProject] = useState<ExhibitionProjectData>(() =>
     readStoredExhibitionProject()
@@ -1962,6 +1993,17 @@ export default function App() {
   useEffect(() => {
     try {
       window.localStorage.setItem(
+        PLANNER_BACKLOG_STORAGE_KEY,
+        JSON.stringify(plannerBacklog)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [plannerBacklog]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
         EXHIBITION_PROJECT_STORAGE_KEY,
         JSON.stringify(exhibitionProject)
       );
@@ -2263,6 +2305,7 @@ export default function App() {
       presenceState: finalizePresenceChecklist(presenceState),
       friendshipsState: finalizeFriendshipsState(friendshipsState),
       peladitasState: finalizePeladitasState(peladitasState),
+      plannerBacklog: finalizePlannerBacklog(plannerBacklog),
       exhibitionNotebook: exhibitionProject,
       exhibitionNodePositions,
     };
@@ -2298,6 +2341,7 @@ export default function App() {
     presenceState,
     friendshipsState,
     peladitasState,
+    plannerBacklog,
     exhibitionProject,
     exhibitionNodePositions,
   ]);
@@ -2335,6 +2379,7 @@ export default function App() {
         presenceState: finalizePresenceChecklist(presenceState),
         friendshipsState: finalizeFriendshipsState(friendshipsState),
         peladitasState: finalizePeladitasState(peladitasState),
+        plannerBacklog: finalizePlannerBacklog(plannerBacklog),
         exhibitionNotebook: exhibitionProject,
         exhibitionNodePositions,
       }),
@@ -2369,6 +2414,7 @@ export default function App() {
       presenceState,
       friendshipsState,
       peladitasState,
+      plannerBacklog,
       exhibitionProject,
       exhibitionNodePositions,
     ]
@@ -2438,6 +2484,9 @@ export default function App() {
       if (snap.peladitasState) {
         setPeladitasState(snap.peladitasState);
       }
+      if (snap.plannerBacklog) {
+        setPlannerBacklog(snap.plannerBacklog);
+      }
       if (snap.exhibitionNotebook) {
         setExhibitionProject(snap.exhibitionNotebook);
       }
@@ -2446,6 +2495,90 @@ export default function App() {
       }
     },
     []
+  );
+
+  const handlePlaceTaskInPlannerSlot = useCallback(
+    (
+      targetSlotKey: string,
+      payload: ExternalPlannerDragPayload,
+      orderedSlots: string[]
+    ) => {
+      const formatSlotLabel = (key: string) => {
+        if (key === PLANNER_TODAY_KEY || key.startsWith('hoy_')) return 'Para hoy';
+        if (key.startsWith('ayer_')) return 'De ayer';
+        if (key === PLANNER_TOMORROW_KEY) return 'Mañana';
+        return formatTime12Hour(key);
+      };
+
+      const res = placeExternalTaskInPlannerSlot(
+        plannerEntries,
+        targetSlotKey,
+        { text: payload.text, mode: payload.mode },
+        orderedSlots
+      );
+      setPlannerEntries(res.entries);
+
+      if (payload.source === 'custom') {
+        setPlannerBacklog((prev) => removePlannerBacklogItem(prev, payload.id));
+      }
+
+      const targetLabel = formatSlotLabel(res.placedKey);
+      if (res.displacedToKey) {
+        showToast(
+          `Agregada a ${targetLabel}. Lo anterior pasó a ${formatSlotLabel(res.displacedToKey)}.`
+        );
+      } else {
+        showToast(`Agregada a ${targetLabel}.`);
+      }
+    },
+    [plannerEntries, showToast]
+  );
+
+  const handleQuickSendBacklogToPlanner = useCallback(
+    (payload: ExternalPlannerDragPayload) => {
+      const halfHourSlots = generateHalfHourSlots(6, 22);
+      const todayKeys = getTodayPlannerKeys(plannerEntries);
+      const yesterdayKeys = getYesterdayPlannerKeys(plannerEntries);
+      const orderedSlots = [
+        ...todayKeys,
+        ...halfHourSlots,
+        ...yesterdayKeys,
+        PLANNER_TOMORROW_KEY,
+      ];
+      const firstEmpty =
+        halfHourSlots.find((slot) => !plannerEntries[slot]?.text?.trim()) ??
+        PLANNER_TODAY_KEY;
+      handlePlaceTaskInPlannerSlot(firstEmpty, payload, orderedSlots);
+    },
+    [plannerEntries, handlePlaceTaskInPlannerSlot]
+  );
+
+  const handlePromoteYesterdayToToday = useCallback(
+    (yesterdayKey: string) => {
+      const halfHourSlots = generateHalfHourSlots(6, 22);
+      const todayKeys = getTodayPlannerKeys(plannerEntries);
+      const yesterdayKeys = getYesterdayPlannerKeys(plannerEntries);
+      const orderedKeys = [
+        ...todayKeys,
+        ...halfHourSlots,
+        ...yesterdayKeys,
+        PLANNER_TOMORROW_KEY,
+      ];
+      const targetKey =
+        !plannerEntries[PLANNER_TODAY_KEY]?.text?.trim()
+          ? PLANNER_TODAY_KEY
+          : (halfHourSlots.find((slot) => !plannerEntries[slot]?.text?.trim()) ??
+            PLANNER_TODAY_KEY);
+      setPlannerEntries((prev) =>
+        reorderPlannerRows(prev, orderedKeys, yesterdayKey, targetKey)
+      );
+      showToast(
+        targetKey === PLANNER_TODAY_KEY
+          ? 'Pendiente traído a «Para hoy».'
+          : `Pendiente movido a ${formatTime12Hour(targetKey)}.`
+      );
+    },
+    [plannerEntries, showToast]
   );
 
   const scheduleAutoPush = useCallback(
@@ -4446,8 +4579,8 @@ export default function App() {
             }}
           />
         ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-6 items-start">
-          <div className="space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr_1fr] gap-6 items-stretch">
+          <div className="order-3 lg:order-none lg:col-start-1 lg:row-start-2 self-start min-w-0">
 
             {viewMode === 'closing' ? (
               <DayClosingPanel
@@ -4740,7 +4873,41 @@ export default function App() {
             )}
           </div>
 
-          <div className="space-y-6">
+          <div className="order-1 lg:order-none lg:col-start-1 lg:row-start-1 lg:relative min-h-0 min-w-0">
+            <div className="lg:absolute lg:inset-0 flex flex-col min-h-0">
+              <PlannerBacklogSidebar
+                entries={plannerEntries}
+                focusTasks={focusTasks}
+                backlogItems={plannerBacklog}
+                onPromoteYesterday={handlePromoteYesterdayToToday}
+                onDeleteYesterday={(yesterdayKey) => {
+                  setPlannerEntries((prev) => deletePlannerEntry(prev, yesterdayKey));
+                  showToast('Pendiente de ayer eliminado.');
+                }}
+                onAddFocusTask={(text, mode) =>
+                  setFocusTasks((prev) => addFocusTaskTemplate(prev, text, mode))
+                }
+                onRemoveFocusTask={(id) =>
+                  setFocusTasks((prev) => removeFocusTaskTemplate(prev, id))
+                }
+                onQuickSendToPlanner={handleQuickSendBacklogToPlanner}
+                onAddBacklogItem={(input) =>
+                  setPlannerBacklog((prev) => addPlannerBacklogItem(prev, input))
+                }
+                onUpdateBacklogItem={(id, patch) =>
+                  setPlannerBacklog((prev) => updatePlannerBacklogItem(prev, id, patch))
+                }
+                onRemoveBacklogItem={(id) =>
+                  setPlannerBacklog((prev) => removePlannerBacklogItem(prev, id))
+                }
+                onReorderBacklogItems={(fromId, toId) =>
+                  setPlannerBacklog((prev) => reorderPlannerBacklogItems(prev, fromId, toId))
+                }
+              />
+            </div>
+          </div>
+
+          <div className="order-2 lg:order-none lg:col-start-2 lg:row-start-1 min-w-0">
             <DayPlanner
               entries={plannerEntries}
               currentMinutesOfDay={effectiveMinutesOfDay}
@@ -5075,8 +5242,11 @@ export default function App() {
                   reorderPlannerRows(prev, orderedKeys, fromKey, toKey)
                 );
               }}
+              onDropExternalTask={handlePlaceTaskInPlannerSlot}
             />
+          </div>
 
+          <div className="order-4 lg:order-none lg:col-start-2 lg:row-start-2 space-y-6 self-start min-w-0">
             <TtsMessagesPanel
               config={ttsConfig}
               onToggleEnabled={() =>

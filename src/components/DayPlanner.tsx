@@ -52,6 +52,12 @@ import {
   getMondayOfWeek,
   parseLocalDateKey,
 } from '../utils/periodPlanner';
+import {
+  EXTERNAL_DRAG_MIME,
+  EXTERNAL_DRAG_TEXT_PREFIX,
+  ExternalPlannerDragPayload,
+  parseExternalDragPayload,
+} from '../utils/plannerBacklog';
 
 function pickDefaultMatrixAreaId(
   groups: ReadonlyArray<{ id: string; emoji: string; label: string }>,
@@ -143,6 +149,11 @@ interface DayPlannerProps {
     options: { groupId: string | null; syncToMatrix: boolean }
   ) => void;
   onDeleteEntry?: (slotKey: string) => void;
+  onDropExternalTask?: (
+    targetSlotKey: string,
+    payload: ExternalPlannerDragPayload,
+    orderedSlots: string[]
+  ) => void;
 }
 
 export function DayPlanner({
@@ -176,6 +187,7 @@ export function DayPlanner({
   onSendToTomorrow,
   onSendToDate,
   onDeleteEntry,
+  onDropExternalTask,
 }: DayPlannerProps) {
   const [showFullDay, setShowFullDay] = useState(false);
   const [showAllModesMenu, setShowAllModesMenu] = useState(false);
@@ -205,6 +217,7 @@ export function DayPlanner({
   const [editRecEndDate, setEditRecEndDate] = useState('');
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
+  const [isExternalDrag, setIsExternalDrag] = useState(false);
   const sectionRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const currentRowRef = useRef<HTMLDivElement | null>(null);
@@ -353,8 +366,15 @@ export function DayPlanner({
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>, key: string) => {
+    const types = Array.from(e.dataTransfer?.types ?? []);
+    const external =
+      !draggingKey &&
+      (types.includes(EXTERNAL_DRAG_MIME) || types.includes('text/plain'));
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
+    e.dataTransfer.dropEffect = external ? 'copy' : 'move';
+    if (isExternalDrag !== external) {
+      setIsExternalDrag(external);
+    }
     if (dragOverKey !== key) {
       setDragOverKey(key);
     }
@@ -362,25 +382,42 @@ export function DayPlanner({
 
   const handleDrop = (e: DragEvent<HTMLDivElement>, targetKey: string) => {
     e.preventDefault();
-    const sourceKey =
-      draggingKey ||
-      (() => {
-        try {
-          return e.dataTransfer.getData('text/plain');
-        } catch {
-          return '';
-        }
-      })();
-    if (sourceKey && sourceKey !== targetKey) {
+    let rawCustom = '';
+    let rawText = '';
+    try {
+      rawCustom = e.dataTransfer.getData(EXTERNAL_DRAG_MIME);
+      rawText = e.dataTransfer.getData('text/plain');
+    } catch {
+      // Ignore synthetic drag environments
+    }
+
+    const extPayload = parseExternalDragPayload(rawCustom || rawText);
+    if (extPayload && onDropExternalTask) {
+      onDropExternalTask(targetKey, extPayload, orderedKeys);
+      setDraggingKey(null);
+      setDragOverKey(null);
+      setIsExternalDrag(false);
+      return;
+    }
+
+    const sourceKey = draggingKey || rawText;
+    if (
+      sourceKey &&
+      sourceKey !== targetKey &&
+      !sourceKey.startsWith('backlog_heading:') &&
+      !sourceKey.startsWith(EXTERNAL_DRAG_TEXT_PREFIX)
+    ) {
       onReorderRows(orderedKeys, sourceKey, targetKey);
     }
     setDraggingKey(null);
     setDragOverKey(null);
+    setIsExternalDrag(false);
   };
 
   const handleDragEnd = () => {
     setDraggingKey(null);
     setDragOverKey(null);
+    setIsExternalDrag(false);
   };
 
   const renderRow = (
@@ -405,7 +442,9 @@ export function DayPlanner({
     );
     const isCurrent = !isSpecial && rowKey === currentSlotKey;
     const isDragging = draggingKey === rowKey;
-    const isDragOver = dragOverKey === rowKey && draggingKey !== null && draggingKey !== rowKey;
+    const isDragOver =
+      dragOverKey === rowKey &&
+      (isExternalDrag || (draggingKey !== null && draggingKey !== rowKey));
     const modeMeta = entry.mode ? PLANNER_MODE_META[entry.mode] : null;
     const isRowMenuVisible = showAllModesMenu || openRowMenuKey === rowKey;
     const isFullSwitchExpanded = editingModeKey === rowKey || showAllModesMenu;
@@ -1805,6 +1844,12 @@ export function DayPlanner({
       {/* Scrollable half-hour slots */}
       <div
         ref={listRef}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setDragOverKey(null);
+            setIsExternalDrag(false);
+          }
+        }}
         className="relative max-h-[370px] overflow-y-auto pr-1 divide-y divide-[#F2EEE5] border-y border-[#F0ECE3]"
       >
         {slots.map((timeHHMM) => renderRow(timeHHMM))}

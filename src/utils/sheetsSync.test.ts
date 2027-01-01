@@ -679,6 +679,24 @@ test('pull-first protection: first device sync always pulls remote and canAutoPu
   assert.equal(withExpo?.exhibitionNotebook?.tasks.length, 1);
   assert.equal(withExpo?.exhibitionNotebook?.tasks[0].title, 'Definir curaduría');
   assert.deepEqual(withExpo?.exhibitionNodePositions, { 't-expo-1': { x: 120, y: 240 } });
+
+  assert.ok(code.includes("writeTable_(ss, 'Backlog_Planeador', pbRows)"));
+  const withBacklog = sanitizeImportedSyncState(
+    {
+      plannerBacklog: [
+        { id: 'pbh-1', kind: 'heading', text: 'Bloque creativo', color: 'lavender' },
+        { id: 'pbt-1', kind: 'task', text: 'Bocetar portada', color: 'sky', mode: 'facil', done: true },
+        { id: 'pbt-empty', kind: 'task', text: '   ', color: 'sage' },
+      ],
+    },
+    '2027-01-01'
+  );
+  assert.equal(withBacklog?.plannerBacklog?.length, 2);
+  assert.equal(withBacklog?.plannerBacklog?.[0].kind, 'heading');
+  assert.equal(withBacklog?.plannerBacklog?.[0].color, 'lavender');
+  assert.equal(withBacklog?.plannerBacklog?.[1].kind, 'task');
+  assert.equal(withBacklog?.plannerBacklog?.[1].mode, 'facil');
+  assert.equal(withBacklog?.plannerBacklog?.[1].done, true);
 });
 
 
