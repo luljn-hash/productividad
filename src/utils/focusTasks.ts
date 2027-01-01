@@ -4,6 +4,7 @@ export interface FocusTaskTemplate {
   id: string;
   text: string;
   mode: PlannerEnergyMode;
+  done?: boolean;
 }
 
 const VALID_MODES = new Set<string>(PLANNER_MODE_ORDER);
@@ -30,7 +31,12 @@ export function sanitizeFocusTaskTemplates(raw: unknown): FocusTaskTemplate[] {
       typeof obj.mode === 'string' && VALID_MODES.has(obj.mode)
         ? (obj.mode as PlannerEnergyMode)
         : 'focus';
-    out.push({ id, text: text.slice(0, 120), mode });
+    out.push({
+      id,
+      text: text.slice(0, 120),
+      mode,
+      ...(obj.done ? { done: true } : {}),
+    });
   }
   return out;
 }
@@ -65,6 +71,21 @@ export function removeFocusTaskTemplate(
   id: string
 ): FocusTaskTemplate[] {
   return list.filter((item) => item.id !== id);
+}
+
+export function toggleFocusTaskDone(
+  list: FocusTaskTemplate[],
+  id: string
+): FocusTaskTemplate[] {
+  return list.map((item) =>
+    item.id === id ? { ...item, done: !item.done } : item
+  );
+}
+
+export function clearDoneFocusTasks(
+  list: FocusTaskTemplate[]
+): FocusTaskTemplate[] {
+  return list.filter((item) => !item.done);
 }
 
 export function getFocusTasksForMode(

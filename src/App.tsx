@@ -102,8 +102,15 @@ import {
   PLANNER_BACKLOG_STORAGE_KEY,
   PlannerBacklogItem,
   ExternalPlannerDragPayload,
+  PlannerRowDragPayload,
   addPlannerBacklogItem,
+  clearDonePlannerBacklogItems,
+  colorForPlannerMode,
+  deriveFocusTasksFromBacklog,
   finalizePlannerBacklog,
+  insertPlannerBacklogItemBefore,
+  mergeFocusTasksIntoBacklog,
+  movePlannerSlotToYesterday,
   placeExternalTaskInPlannerSlot,
   removePlannerBacklogItem,
   reorderPlannerBacklogItems,
@@ -355,8 +362,10 @@ import {
 import {
   FocusTaskTemplate,
   addFocusTaskTemplate,
+  clearDoneFocusTasks,
   removeFocusTaskTemplate,
   sanitizeFocusTaskTemplates,
+  toggleFocusTaskDone,
 } from './utils/focusTasks';
 import {
   PlanningTip,
@@ -1261,7 +1270,11 @@ export default function App() {
     readStoredPeladitasState()
   );
   const [plannerBacklog, setPlannerBacklog] = useState<PlannerBacklogItem[]>(() =>
-    readStoredPlannerBacklog()
+    mergeFocusTasksIntoBacklog(readStoredPlannerBacklog(), readStoredFocusTasks())
+  );
+  const unifiedFocusTasks = useMemo(
+    () => deriveFocusTasksFromBacklog(plannerBacklog),
+    [plannerBacklog]
   );
   const [exhibitionOpen, setExhibitionOpen] = useState<boolean>(false);
   const [exhibitionProject, setExhibitionProject] = useState<ExhibitionProjectData>(() =>
@@ -1446,6 +1459,8 @@ export default function App() {
         );
         return applied.entries;
       });
+      setPlannerBacklog((prev) => clearDonePlannerBacklogItems(prev));
+      setFocusTasks((prev) => clearDoneFocusTasks(prev));
       try {
         window.localStorage.setItem(STORAGE_KEYS.recurringAppliedDate, todayKey);
       } catch {
@@ -1856,12 +1871,12 @@ export default function App() {
     try {
       window.localStorage.setItem(
         STORAGE_KEYS.focusTasks,
-        JSON.stringify(focusTasks)
+        JSON.stringify(unifiedFocusTasks)
       );
     } catch {
       // Ignore storage quota errors
     }
-  }, [focusTasks]);
+  }, [unifiedFocusTasks]);
 
   useEffect(() => {
     try {
@@ -2288,7 +2303,7 @@ export default function App() {
       periodPlanner,
       learningObjectives,
       recurringTasks,
-      focusTasks,
+      focusTasks: unifiedFocusTasks,
       planningTips,
       planningTipsChecks: {
         dateKey: getLocalDateKey(),
@@ -2330,7 +2345,7 @@ export default function App() {
     periodPlanner,
     learningObjectives,
     recurringTasks,
-    focusTasks,
+    unifiedFocusTasks,
     planningTips,
     planningTipsCheckedIds,
     dayClosingItems,
@@ -2369,7 +2384,7 @@ export default function App() {
         periodPlanner,
         learningObjectives,
         recurringTasks,
-        focusTasks,
+        focusTasks: unifiedFocusTasks,
         planningTips,
         planningTipsCheckedIds,
         dayClosingItems,
@@ -2404,7 +2419,7 @@ export default function App() {
       periodPlanner,
       learningObjectives,
       recurringTasks,
-      focusTasks,
+      unifiedFocusTasks,
       planningTips,
       planningTipsCheckedIds,
       dayClosingItems,
@@ -2484,8 +2499,13 @@ export default function App() {
       if (snap.peladitasState) {
         setPeladitasState(snap.peladitasState);
       }
-      if (snap.plannerBacklog) {
-        setPlannerBacklog(snap.plannerBacklog);
+      if (snap.plannerBacklog || snap.focusTasks) {
+        setPlannerBacklog((prev) =>
+          mergeFocusTasksIntoBacklog(
+            snap.plannerBacklog ?? prev,
+            snap.focusTasks ?? []
+          )
+        );
       }
       if (snap.exhibitionNotebook) {
         setExhibitionProject(snap.exhibitionNotebook);
@@ -3346,6 +3366,8 @@ export default function App() {
         recurringTasks.map((t) => t.text)
       )
     );
+    setPlannerBacklog((prev) => clearDonePlannerBacklogItems(prev));
+    setFocusTasks((prev) => clearDoneFocusTasks(prev));
     setDayClosingCheckedIds([]);
     setPomodoroSession(createEmptyPomodoroSession());
     setPomodoroCheckInOpen(false);
@@ -4877,19 +4899,13 @@ export default function App() {
             <div className="lg:absolute lg:inset-0 flex flex-col min-h-0">
               <PlannerBacklogSidebar
                 entries={plannerEntries}
-                focusTasks={focusTasks}
                 backlogItems={plannerBacklog}
                 onPromoteYesterday={handlePromoteYesterdayToToday}
+                onToggleYesterdayDone={handlePlannerToggleDone}
                 onDeleteYesterday={(yesterdayKey) => {
                   setPlannerEntries((prev) => deletePlannerEntry(prev, yesterdayKey));
                   showToast('Pendiente de ayer eliminado.');
                 }}
-                onAddFocusTask={(text, mode) =>
-                  setFocusTasks((prev) => addFocusTaskTemplate(prev, text, mode))
-                }
-                onRemoveFocusTask={(id) =>
-                  setFocusTasks((prev) => removeFocusTaskTemplate(prev, id))
-                }
                 onQuickSendToPlanner={handleQuickSendBacklogToPlanner}
                 onAddBacklogItem={(input) =>
                   setPlannerBacklog((prev) => addPlannerBacklogItem(prev, input))
@@ -4903,6 +4919,31 @@ export default function App() {
                 onReorderBacklogItems={(fromId, toId) =>
                   setPlannerBacklog((prev) => reorderPlannerBacklogItems(prev, fromId, toId))
                 }
+                onDropPlannerRowToYesterday={(payload: PlannerRowDragPayload) => {
+                  if (payload.slotKey.startsWith('ayer_')) return;
+                  setPlannerEntries((prev) =>
+                    movePlannerSlotToYesterday(prev, payload.slotKey)
+                  );
+                  showToast('Movida a «De ayer».');
+                }}
+                onDropPlannerRowToConsider={(
+                  payload: PlannerRowDragPayload,
+                  beforeItemId?: string
+                ) => {
+                  setPlannerBacklog((prev) =>
+                    insertPlannerBacklogItemBefore(
+                      prev,
+                      {
+                        text: payload.text,
+                        mode: payload.mode,
+                        done: payload.done,
+                      },
+                      beforeItemId
+                    )
+                  );
+                  setPlannerEntries((prev) => deletePlannerEntry(prev, payload.slotKey));
+                  showToast('Movida a «Tareas por considerar».');
+                }}
               />
             </div>
           </div>
@@ -4914,12 +4955,19 @@ export default function App() {
               forceOpenModesToken={openModesToken}
               mainObjectiveText={compass.objective}
               secondaryGoals={compass.secondaryGoals}
-              focusTasks={focusTasks}
+              focusTasks={unifiedFocusTasks}
               onAddFocusTask={(text, mode) =>
-                setFocusTasks((prev) => addFocusTaskTemplate(prev, text, mode))
+                setPlannerBacklog((prev) =>
+                  addPlannerBacklogItem(prev, {
+                    kind: 'task',
+                    text,
+                    color: colorForPlannerMode(mode),
+                    mode,
+                  })
+                )
               }
               onRemoveFocusTask={(id) =>
-                setFocusTasks((prev) => removeFocusTaskTemplate(prev, id))
+                setPlannerBacklog((prev) => removePlannerBacklogItem(prev, id))
               }
               recurringTasks={recurringTasks}
               todayKey={getLocalDateKey()}

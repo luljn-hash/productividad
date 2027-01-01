@@ -114,3 +114,104 @@ test('placeExternalTaskInPlannerSlot places into empty slot or shifts occupied t
   assert.equal(occupiedRes.entries['09:30'].text, 'Tarea existente');
   assert.equal(occupiedRes.entries['09:30'].mode, 'facil');
 });
+
+test('bidirectional drag payload, color mapping, insert-before, move-to-yesterday, and next-day cleanup', async () => {
+  const {
+    clearDonePlannerBacklogItems,
+    colorForPlannerMode,
+    insertPlannerBacklogItemBefore,
+    movePlannerSlotToYesterday,
+    parsePlannerRowDragPayload,
+    serializePlannerRowDragPayload,
+  } = await import('./plannerBacklog');
+  const { clearDoneFocusTasks, toggleFocusTaskDone } = await import('./focusTasks');
+  type FocusTaskTemplate = import('./focusTasks').FocusTaskTemplate;
+
+  const raw = serializePlannerRowDragPayload({
+    slotKey: '10:00',
+    text: 'Revisar maqueta',
+    mode: 'focus',
+    done: false,
+  });
+  assert.deepEqual(parsePlannerRowDragPayload(raw), {
+    slotKey: '10:00',
+    text: 'Revisar maqueta',
+    mode: 'focus',
+  });
+  assert.equal(parsePlannerRowDragPayload('not-json'), null);
+
+  assert.equal(colorForPlannerMode('focus'), 'lavender');
+  assert.equal(colorForPlannerMode('urgente'), 'rose');
+  assert.equal(colorForPlannerMode(undefined), 'sage');
+
+  // Insert before specific item in Mi lista
+  let backlog = addPlannerBacklogItem([], {
+    kind: 'heading',
+    text: 'Bloque 1',
+    color: 'sage',
+    id: 'h1',
+  });
+  backlog = addPlannerBacklogItem(backlog, {
+    kind: 'task',
+    text: 'Segunda',
+    color: 'sky',
+    id: 't2',
+  });
+  backlog = insertPlannerBacklogItemBefore(
+    backlog,
+    { text: 'Primera', mode: 'urgente', done: true, id: 't1' },
+    't2'
+  );
+  assert.deepEqual(backlog.map((i) => i.id), ['h1', 't1', 't2']);
+  assert.equal(backlog[1].color, 'rose');
+  assert.equal(backlog[1].done, true);
+
+  // Next-day cleanup removes done tasks while keeping headings & pending tasks
+  const cleanedBacklog = clearDonePlannerBacklogItems(backlog);
+  assert.deepEqual(cleanedBacklog.map((i) => i.id), ['h1', 't2']);
+
+  // Focus task done toggle and next-day cleanup
+  let focus: FocusTaskTemplate[] = [
+    { id: 'f1', text: 'A', mode: 'focus' },
+    { id: 'f2', text: 'B', mode: 'facil' },
+  ];
+  focus = toggleFocusTaskDone(focus, 'f1');
+  assert.equal(focus[0].done, true);
+  assert.deepEqual(clearDoneFocusTasks(focus).map((f) => f.id), ['f2']);
+
+  // Moving a planner slot to De ayer empties the slot and preserves details
+  const moved = movePlannerSlotToYesterday(
+    {
+      ayer_1: { text: 'Vieja', done: false },
+      '10:00': { text: 'Nueva a ayer', done: true, mode: 'personas', note: 'Nota' },
+    },
+    '10:00'
+  );
+  assert.equal(moved['10:00'], undefined);
+  assert.equal(moved.ayer_1?.text, 'Vieja');
+  assert.equal(moved.ayer_2?.text, 'Nueva a ayer');
+  assert.equal(moved.ayer_2?.done, true);
+  assert.equal(moved.ayer_2?.mode, 'personas');
+  assert.equal(moved.ayer_2?.note, 'Nota');
+
+  const { mergeFocusTasksIntoBacklog, deriveFocusTasksFromBacklog } = await import('./plannerBacklog');
+  const merged = mergeFocusTasksIntoBacklog(
+    [
+      { id: 'h-1', kind: 'heading', text: 'Semana', color: 'sage' },
+      { id: 't-1', kind: 'task', text: 'Comprar café', color: 'sky', mode: 'facil', done: false },
+    ],
+    [
+      { id: 'ft-dup', text: 'comprar café', mode: 'facil' },
+      { id: 'ft-new', text: 'Llamar al taller', mode: 'urgente' },
+    ]
+  );
+  assert.equal(merged.length, 3);
+  assert.equal(merged[2].text, 'Llamar al taller');
+  assert.equal(merged[2].color, 'rose');
+
+  const derived = deriveFocusTasksFromBacklog([
+    ...merged,
+    { id: 't-done', kind: 'task', text: 'Ya hecha', color: 'forest', mode: 're', done: true },
+  ]);
+  assert.deepEqual(derived.map((d) => d.text), ['Comprar café', 'Llamar al taller']);
+});

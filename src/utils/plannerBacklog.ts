@@ -143,9 +143,17 @@ export interface ExternalPlannerDragPayload {
   color?: BacklogColorKey;
 }
 
+export interface PlannerRowDragPayload {
+  slotKey: string;
+  text: string;
+  mode?: PlannerEnergyMode;
+  done?: boolean;
+}
+
 export const PLANNER_BACKLOG_STORAGE_KEY = 'ancla_planner_backlog_v1';
 export const EXTERNAL_DRAG_MIME = 'application/x-ancla-backlog';
 export const EXTERNAL_DRAG_TEXT_PREFIX = '__ancla_ext__:';
+export const PLANNER_ROW_DRAG_MIME = 'application/x-ancla-planner-row';
 
 const VALID_COLORS = new Set<string>(BACKLOG_COLOR_ORDER);
 const VALID_MODES = new Set<string>(PLANNER_MODE_ORDER);
@@ -382,4 +390,164 @@ export function placeExternalTaskInPlannerSlot(
   next[freeKey] = { ...existing };
   next[targetSlotKey] = incomingEntry;
   return { entries: next, placedKey: targetSlotKey, displacedToKey: freeKey };
+}
+
+export function serializePlannerRowDragPayload(
+  payload: PlannerRowDragPayload
+): string {
+  return JSON.stringify(payload);
+}
+
+export function parsePlannerRowDragPayload(
+  raw: string
+): PlannerRowDragPayload | null {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const obj = JSON.parse(raw) as Partial<PlannerRowDragPayload>;
+    if (!obj || typeof obj !== 'object') return null;
+    if (typeof obj.slotKey !== 'string' || !obj.slotKey.trim()) return null;
+    if (typeof obj.text !== 'string' || !obj.text.trim()) return null;
+    const mode =
+      typeof obj.mode === 'string' && VALID_MODES.has(obj.mode)
+        ? (obj.mode as PlannerEnergyMode)
+        : undefined;
+    return {
+      slotKey: obj.slotKey.trim(),
+      text: obj.text.trim(),
+      ...(mode ? { mode } : {}),
+      ...(obj.done ? { done: true } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function colorForPlannerMode(mode?: PlannerEnergyMode): BacklogColorKey {
+  if (!mode) return 'sage';
+  for (const key of BACKLOG_COLOR_ORDER) {
+    if (BACKLOG_COLOR_META[key].plannerMode === mode) {
+      return key;
+    }
+  }
+  return 'sage';
+}
+
+/**
+ * Removes completed tasks while keeping all section headings and pending tasks.
+ */
+export function clearDonePlannerBacklogItems(
+  list: PlannerBacklogItem[]
+): PlannerBacklogItem[] {
+  return list.filter((item) => item.kind === 'heading' || !item.done);
+}
+
+export function insertPlannerBacklogItemBefore(
+  list: PlannerBacklogItem[],
+  input: {
+    text: string;
+    color?: BacklogColorKey;
+    mode?: PlannerEnergyMode;
+    done?: boolean;
+    id?: string;
+  },
+  beforeItemId?: string
+): PlannerBacklogItem[] {
+  const cleanText = input.text.trim().slice(0, 140);
+  if (!cleanText) return list;
+  const color: BacklogColorKey =
+    input.color && VALID_COLORS.has(input.color)
+      ? input.color
+      : colorForPlannerMode(input.mode);
+  const newItem: PlannerBacklogItem = {
+    id: input.id?.trim() || makeBacklogId('task'),
+    kind: 'task',
+    text: cleanText,
+    color,
+    done: Boolean(input.done),
+    ...(input.mode && VALID_MODES.has(input.mode) ? { mode: input.mode } : {}),
+  };
+  if (beforeItemId) {
+    const idx = list.findIndex((item) => item.id === beforeItemId);
+    if (idx >= 0) {
+      const next = [...list];
+      next.splice(idx, 0, newItem);
+      return next;
+    }
+  }
+  return [...list, newItem];
+}
+
+/**
+ * Moves a planner slot entry into the next available ayer_N slot and empties the source slot.
+ */
+export function movePlannerSlotToYesterday(
+  entries: PlannerEntries,
+  slotKey: string
+): PlannerEntries {
+  if (!slotKey || slotKey.startsWith('ayer_')) return entries;
+  const existing = entries[slotKey];
+  if (!existing || !existing.text.trim()) return entries;
+
+  const next: PlannerEntries = { ...entries };
+  let idx = 1;
+  while (next[`ayer_${idx}`]?.text?.trim()) {
+    idx += 1;
+  }
+  next[`ayer_${idx}`] = {
+    text: existing.text.trim(),
+    done: Boolean(existing.done),
+    ...(existing.mode ? { mode: existing.mode } : {}),
+    ...(existing.note?.trim() ? { note: existing.note.trim() } : {}),
+  };
+  delete next[slotKey];
+  return next;
+}
+
+export function mergeFocusTasksIntoBacklog(
+  backlog: PlannerBacklogItem[],
+  focusTasks: ReadonlyArray<{
+    id: string;
+    text: string;
+    mode: PlannerEnergyMode;
+    done?: boolean;
+  }>
+): PlannerBacklogItem[] {
+  if (!focusTasks || focusTasks.length === 0) return backlog;
+  const seenTexts = new Set(
+    backlog
+      .filter((i) => i.kind === 'task')
+      .map((i) => i.text.trim().toLowerCase())
+  );
+  const seenIds = new Set(backlog.map((i) => i.id));
+  const additions: PlannerBacklogItem[] = [];
+  for (const ft of focusTasks) {
+    const clean = typeof ft.text === 'string' ? ft.text.trim().slice(0, 140) : '';
+    if (!clean) continue;
+    const norm = clean.toLowerCase();
+    if (seenTexts.has(norm)) continue;
+    seenTexts.add(norm);
+    const id = ft.id && !seenIds.has(ft.id) ? ft.id : makeBacklogId('task');
+    seenIds.add(id);
+    additions.push({
+      id,
+      kind: 'task',
+      text: clean,
+      color: colorForPlannerMode(ft.mode),
+      mode: VALID_MODES.has(ft.mode) ? ft.mode : 'focus',
+      done: Boolean(ft.done),
+    });
+  }
+  return additions.length > 0 ? [...backlog, ...additions] : backlog;
+}
+
+export function deriveFocusTasksFromBacklog(
+  backlog: PlannerBacklogItem[]
+): Array<{ id: string; text: string; mode: PlannerEnergyMode; done?: boolean }> {
+  return backlog
+    .filter((item) => item.kind === 'task' && !item.done && item.text.trim().length > 0)
+    .map((item) => ({
+      id: item.id,
+      text: item.text.trim(),
+      mode: resolveBacklogMode(item) ?? 'focus',
+    }));
 }

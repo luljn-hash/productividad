@@ -56,7 +56,9 @@ import {
   EXTERNAL_DRAG_MIME,
   EXTERNAL_DRAG_TEXT_PREFIX,
   ExternalPlannerDragPayload,
+  PLANNER_ROW_DRAG_MIME,
   parseExternalDragPayload,
+  serializePlannerRowDragPayload,
 } from '../utils/plannerBacklog';
 
 function pickDefaultMatrixAreaId(
@@ -360,6 +362,18 @@ export function DayPlanner({
     e.dataTransfer.effectAllowed = 'move';
     try {
       e.dataTransfer.setData('text/plain', key);
+      const entry = entries[key];
+      if (entry && entry.text.trim().length > 0) {
+        e.dataTransfer.setData(
+          PLANNER_ROW_DRAG_MIME,
+          serializePlannerRowDragPayload({
+            slotKey: key,
+            text: entry.text.trim(),
+            mode: entry.mode,
+            done: entry.done,
+          })
+        );
+      }
     } catch {
       // Ignore synthetic drag environments
     }
@@ -1854,25 +1868,6 @@ export function DayPlanner({
       >
         {slots.map((timeHHMM) => renderRow(timeHHMM))}
       </div>
-
-      {/* Unfinished tasks carried over from previous days — right after 10 PM, draggable up */}
-      {yesterdayKeys.length > 0 ? (
-        <div
-          data-testid="planner-yesterday-section"
-          aria-label="Pendientes de ayer"
-          className="space-y-1.5 pt-1"
-        >
-          <p className="text-[10.5px] font-medium text-[#7A3220] px-1">
-            De ayer · {yesterdayKeys.length}{' '}
-            {yesterdayKeys.length === 1 ? 'pendiente' : 'pendientes'} (arrastra hacia arriba)
-          </p>
-          <div className="space-y-1">
-            {yesterdayKeys.map((key) =>
-              renderRow(key, { isSpecial: 'yesterday' })
-            )}
-          </div>
-        </div>
-      ) : null}
 
       {/* Special pinned last row: Mañana (collects overflow and carries over to Para hoy) */}
       <div className="space-y-1">
